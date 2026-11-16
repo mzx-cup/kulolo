@@ -36,6 +36,21 @@ const ROOT_REQUIRED_IDS = new Set([
  *  `modelInfo.is_note` 实时判断。 */
 const NON_NOTE_REQUIRED_IDS = new Set(["anniversary"]);
 
+/** 依赖「FANS 版（粉丝版/周版本）」的场景 id：出行卡里走国内管线的那几张。
+ *
+ *  为什么：`EventManager.shouldRunChinaTrainPipeline()` 的判据是
+ *  `persist.sys.fans.support == "1"`，非 FANS ROM 上 TrainChinaUtils / FlightManager
+ *  这条国内线整条不执行，卡片永远出不来。与其跑到一半才发现，不如开跑前
+ *  就按 `/api/status` 的 `fans.is_fans` 实时置灰。
+ *
+ *  FANS 专属（非 FANS 完全不出卡）：待出行接驳 train_transfer_ride、
+ *  火车检票口 train_ticket_gate、航班出行 flight_*。火车首次展示/改签走的是
+ *  国际线 TrainUtils，非 FANS 也能出，所以不在此列。 */
+const FANS_REQUIRED_IDS = new Set([
+  "train_transfer_ride",
+  "train_ticket_gate",
+]);
+
 /** 这个场景为什么不能跑；能跑返回 null。
  *
  *  返回的是**完整说明文案**，前端直接拿来做按钮 title 和卡面小字。 */
@@ -72,6 +87,17 @@ export function oobeBlockReason(sc: Scenario | null | undefined): string | null 
     }
   }
 
+  // ── 出行卡（接驳/检票口/航班）：必须 FANS 版 ──────────────────
+  if (FANS_REQUIRED_IDS.has(sc.id)) {
+    const fa = state.fans;
+    if (fa && fa.is_fans === false) {
+      const prop = fa.prop ? `（persist.sys.fans.support=${fa.prop}）` : "";
+      return `非 FANS 版（粉丝版/周版本）：这张出行卡走国内管线 TrainChinaUtils/FlightManager，`
+        + `总开关是 persist.sys.fans.support=1，当前设备不是 FANS 版${prop}，`
+        + `这条线整条不执行、卡片出不来。请刷 userfan 粉丝版/周版本后再跑。`;
+    }
+  }
+
   return null;
 }
 
@@ -80,7 +106,8 @@ export function oobeBlockLabel(sc: Scenario | null | undefined): string {
   const why = oobeBlockReason(sc);
   if (!why) return "";
   if (NON_NOTE_REQUIRED_IDS.has(sc!.id)) return "NOTE 系列不支持";
-  return ROOT_REQUIRED_IDS.has(sc!.id) ? "需要 root 设备" : "OOBE 未选择中国";
+  if (ROOT_REQUIRED_IDS.has(sc!.id)) return "需要 root 设备";
+  return FANS_REQUIRED_IDS.has(sc!.id) ? "需要 FANS 版" : "OOBE 未选择中国";
 }
 
 /** 设备整体是否处于「节日卡片不可用」状态（用于顶栏提示）。 */

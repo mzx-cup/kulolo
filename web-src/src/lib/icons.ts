@@ -35,6 +35,16 @@ export const ICONS = {
     '<circle cx="12" cy="12" r="8.4"/><path d="M3.6 12h16.8M12 3.6c2.7 2.6 4.1 5.4 4.1 8.4s-1.4 5.8-4.1 8.4c-2.7-2.6-4.1-5.4-4.1-8.4s1.4-5.8 4.1-8.4z"/>',
   bolt: '<path d="M13.6 2.6 5.2 13.4h5.6l-1 8 8.4-10.8h-5.6z"/>',
   road: '<path d="M8.4 3.4 5 20.6M15.6 3.4 19 20.6M12 4.2v3M12 10v3M12 15.8v3"/>',
+  parcel:
+    '<path d="M12 2.8 20.4 7v10L12 21.2 3.6 17V7z"/><path d="M3.6 7 12 11.4 20.4 7M12 11.4v9.8M7.8 4.9l8.4 4.2"/>',
+  navigation:
+    '<path d="m3.2 12 17.6-8-8 17.6-1.9-7.7z"/><path d="m10.9 13.9 3.6-3.6"/>',
+  video:
+    '<rect x="3" y="5" width="18" height="14" rx="3.2"/><path d="m10.4 9.4 5 3.1-5 3.1z"/>',
+  headphones:
+    '<path d="M4.6 16.2v-3.6a7.4 7.4 0 0 1 14.8 0v3.6"/><path d="M4.6 15.4h2.4a1.4 1.4 0 0 1 1.4 1.4v2.6a1.4 1.4 0 0 1-1.4 1.4H4.6zM19.4 15.4h-2.4a1.4 1.4 0 0 0-1.4 1.4v2.6a1.4 1.4 0 0 0 1.4 1.4h2.4z"/>',
+  train:
+    '<rect x="6" y="3.2" width="12" height="13.2" rx="3.4"/><path d="M6 9.6h12"/><path d="M9.4 6.8h.01M14.6 6.8h.01"/><path d="m8.4 16.4-2 4.4M15.6 16.4l2 4.4"/><path d="M8 20.8h8"/>',
 } as const;
 
 export type IconKey = keyof typeof ICONS;
@@ -42,7 +52,12 @@ export type IconKey = keyof typeof ICONS;
 /** 关键词 → 图标。顺序有意义：先匹配到的赢，所以更具体的规则要放前面。 */
 const RULES: ReadonlyArray<readonly [RegExp, IconKey]> = [
   [/traffic|路况/, "road"],
+  [/train|火车|高铁|12306/, "train"],
+  [/courier|parcel|快递|取件/, "parcel"],
   [/outage|power|kplc|停电|电力/, "bolt"],
+  [/navigation|navi|导航|amap|高德|百度地图|腾讯地图/, "navigation"],
+  [/audiobook|听书|headphone|喜马拉雅|ximalaya/, "headphones"],
+  [/video|视频|youtube|抖音|bilibili/, "video"],
   [/taxi|打车|yango|car/, "car"],
   [/food|点餐|外卖|foodpanda|restaurant/, "food"],
   [/boomplay|music|音乐|最近播放/, "music"],

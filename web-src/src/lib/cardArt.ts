@@ -59,6 +59,41 @@ const ART: Record<string, CardArt> = {
       圆角图，作为随仓库走的静态兜底素材。 */
   smart_traffic: { src: "./cards/smart_traffic.png", alt: "智能路况卡片：暴雨「大雨可能影响车费，请保持充足余额。」" },
 
+  /* 快递服务卡片（出行&快递服务组）。桌面智慧建议里的「快递提醒 / 3375 /
+     取件码 / 查看详情」。文案跟着系统语言变，阿拉伯语版还没采到（见下方
+     courier_parcel 的 LANG_ART 条目）。素材来自真机跑 courier_parcel 场景时
+     出卡那一屏的截图，按卡片真实像素边界 (571,215)-(1005,649) 裁切 ——
+     **不能用 uiautomator 给的 (613,259)-(964,608)**，那圈 bounds 只框住文字，
+     会把左上角图标和右边距切掉。 */
+  courier_parcel: { src: "./cards/courier_parcel_zh.png", alt: "快递服务卡片：快递提醒「3375 / 取件码 / 查看详情」" },
+
+  /* 生活组五张卡：导航 / 听歌 / 通用视频 / 通用音乐 / 听书。都只有中文版
+     （这次只要求中文出卡），所以单图登记，不走下面的 LANG_ART。
+     素材都是真机跑出卡那一屏的截图，按卡片真实像素边界 (571,215)-(1005,649)
+     裁切（小部件 box 是 (546,189)-(1032,717)，卡片本体在中间那一块；
+     uiautomator 给的 bounds 只框文字，不能用），再用 tools/_tmp_crop.py
+     画 ratio 0.13 的圆角 alpha 出 512×512 透明底图。
+
+     听歌卡片（qqmusic_played_widget）走的是 QQ 音乐自己注册的
+     com.tencent.qqmusiccom.MIUIWidgetProviderILike 小部件，真机文案是
+     「我喜欢」→「喜欢」（不是 UI 稿上的「已播歌曲」，那个标题由云端 TCS
+     下发，本地改不了）。机型分辨率变成 1208x2644 之后卡片位置也变了，
+     这张图是按新分辨率重新采的。 */
+  navi_amap_widget: { src: "./cards/one_tap_navigation_zh.png", alt: "导航卡片：高德地图「附近充电桩 / 回家 / 去公司」" },
+  qqmusic_played_widget: { src: "./cards/qqmusic_played_zh.png", alt: "听歌卡片：QQ 音乐「我喜欢 / 喜欢」" },
+  video_recent_widget: { src: "./cards/video_recent_zh.png", alt: "通用视频卡片：「为你推荐 / 精彩视频」" },
+  music_recent_widget: { src: "./cards/music_recent_zh.png", alt: "通用音乐卡片：黑胶唱片「为你推荐 / 专属音乐」" },
+  ximalaya_audiobook_widget: { src: "./cards/ximalaya_audiobook_zh.png", alt: "听书卡片：喜马拉雅「最近订阅 / 暂无已订阅的专辑 / 发现专辑」" },
+
+  /* 火车卡片（同属生活组）。素材是真机跑出卡那一屏的截图，卡片库自动按
+     卡片真实像素边界裁好并画了圆角，512×512 透明底。
+     文案固定为「车次号 / 出发站 / 火车图标 / 到达站 / 发车时间」，
+     车次与时刻由短信里的 12306 内容决定。
+     接驳卡（train_transfer_ride）没有素材：它只由 TrainChinaCardPublisher 发出，
+     上游被 FANS ROM 判定拦掉，非 FANS ROM 上出不来，登记了就会裂图。 */
+  train_first_show: { src: "./cards/train_first_show_zh.png", alt: "火车卡片：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
+  train_change: { src: "./cards/train_change_zh.png", alt: "火车卡片（改签）：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
+
   /* 年度总结卡片（体验报告组）。文案 `Hi, your Annual Summary is ready. / 2026`
      是**云端下发**的英文内容，切系统语言也不变（实测中文机也出英文），
      所以不按语言分版本，单图登记即可。素材来自真机跑 yearly_summary 场景时

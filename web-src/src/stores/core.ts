@@ -3,6 +3,7 @@ import type {
   CardShot,
   CountryInfo,
   DeviceEntry,
+  FansInfo,
   ModelInfo,
   RootInfo,
   ScenarioGroup,
@@ -110,6 +111,8 @@ export const state = reactive({
   country: null as CountryInfo | null,
   /** root 检测：null=还没读到；is_root=false 时停电建议卡片置灰 */
   root: null as RootInfo | null,
+  /** FANS 版检测：null=还没读到；is_fans=false 时出行卡（接驳/检票口/航班）置灰 */
+  fans: null as FansInfo | null,
   /** 型号检测：null=还没读到；is_note=true 时纪念日策划案卡置灰 */
   modelInfo: null as ModelInfo | null,
   devLabel: "检测设备中…",

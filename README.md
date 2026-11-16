@@ -192,9 +192,155 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
    `atomiccore`）后按原步骤整轮重试一次；两轮都不出才判失败。
 6. 桌面出现一键点餐卡片 → 截图确认
 
+### 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）
+
+这五张卡在分组 **`生活`** 下，共用 `scenario_life_card.py` 一套实现，差异全在
+模块顶部的 `CARDS` 字面量里（包名、规则号、时长门槛、时间窗、是否需要耳机）。
+
+| 场景 id | 卡片 | 规则 | 前置条件 |
+| --- | --- | --- | --- |
+| `navi_amap_widget` | 高德通勤卡（查路线 / 回家 / 去公司） | 10057 | 高德已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
+| `qqmusic_played_widget` | 我喜欢（真机文案「喜欢」） | 10044 | QQ 音乐已装 + 前台满 30 分钟 + 没插耳机 + 没在放歌 |
+| `video_recent_widget` | 为你推荐 / 精彩视频 | 10102 | 白名单视频 App 之一 + 当天出卡 < 3 次 + 没在放视频 |
+| `music_recent_widget` | 为你推荐 / 专属音乐 | 10043 | 白名单音乐 App 之一 + 没插耳机 + 没在放音频 |
+| `ximalaya_audiobook_widget` | 最近订阅 / 暂无已订阅的专辑 / 发现专辑 | 10056 | 喜马拉雅已装 + 前台满 30 分钟 |
+
+听歌卡为什么不用 10023（`QQ_MUSIC`，耳机分支）：那条规则的 `active_abilities` 是
+**18（HeadsetPlug）**，只认耳机插拔事件，必须投 `HEADSET_PLUG` 才会被评估；而且它还要
+ability 19（`AppUsagePeriod`，跨天的习惯使用时段），测试机上攒不出来。10044
+（`QQ_MUSIC_HABIT`）的 `active_abilities` 是 **9（AppSuggest）**，发 `AppSuggestEvent`
+就会评估，只要攒够前台时长就能过，所以本模块走 10044、并把 `trigger` 设成 `app`。
+
+卡片文案是云端 TCS 下发的，跟 UI 稿对不上：真机出的是 QQ 音乐自己注册的
+`com.tencent.qqmusiccom.MIUIWidgetProviderILike` 小部件，标题是「我喜欢」→「喜欢」，
+而不是 UI 稿的「已播歌曲」。同族的 `MIUIWidgetProviderRecentPlay` 在日志里一次都没被选中，
+provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_widget_service.json`
+里搜不到任何 MUSIC 条目），所以「最近播放」这个样式在测试机上换不出来。
+
+**共同链路**：发 `AppSuggestEvent`（`app_list=[包名]`）→ atomicbrain 的规则引擎
+把推荐列表塞进 `ExtraWrapper` → 各 ability 依次判定 → 全过就 `sendIntent` 给桌面
+→ launcher3 的「智慧建议」小部件渲染卡片。规则细节是从 APK 的
+`assets/rule/*.json` 反编译出来的，真机上用 `logcat -d | grep 'TAB\.'` 能看到
+`TAB.RuleManager: isRuleMatch AND match/not match:sb=... ruleId=...`。
+
+**三个真机上必须知道的坑**（改这个模块前先看，全是踩过的）：
+
+1. **`sb=` 列表里最后一个编号才是失败的那个**，前面的都是已经通过的。
+   所以 `not match:sb=9,13,22,26 ruleId=10057` 的意思是「9/13/22 都过了，
+   卡在 26（前台时长）」，而不是「9 一开始就失败」。模块里的 `_fire_probe()`
+   按这个语义取 `blocked`，`_handle_blocker()` 再按编号做对应补救
+   （22 → 日期推到下一天，26 → 保持前台攒时长，18 → 投 HEADSET_PLUG，
+   29 → mock 国家码，57 → 暂停播放）。
+2. **brain 的 `AppUsageCollector` 只在 App 失焦时结算会话**。保持前台不切走
+   时 usage 一直是上一次结算的旧值（实测卡在 19468 二十多分钟不动），
+   跳系统时间也刷不出来（`cmd alarm set-time` 之后 usage 完全不变）。
+   所以 `_accumulate()` 结尾必须发一次 `KEYCODE_HOME`，这一步不能省。
+3. **国家码必须是 CN**。五张卡都带 ability 29 `CountryArea CONTAIN ["CN"]`，
+   而真机出厂 OOBE 国家是 `NG`（`persist.tr_oobe.country`，**只读、setprop 会失败**）。
+   厂商在 `com.example.tpk.client/.CloudActivity`「调试功能」页留了 Mock 国家码入口
+   （`et_mock_country` + `btn_save_dev_options`），写进 SharedPreferences 由
+   `DeviceInfoHelper.getCountry()` 优先读走 —— 但**有静态缓存，写完必须
+   `am force-stop com.transsion.atomicbrain` 重启才生效**。
+   `ensure_country_cn()` 把这一整套（含转竖屏）都做了。
+
+**QQ 音乐这张卡要用 arm64 的包**：官方下载站那两个（`QQMusic_20.9.9.8_official.apk`
+197930211 字节、APKPure `QQMusic_20.6.0.8`）的 native 库**只有 `armeabi-v7a`**
+（159 个 `.so`），而 X6765 只有 `arm64-v8a`，装必失败
+`INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries, res=-113`。
+Pad 版（`dldir1v6.qq.com/.../10162781.apk`）能装但是包名 `com.tencent.qqmusicpad`，
+不在任何规则白名单里。y.qq.com 下载页只有这三个 APK 入口，应用宝 / 豌豆荚 /
+apkpure 也都抓不到 `com.tencent.qqmusic` 的直链。
+
+所以共享目录里放的是**从测试机现装实例里 pull 出来的 base.apk**：
+`QQMusic_20.9.5.8_arm64.apk`（202419558 字节，versionCode 7508，161 个 `.so`
+全是 `arm64-v8a`）。它是 `pm path com.tencent.qqmusic` 那个
+`/data/app/~~kWfUigT9jg2sGcHHzvgFlQ==/.../base.apk` 原样拉下来的，
+包名与签名都没动，`adb install -r -t -d` 能直接装回去。
+
+模块会先数 APK 里的 `lib/<abi>/` 条目，ABI 对不上就直接报清楚原因，不会白等一轮。
+
 > 安装全程只用网络共享上的安装包，不需要任何 Google 账号密码；后端装完用 `pm path`
 > 校验，两个 App 都已在 X6765 上实测装好并成功触发卡片。
 > 共享上的旧 `yango.apk`（195772416 字节）是上传中途截断的坏包，已被 `yango_full.apk` 取代。
+
+### 火车卡片（首次展示 / 改签 / 待出行接驳）
+
+三个场景在 **`生活`** 分组下，共用 `scenario_train_card.py`，差异在 `--kind`
+（`first` / `change` / `transfer`）。
+
+| 场景 id | kind | 卡片 | 本机状态 |
+| --- | --- | --- | --- |
+| `train_first_show` | `first` | G3357 / 重庆北 → 成都东 / 06:40 PM | ✅ 出卡 |
+| `train_change` | `change` | 同上（日期换成改签后的那天） | ✅ 出卡 |
+| `train_transfer_ride` | `transfer` | 火车出发提醒 + 接驳 | ❌ 需 FANS ROM |
+
+**火车卡不走 `AppSuggestEvent` 规则**，规则目录（`assets/rule/*.json`，81 个文件）
+里根本没有火车规则。它是一条独立的短信管线：写 12306 短信 → `SmsDataPercept`
+观察者扫到 → `SmsRegexExtractManager` 用 `struct_train_cn_trip_generic` 正则解析
+→ `SmsExtractEvent` → `EventManager.saveTrainBooking` → `TrainUtils.saveTrainData`
+入库 → 之后靠 `TimeTickEvent` 每分钟驱动 `checkTrain()` 到点发 intent。
+
+**时间轴**（以发车 18:40 为例，两个时刻都算好了才出卡）：
+
+    12:25  写短信（必须落在发车前 6 小时内，否则 saveTrainData 不入库）
+    15:40  派发 TimeTickEvent → checkTrain 命中 depart-3h → 出卡
+
+**四个必须知道的坑**（全是真机试出来的，改这个模块前先看）：
+
+1. **发件人不能写 `12306`。** `TrainUtils.saveTrainData` 里有一条
+   「`!IS_FANS_ROM && FANS_SENDER_SET.contains(senderId)` → 打日志后 **return**」，
+   而 `TrainUtils.init()` 硬编码 `FANS_SENDER_SET.add("12306")` —— 也就是说
+   在这台非 FANS ROM 的机器上，发件人填 12306 反而不入库，填 `10690300` 之类的
+   普通号码才会入库。日志分别是 `saveTrainData:not fans rom,but 12306 train.`
+   （丢弃）和 `saveTrainData: departTime=... size=1`（入库）。
+2. **去重只看车次号、不看日期。** `saveTrainData` 遍历 `TRAIN_SET`，拿到缓存里的
+   `train_no` 跟当前的比，相同就 `saveTrainData:has cache trainNo=<x>` 直接 return
+   （反编译 `classes16.dex` 字节 218-286 确认过）。所以换一天写短信照样被拦。
+   唯一可靠的清法是借 `checkTrain` 自己的过期清理：「当前时间 − 发车时间 > 1 小时」
+   的行程会被移出 `TRAIN_SET`。模块在第二轮重试前会把时间推到旧行程发车 1 天后，
+   派一次 `TIME_TICK` 让它自己清。`CLEAR_TRAIN_CHECK` 那条 mock 通道清的是
+   `TrainChinaUtils` 的 `TRAIN_CHECK_DATA_CHINA`，本机走的是 `TrainUtils` 的
+   `TRAIN_CHECK_DATA`，**清不到**，只能当尽力而为。
+3. **出卡时刻是发车前 3 小时，不是 6 小时。** `checkTrain` 里
+   `v13 = IS_FANS_ROM || FANS_SENDER_SET.contains(senderId)`：`v13` 为真才判
+   `depart-6h`（主卡）和 `depart-4h`（检票口），`!v13` 判的是 `depart-3h`
+   （走 `sendIndiaTrainIntent`，但渲染出来的还是 `AITIPS_Train_Reminder`，
+   文案与主卡一致）。所以「3 小时」这个数字恰好跟 FANS 无关，是本任务能跑通的关键。
+4. **必须手动派发 `TimeTickEvent`，且只能走 `RuleMockService`。**
+   `am start-foreground-service -n com.example.tpk.client/.RuleMockService
+   -a core.intent.action.DISPATCH_EVENT --es data_type TIME_TICK
+   --es action_type listener --es json_data '{}'`。
+   改用 `com.transsion.atomicbrain/.debug.DebugService` 会报
+   `Error: Not found; no service started`。
+
+**接驳卡为什么出不来**：`AITIPS_Transfer_Ride` 只由
+`TrainChinaCardPublisher.sendTransferRide` 发出，它的唯一上游是
+`TrainChinaUtils.syncFansTripCards` ← `checkTrainOnWorker` ← `TrainChinaUtils.checkTrain`，
+而 `EventManager.onBusEvent(TimeTickEvent)` 用 `shouldRunChinaTrainPipeline()`
+（这个方法体就是 `return FeedbackUtils.IS_FANS_ROM`，smali 只有两条指令）
+在国内线 / 国际线之间分流。非 FANS ROM 上永远走 `TrainUtils.checkTrain`，
+China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `cancelTrainData`
+（停运取消）同样被这个开关门控，所以这三样在本机都做不到。
+`persist.sys.fans.support` 是只读属性，`setprop` 报
+`Failed to set property ... See dmesg for error reason`；`debug.feedback.user2fans`
+虽然能 setprop 成功，但 brain 的 dex 里根本没有这个字符串，不是它认的 key。
+
+模块对这三种情况的态度不一样：`first` / `change` 照常跑完整流程并盯卡；
+`transfer` 一进 `run()` 就探测 `persist.sys.fans.support`，不为 `1` 直接抛
+带原因的 `UiError`，同时在 `main.py` 里挂 `unsupported_note`，让前端提前标
+「此机型不支持」，不假装成功。
+
+**车次是怎么定的**：用户给的 `G3357 重庆北 18:40 开往成都东` 已用 12306 官方接口
+核实过 —— `search.12306.cn/search/v1/train/search?keyword=G3357` 在多个日期都返回
+`from_station=日照, to_station=成都东, train_no=47000G335701`（每天都有）；
+`kyfw.12306.cn/otn/czxx/queryByTrainNo` 的 23 个站里，站序 16 = 重庆北
+（arrive 18:32 / depart **18:40**），站序 23 = 成都东（21:38）。
+
+**短信模板的正则依据**：三条模板都能被 brain 的 Kotlin 正则命中，其中购票那条是
+`struct_train_cn_trip_generic`，实测抽出
+`{'departdate':'10月25日','trainno':'G3357','seat':'06车11C','departure':'重庆北站','departtime':'18:40','arrival':'成都东'}`。
+改签走 `struct_train_cn_change`（`scene=train_change`）。正文里的半角冒号由
+`scenario_courier.insert_sms()` 负责转义成 `\:` —— 和快递卡是同一套注入手法。
 
 **卫星通话卡片**（satellite_call · 玩机技巧卡片）
 
@@ -394,6 +540,94 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
 三种语言实测（X6765 root 版，每轮 17~18 步 `ok: true`）：
 中文 `省电建议` / `电力恢复时间`、英语 `Save Power` / `Power Restoration`、
 阿拉伯语 `توفير الطاقة` / `استعادة الطاقة`，全部在第 0 秒就从控件树命中。
+
+**快递服务卡片**（courier_parcel · 出行&快递服务）
+
+链路和别的场景完全不同：**不 mock、不装 App、不发 intent**，而是往短信库插一条
+短信，让系统自己的短信感知器（`com.transsion.atomicbrain` 的
+`taps_p_SmsDataPercept`）读到并派发，再由它决定出「快递提醒」卡。所以四步一步都不能省：
+
+1. **改时间 → 17:16**
+   `settings put global auto_time 0` + `cmd alarm set-time <epoch>`（极速路径）。
+2. **发短信**（插 `content://sms/inbox`，正文用英文验证码模板）
+   ```
+   appops set com.android.shell WRITE_SMS allow
+   content insert --uri content://sms/inbox \
+     --bind 'address:s:+8619923975071' \
+     --bind 'body:s:(Kilimall) Your verification code is 3375 (valid for 15 minutes). Do not share this code.' \
+     --bind 'restricted:i:0' --bind 'date:l:<17:16 的 epoch_ms>' --bind 'read:i:0'
+   ```
+   插完立刻看 `logcat -d | grep SmsDataPercept`，必须出现
+   `syncNewSms: done trigger=observer candidates=1 dispatched=1` —— 没有这句后面必然出不了卡。
+3. **改时间 → 17:58**（发完等 42 分钟，参数「发完等」可调）。
+4. **息屏 2 分钟 → 上滑解锁 → 回桌面**
+   `input keyevent 223`（KEYCODE_SLEEP），确认 `mWakefulness=Asleep` 后等 120 秒；
+   `input keyevent 224`（KEYCODE_WAKEUP）→ `input swipe 604 2100 604 700 300` 上滑解锁
+   → 回桌面轮询「快递提醒」。息屏那一跳是**必需的**，插完短信直接回桌面看不到卡。
+
+判定出卡：桌面智慧建议小部件里出现 `快递提醒` / `取件码`（英 `Parcel` / `Pickup code`）。
+
+> **⚠️ 出卡不稳定：当前固件/云端配置下多数时候不出卡**（2026-11-26 逐层抓 logcat 定位）
+>
+> 短信侧链路每次都正常，断点在卡片渲染这一环，有两条各自独立的断点：
+>
+> 1. **`SmsExtractEvent` 没人消费**。插库后感知器、正则抽取全部正常：
+>    ```
+>    SMS percept extract complete id=N scene=express ruleId=remote_pickup_code_en_1
+>    SmsExtractEvent sent id=N eventType=pickup_code ...
+>    TAB.BrainEventManager: onBusEvent:{"eventName":"SmsExtractEvent",...}
+>    ```
+>    到此为止。全缓冲统计 `TAB.*Intent` 类名，只有 `IntentClickTimeByIntent` /
+>    `TodayTodoScheduleIntent` / `SportsIntent` / `AIFunctionIntent` /
+>    `KnowledgeAuthorizationIntent` / `HolidayWishIntent` / `ClockControlIntent` /
+>    `BuddyFestivalCelebrationIntent`，**没有处理 SmsExtract 的 handler**。
+>    规则 `ruleId=10041`（`atomic_switch_item_aitips_express_pickup`）在 18:00 tick
+>    时确实 `isRuleMatch AND match`，匹配完就断了，没有任何 `sendAtomicCard`。
+> 2. **云端没下发快递卡的 TPK 渲染服务**（最硬的证据）。
+>    `TACS-DownloadManager: updateWidgetServiceFromCloud ... newList.size=53` 下发 53 条，
+>    但 `loadWidgetServiceInfo: widgetServiceInfoMapDb=` 里只有 8 个 intentId，全是
+>    天气/应用类，**没有 `transsion.intent.aitips.AITIPS_Express_Pickup`**：
+>    `AITIPS_TODAY_WEATHER` / `AITIPS_UNUSUAL_WEATHER` / `AITIPS_TOMORROW_WEATHER` /
+>    `AITIPS_COUNTRY_APPS` / `AITIPS_TRANSSION` / `AITIPS_DIANPING` /
+>    `com.transsion.atomic.demo.news.SUGGESTION` / `com.transsion.atomic.demo.test.INTENT`。
+>    没有渲染服务，`TACS-DynamicManager available BuddyInfo` 里就永远不会有它，
+>    桌面小部件只剩「智慧建议」空壳。
+>
+> 对照组证明这套 API 本身没问题：`transsion.intent.buddy.COLLECT_02` 能完整走
+> `sendAtomicCard` → `IntentDispatcher.dataToBrain` → `TACS-ExternalProvider.receiveIntentList`
+> → `handleCreateOrUpdateIntent` → `dispatchServices` → `TACS-DynamicManager available BuddyInfo`。
+> **所以云端一旦给快递卡配上 TPK 服务，这套代码立刻就能用。**
+>
+> 历史上 11-14 / 11-15×2 / 11-18 共 4 次真的出过卡（截图与抠图仍在
+> `web-src/public/cards/courier_parcel_zh.png`），那几次没抓到 `sendAtomicCard` 那一层，
+> 无法判断是走了别的通道还是当时云端配置里还带着 Express 服务
+> （当前 `newVersion=20261112174451`）。场景因此按「尽力尝试 + 如实报告」实现：
+> 流程照跑，出不出卡以桌面实测为准，不假装成功。
+
+> **另一条坑：感知器有 600 秒新鲜度窗口**
+> `syncNewSms: freshness filter skipped=1 windowMs=600000` —— 短信 `date` 距设备时间
+> 超过 10 分钟就判 stale、`dispatched=0`，而且仍会更新 `lastSmsId`/`lastSmsDate`
+> 把后续同日期短信一起堵死。场景的顺序刻意是「先把时间调到 17:16，紧接着就插」，
+> `date` 与设备时间一致就不会触发；**但别在 18:00 才去补一条 17:16 的短信**。
+
+> **三个真机上踩出来的硬条件**（少一个就静默失败，日志都不报错）：
+> 1. **`appops WRITE_SMS` 必须是 allow**。默认是 reject，这时 `content insert` 照样返回
+>    退出码 0、也不打印任何错误，但行根本不落库。场景每轮都会先设一遍再回读校验。
+> 2. **必须显式 `--bind 'restricted:i:0'`**。不绑的话 provider 把行标成 `restricted=1`
+>    （只有默认短信 App 能读），`SmsDataPercept` 的 `hits` 恒为 0，卡片永远不出。
+>    绑 `creator` 没用，provider 会强制改写成 `com.android.shell`。
+> 3. **每次触发都要换到下一天**。感知器按 `query=date>lastSmsDate` 增量扫，
+>    同一天再插一条 `hits=0`（只在 `maxId==lastSmsId` 时补扫同 id 复用）。
+>    场景会自动比对当天已有的短信，发现当天已经插过就自动 +1 天，并在日志里说明原因。
+>
+> 正文还有一个坑：`--bind` 是「列名:类型:值」三段式，**值里不能出现半角冒号**，
+> 否则整条命令报 `Binding not well formed` 并退化成打印 usage。中文模板
+> 「请于今日 21:00 前领取」里的 `21:00` 就会踩到，场景里用 `_shq()` 统一转义 `\:`。
+>
+> **中文正文不出卡**（实测）：`【菜鸟驿站】您的包裹已到站，取件码 8842，请及时领取。`
+> 这类正文能让感知器 `dispatched=1`，但桌面只出「探索更多 17 XOS」卡。这张卡不是按
+> 「取件码」三个字抽的，而是识别 `code is 3375` 这类英文验证码模式后把数字渲染成
+> 「取件码」。目前只有英文 Kilimall 模板验证通过，所以 `DEFAULT_BODY` 固定用它。
 
 ## 回到桌面首页
 
@@ -809,7 +1043,7 @@ HTML / CSS / JS。除 `id / title / tag / desc / params / specs` 外，可按需
 |---|---|
 | `group` | 左侧目录分组名；不写则按 id 前缀推断 |
 | `retryable` | 未触发时是否提供「下月同日重跑」；不写则节日场景 false、其余 true |
-| `icon` | 卡片图标键：`cake` / `heart` / `exam` / `ticket` / `pin` / `lantern` / `spark` / `calendar` / `gift` / `star` / `moon` / `wave` / `flame` / `clock` / `car` / `food` / `satellite` / `music` |
+| `icon` | 卡片图标键：`cake` / `heart` / `exam` / `ticket` / `pin` / `lantern` / `spark` / `calendar` / `gift` / `star` / `moon` / `wave` / `flame` / `clock` / `car` / `food` / `satellite` / `music` / `road` / `parcel` |
 
 分组会自动分配强调色；搜索、筛选、折叠、键盘切换都对新场景生效。
 
@@ -931,6 +1165,8 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_power_restore.py` | 停电建议：停电恢复卡片（**需 root**；先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡） |
 | `scenario_smart_traffic.py` | 路况天气：智能路况卡片。mock = 调试页清当日计数 + 点 mock 按钮；real = 天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
+| `scenario_courier.py` | 出行&快递服务：快递服务卡片。插短信库（appops WRITE_SMS + `restricted:i:0`）→ 17:16 发 → 17:58 息屏 2 分钟 → 解锁出「快递提醒」；按 date 回查落库、看 `SmsDataPercept` 派发、自动换下一天。**注意：当前固件/云端配置下多数时候出不了卡**，断点在 `SmsExtractEvent` 无 handler + 云端未下发 `AITIPS_Express_Pickup` 的 TPK 服务，详见该模块 docstring |
+| `scenario_life_card.py` | 生活：导航 / 听歌 / 视频 / 音乐 / 听书五张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
 | `locale_kit.py` | 三语词表与解析：月份/星期/阿拉伯-印度数字归一化、日期格候选、UI 标签表、RTL 方向判定 |
 | `locale_switch.py` | 触发语言切换：`cmd locale set-device-locale` 即时生效（不重启），并还原语言列表；老系统退回重启路径 |
 | `seed_important_days.py` | 一次性预置生日/纪念日/考试/观演日/重要日五类 fixture |

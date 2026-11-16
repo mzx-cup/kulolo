@@ -22,11 +22,15 @@ const TONE_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/节日/, "var(--tone-rose)"],
   [/重要|日历/, "var(--tone-amber)"],
   [/生活服务/, "var(--tone-orange)"],
+  /* 生活组（导航 / 听歌 / 视频 / 音乐 / 听书）。必须排在「生活服务」之后，
+     否则 /^生活/ 会先把「生活服务卡片」抢走。 */
+  [/^生活/, "var(--tone-jade)"],
   [/玩机技巧/, "var(--tone-cyan)"],
   [/时间/, "var(--tone-cyan)"],
   [/位置|定位|跨国|跨城/, "var(--tone-blue)"],
   [/停电|电力|outage/i, "var(--tone-orange)"],
   [/路况|天气|traffic|weather/i, "var(--tone-blue)"],
+  [/出行|快递|courier|parcel/i, "var(--tone-jade)"],
   [/隐私|合规|privacy/i, "var(--tone-violet)"],
 ];
 

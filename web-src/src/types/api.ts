@@ -244,6 +244,16 @@ export interface RootInfo {
   uid: string;
 }
 
+/** 设备 FANS 版检测结果（出行卡：待出行接驳/火车检票口/航班出行要求国内管线）。
+ *
+ *  `is_fans` 为 `null` 表示读不到 —— 这时前端**不**拦，宁可放行也不误判。 */
+export interface FansInfo {
+  /** true=FANS 版 / false=非 FANS 版 / null=未知 */
+  is_fans: boolean | null;
+  /** `getprop persist.sys.fans.support` 的原始值（"1"/"0"/""），排障用 */
+  prop: string;
+}
+
 /** 设备型号检测结果（NOTE 系列上纪念日策划案卡不出卡）。
  *
  *  `is_note` 为 `null` 表示读不到 —— 这时前端**不**拦。 */
@@ -286,6 +296,8 @@ export interface StatusResponse {
   country?: CountryInfo;
   /** root 检测：非 root 时停电建议三张卡会被前端置灰 */
   root?: RootInfo;
+  /** FANS 版检测：非 FANS 版时出行卡（接驳/检票口/航班）会被前端置灰 */
+  fans?: FansInfo;
   /** 型号检测：NOTE 系列上纪念日策划案卡会被前端置灰 */
   modelInfo?: ModelInfo;
 }

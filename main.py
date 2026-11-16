@@ -35,9 +35,12 @@ import scenario_alarm_prompt
 import scenario_app_suggest
 import scenario_birthday
 import scenario_boomplay_music
+import scenario_courier
 import scenario_cross_region
 import scenario_festival
 import scenario_greeting
+import scenario_life_card
+import scenario_train_card
 import scenario_power_outage
 import scenario_power_restore
 import scenario_power_saving
@@ -152,6 +155,67 @@ METHOD_PARAM = {"key": "method", "type": "select", "label": "触发方式",
                 "value": "real", "options": METHOD_OPTIONS}
 LOCALE_PARAM = {"key": "locale", "type": "select", "label": "触发语言",
                 "value": locale_kit.DEFAULT_LOCALE, "options": LOCALE_OPTIONS}
+
+# 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）：五张卡走同一条触发链路
+# （AppSuggestEvent → atomicbrain 规则引擎 → 桌面智慧建议小部件），
+# 差异全在 scenario_life_card.CARDS 里，这里只负责把它们暴露给前端。
+_WAIT_PARAM = {"key": "wait_sec", "type": "number", "label": "实时检查",
+               "value": 20, "min": 5, "max": 120, "unit": "秒"}
+_ACCUM_PARAM = {"key": "accum_min", "type": "number",
+                "label": "补前台时长（0 = 按差额自动算）",
+                "value": 0, "min": 0, "max": 60, "unit": "分钟"}
+
+
+def _life_card(*, cid: str, title: str, tag: str, desc: str, icon: str,
+               card: str, keywords, params: list, specs: list) -> dict:
+    """拼一个生活卡片场景（字段顺序和其它场景保持一致）。"""
+    return {
+        "id": cid,
+        "title": title,
+        "tag": tag,
+        "desc": desc,
+        "module": scenario_life_card,
+        "group": "生活",
+        "icon": icon,
+        "retryable": False,
+        "card_keywords": keywords,
+        "params": params,
+        "hidden": {"card": card},
+        "specs": specs,
+    }
+
+
+def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
+                supported: bool, params: list, specs: list) -> dict:
+    """拼一个火车卡片场景。
+
+    火车卡不走 AppSuggestEvent 规则，而是「写 12306 短信 → 感知器解析入库 →
+    派发 TimeTickEvent 驱动 checkTrain」这条独立链路，所以不能用 _life_card。
+    supported=False 的（接驳 / 退票）在非 FANS ROM 上跑不通，模块里会直接抛
+    带原因的 UiError；这里通过 unsupported_note 让前端提前标出来。
+    """
+    item = {
+        "id": cid,
+        "title": title,
+        "tag": tag,
+        "desc": desc,
+        "module": scenario_train_card,
+        "group": "生活",
+        "icon": "train",
+        "retryable": False,
+        "card_keywords": scenario_train_card.CARD_KEYWORDS,
+        "params": params,
+        "hidden": {"kind": kind},
+        "specs": specs,
+    }
+    if not supported:
+        item["unsupported_note"] = (
+            "这台设备不是 FANS ROM（persist.sys.fans.support 为空），"
+            "接驳卡与退票/停运都走 TrainChinaUtils 那条国内管线，"
+            "被 EventManager.shouldRunChinaTrainPipeline() 整条拦掉。"
+        )
+    return item
+
 
 SCENARIOS = [
     {
@@ -447,6 +511,213 @@ SCENARIOS = [
             {"k": "晚餐", "v": "17:00~19:00"},
         ],
     },
+    {
+        "id": "courier_parcel",
+        "title": "快递服务卡片",
+        "tag": "courier · parcel · sms",
+        "desc": "往短信库写一条取件码短信，让桌面智慧建议出现「快递提醒」卡片。"
+                "按用户口径四步走：把系统时间调到 17:16 → 发短信（写入收件箱，"
+                "正文带验证码/取件码）→ 把时间调到 17:58 → 息屏两分钟，"
+                "再亮屏上滑解锁，桌面智慧建议小部件里出现「快递提醒 / 取件码」卡。"
+                "不用 root、不装任何 App：靠 atomicbrain 的短信感知器认领新短信后"
+                "派发事件给 TPK 出卡。三个必要条件已内置：appops 放行 WRITE_SMS、"
+                "插入时绑 restricted=0、同一天已触发过就自动顺延到第二天。",
+        "module": scenario_courier,
+        "group": "出行&快递服务",
+        "icon": "parcel",
+        "retryable": False,
+        "card_keywords": scenario_courier.CARD_KEYWORDS,
+        "params": [
+            {"key": "hour", "type": "time", "label": "发短信时间", "h": 17, "m": 16},
+            {"key": "gap_min", "type": "number", "label": "发完等（分钟）",
+             "value": 42, "min": 1, "max": 180, "unit": "分钟"},
+            {"key": "off_sec", "type": "number", "label": "息屏",
+             "value": 120, "min": 10, "max": 300, "unit": "秒"},
+            {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "hidden": {"sender": scenario_courier.DEFAULT_SENDER,
+                   "body": scenario_courier.DEFAULT_BODY},
+        "specs": [
+            {"k": "发短信", "v": "17:16"},
+            {"k": "息屏", "v": "17:58 起 2 分钟"},
+            {"k": "前置", "v": "appops WRITE_SMS + restricted=0"},
+            {"k": "重触发", "v": "自动换下一天"},
+        ],
+    },
+    _life_card(
+        cid="navi_amap_widget",
+        title="导航卡片（高德通勤）",
+        tag="life · navigation · amap",
+        desc="桌面智慧建议里的高德通勤卡：查地点 / 回家 / 去公司。"
+                "触发条件是四条同时满足 —— 高德已装、工作日、07:00~10:00 或 "
+                "17:00~19:00、高德前台累计满 30 分钟（最近 7 天）。"
+                "自动把系统时间调到时间窗内，再发 AppSuggestEvent"
+                "（app_list=com.autonavi.minimap）；前台时长不够时会保持高德"
+                "前台把时长攒够（这一步只能真等，跳系统时间刷不出来）。"
+                "另外规则要求 country=CN，不是 CN 时自动用厂商调试页设 mock 国家码。",
+        icon="navigation",
+        card="navi",
+        keywords=scenario_life_card.NAVI_KEYWORDS,
+        params=[
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 7, "m": 30},
+            _WAIT_PARAM,
+            _ACCUM_PARAM,
+        ],
+        specs=[
+            {"k": "应用", "v": "高德地图"},
+            {"k": "时机", "v": "工作日 07-10 或 17-19"},
+            {"k": "门槛", "v": "前台满 30 分钟"},
+            {"k": "规则", "v": "10057 / map_widget"},
+        ],
+    ),
+    _life_card(
+        cid="qqmusic_played_widget",
+        title="听歌卡片（QQ 音乐）",
+        tag="life · music · qqmusic",
+        desc="桌面智慧建议里的「已播歌曲」卡：戴上耳机、QQ 音乐前台满 30 分钟、"
+                "当前没在放歌时出卡。会先发 AppSuggestEvent"
+                "（app_list=com.tencent.qqmusic），时长不够就保持前台攒够；"
+                "再 mock 一条 HEADSET_PLUG（state=1 type=1）模拟插耳机。"
+                "注意：QQ 音乐官方 APK 的 native 库只有 armeabi-v7a，"
+                "64 位机型装不上（INSTALL_FAILED_NO_MATCHING_ABIS），"
+                "Pad 版包名是 com.tencent.qqmusicpad 不在规则白名单里 —— "
+                "这台设备上跑不出卡是正常的，模块会直接说明原因。",
+        icon="music",
+        card="qqmusic",
+        keywords=scenario_life_card.QQMUSIC_KEYWORDS,
+        params=[_WAIT_PARAM, _ACCUM_PARAM],
+        specs=[
+            {"k": "应用", "v": "QQ 音乐"},
+            {"k": "时机", "v": "已连耳机 + 不在播放"},
+            {"k": "门槛", "v": "前台满 30 分钟"},
+            {"k": "规则", "v": "10023 / music_recommend"},
+        ],
+    ),
+    _life_card(
+        cid="video_recent_widget",
+        title="通用视频卡片",
+        tag="life · video",
+        desc="桌面智慧建议里的通用视频卡（「为你推荐 / 精彩视频」）：基于用户"
+                "使用视频 App 的习惯推荐，当前没在播放视频时出卡。发 "
+                "AppSuggestEvent（app_list 取白名单里已装的那个视频 App）后"
+                "回桌面实时找卡；每天上限 3 次、置顶 15 分钟、存在 60 分钟。",
+        icon="video",
+        card="video",
+        keywords=scenario_life_card.VIDEO_KEYWORDS,
+        params=[_WAIT_PARAM],
+        specs=[
+            {"k": "应用", "v": "白名单任一（YouTube / Instagram / 抖音…）"},
+            {"k": "规则", "v": "10102 / video_recommend"},
+            {"k": "每天上限", "v": "3 次"},
+            {"k": "存在时间", "v": "60 分钟"},
+        ],
+    ),
+    _life_card(
+        cid="music_recent_widget",
+        title="通用音乐卡片",
+        tag="life · music",
+        desc="桌面智慧建议里的通用音乐卡（「为你推荐 / 专属音乐」）：没插耳机、"
+                "当前没在放音乐时，基于用户使用音乐 App 的习惯推荐。发 "
+                "AppSuggestEvent（app_list 取白名单里已装的音乐 App）后回桌面"
+                "实时找卡；每天上限 3 次、置顶 15 分钟、存在 60 分钟。"
+                "插耳机时的分支是另一条规则（10042，能力 18 要求已连耳机）。",
+        icon="music",
+        card="music",
+        keywords=scenario_life_card.MUSIC_KEYWORDS,
+        params=[_WAIT_PARAM],
+        specs=[
+            {"k": "应用", "v": "白名单任一（YouTube Music / 网易云…）"},
+            {"k": "时机", "v": "未插耳机 + 不在播放"},
+            {"k": "规则", "v": "10043 / music_recommend"},
+            {"k": "每天上限", "v": "3 次"},
+        ],
+    ),
+    _life_card(
+        cid="ximalaya_audiobook_widget",
+        title="听书卡片（喜马拉雅）",
+        tag="life · audiobook · ximalaya",
+        desc="桌面智慧建议里的喜马拉雅听书卡：展示最近订阅的听书内容，"
+                "没有订阅时兜底显示「暂无已订阅的专辑 / 发现专辑」。"
+                "触发条件：喜马拉雅已装 + 前台累计满 30 分钟（最近 7 天）+ "
+                "country=CN + 中文。会自动从网络共享路径装包，发 "
+                "AppSuggestEvent（app_list=com.ximalaya.ting.android）；"
+                "时长不够时保持前台攒够（结尾按 HOME 让 brain 结算会话）。",
+        icon="headphones",
+        card="audiobook",
+        keywords=scenario_life_card.AUDIOBOOK_KEYWORDS,
+        params=[_WAIT_PARAM, _ACCUM_PARAM],
+        specs=[
+            {"k": "应用", "v": "喜马拉雅"},
+            {"k": "门槛", "v": "前台满 30 分钟"},
+            {"k": "规则", "v": "10056 / audiobook"},
+            {"k": "安装包", "v": "共享盘 Ximalaya_android.apk"},
+        ],
+    ),
+    _train_card(
+        cid="train_first_show",
+        title="火车卡片（首次展示）",
+        tag="train · 12306 · sms",
+        desc="写一条 12306 购票短信（G3357 重庆北→成都东 18:40），"
+             "把系统时间挪到发车前 6 小时内让感知器解析入库，"
+             "再跳到发车前 3 小时那一分钟派发 TimeTickEvent，"
+             "桌面智慧建议出现「G3357 / 重庆北 → 成都东 / 18:40」。",
+        kind="first",
+        supported=True,
+        params=[
+            {"key": "wait_sec", "type": "number", "label": "实时检查",
+             "value": 25, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        specs=[
+            {"k": "车次", "v": "G3357 重庆北→成都东"},
+            {"k": "发车", "v": "每天 18:40"},
+            {"k": "出卡时机", "v": "发车前 3 小时"},
+            {"k": "发件人", "v": "10690300（不能写 12306）"},
+        ],
+    ),
+    _train_card(
+        cid="train_change",
+        title="火车卡片（改签）",
+        tag="train · 12306 · change",
+        desc="改签短信模板，姓名用「莓兔冻」。同样在发车前 6 小时内写短信入库，"
+             "再跳到发车前 3 小时派发 TimeTickEvent 出卡。"
+             "注意：TrainUtils 判重只看车次号、不看日期，"
+             "上一趟 G3357 还留在 TRAIN_SET 里会直接 has cache 丢弃，"
+             "模块会先把时间推过旧行程 1 小时触发过期清理再重试。",
+        kind="change",
+        supported=True,
+        params=[
+            {"key": "wait_sec", "type": "number", "label": "实时检查",
+             "value": 25, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        specs=[
+            {"k": "车次", "v": "G3357 重庆北→成都东"},
+            {"k": "短信", "v": "改签成功模板"},
+            {"k": "出卡时机", "v": "发车前 3 小时"},
+            {"k": "判重", "v": "只看车次号"},
+        ],
+    ),
+    _train_card(
+        cid="train_transfer_ride",
+        title="火车卡片（待出行接驳）",
+        tag="train · transfer · ride",
+        desc="火车待出行接驳卡（AITIPS_Transfer_Ride）。产品文档的流程是："
+             "先出首次展示卡 → 点掉它 → 时间调到发车前 90 分钟 → 锁屏再亮屏。"
+             "但这张卡只由 TrainChinaCardPublisher 发出，上游被 FANS ROM 判定拦掉，"
+             "本机出不来，模块会直接给出原因。",
+        kind="transfer",
+        supported=False,
+        params=[
+            {"key": "wait_sec", "type": "number", "label": "实时检查",
+             "value": 25, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        specs=[
+            {"k": "应用", "v": "支付宝 / 滴滴"},
+            {"k": "时机", "v": "发车前 90 分钟"},
+            {"k": "限制", "v": "需 FANS ROM"},
+            {"k": "状态", "v": "本机不支持"},
+        ],
+    ),
     {
         "id": "boomplay_recent_music",
         "title": "最近音乐卡片",
@@ -971,6 +1242,7 @@ _selected: str | None = None   # 用户在多个设备里指定的首选串号�
 _model_cache: dict[str, str] = {}   # serial -> ro.product.model，读过就记住
 _country_cache: tuple[float, dict] | None = None   # (时间戳, 国家检测结果)，10 秒缓存
 _root_cache: tuple[float, dict] | None = None      # (时间戳, root 检测结果)，10 秒缓存
+_fans_cache: tuple[float, dict] | None = None      # (时间戳, FANS 版检测结果)，10 秒缓存
 _model_info_cache: tuple[float, dict] | None = None   # (时间戳, 型号检测结果)，30 秒缓存
 
 # NOTE 系列机型：纪念日策划案卡片（anniversary）在这些机型上实测不出卡
@@ -1177,6 +1449,36 @@ def _device_root(dev) -> dict:
     except Exception:  # noqa: BLE001 —— 读不到就当未知，前端不拦
         pass
     _root_cache = (now, out)
+    return out
+
+
+def _device_fans(dev) -> dict:
+    """检测设备是否 FANS 版（国内火车/航班出行管线的总开关）。
+
+    为什么需要它：出行卡里有一部分（待出行接驳卡、火车检票口卡、航班出行卡）
+    走的是 **国内管线 TrainChinaUtils / FlightManager**，而 `EventManager.shouldRunChinaTrainPipeline()`
+    的判据就是 `persist.sys.fans.support == "1"`。非 FANS ROM 上这条线整条不执行，
+    卡片永远出不来 —— 与其跑一半才发现，不如开跑前就检测、前端把按钮置灰并写明原因。
+
+    判据：`getprop persist.sys.fans.support` 为 `"1"`。这正是
+    FeedbackUtils.IS_FANS_ROM 读的同一个属性，与运行时行为一致。
+
+    `is_fans` 为 `None` 表示读不到 —— 这时前端**不**拦，宁可放行也不误判。
+    10 秒缓存，避免每 3~5 秒的状态轮询都跑一次 adb。
+    """
+    global _fans_cache
+    now = time.time()
+    if _fans_cache and now - _fans_cache[0] < 10:
+        return _fans_cache[1]
+    out = {"is_fans": None, "prop": ""}
+    try:
+        prop = (dev.shell("getprop persist.sys.fans.support") or "").strip()
+        out["prop"] = prop
+        if prop != "":
+            out["is_fans"] = prop == "1"
+    except Exception:  # noqa: BLE001 —— 读不到就当未知，前端不拦
+        pass
+    _fans_cache = (now, out)
     return out
 
 
@@ -1869,6 +2171,8 @@ class Handler(BaseHTTPRequestHandler):
             info["country"] = _device_country(d)
             # root 检测：停电建议三张卡要求 root 版设备
             info["root"] = _device_root(d)
+            # FANS 版检测：出行卡（接驳/检票口/航班）要求国内管线
+            info["fans"] = _device_fans(d)
             # 型号检测：NOTE 系列上纪念日策划案卡不出卡
             info["modelInfo"] = _device_model_info(d)
         except Exception as exc:
