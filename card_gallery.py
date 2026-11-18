@@ -13,19 +13,33 @@
 
 索引
 ----
-`cards.json`：`{scenario_id: {file, text, keyword, where, ts, title}}`。
+`cards.json`：`{"<serial>::<scenario_id>": {file, text, keyword, where, ts, title, scenario, serial}}`。
 只保留**每个场景最新一张**——这个库的用途是「看这张卡长什么样」，
 不是流水账；老图顺手删掉，免得越攒越多。
+
+多设备
+------
+同一个场景在两台机器上跑，卡片长得不一样（型号/主题/国家不同），所以索引键
+带上串号、文件名也带上串号：`<scenario_id>@<serial>.png`。
+不传 serial 的老调用仍然按「这个场景最新一张」工作，老数据（键里没有 ::）
+也照样能读——读的时候按 `entry["scenario"]` 或键本身兜底。
 """
 from __future__ import annotations
 
 import json
+import re
+import threading
 import time
 from pathlib import Path
 
 import runtime_paths
 
 INDEX_NAME = "cards.json"
+
+# 两台设备同时 record() 时，索引是「读-改-写」，必须串行，否则后写的会吞掉先写的
+_index_lock = threading.Lock()
+
+_BAD_NAME_RE = re.compile(r"[^0-9A-Za-z._-]+")
 
 
 def cards_dir() -> Path:
@@ -39,6 +53,17 @@ def cards_dir() -> Path:
 
 def _index_path() -> Path:
     return runtime_paths.state_dir() / INDEX_NAME
+
+
+def safe_serial(serial: str | None) -> str:
+    """串号进文件名前先洗一遍：只留字母数字和 ._-，其余换成下划线。"""
+    s = _BAD_NAME_RE.sub("_", (serial or "").strip())
+    return s.strip("._") or ""
+
+
+def _key(scenario_id: str, serial: str | None) -> str:
+    s = safe_serial(serial)
+    return f"{s}::{scenario_id}" if s else scenario_id
 
 
 def load_index() -> dict:
@@ -63,60 +88,135 @@ def _save_index(index: dict) -> None:
         pass
 
 
+def _entry_serial(sid_key: str, entry: dict) -> str:
+    """这条索引属于哪台设备：优先 entry["serial"]，其次键里的 `serial::` 前缀。"""
+    s = str(entry.get("serial") or "").strip()
+    if s:
+        return s
+    if "::" in str(sid_key):
+        return str(sid_key).split("::", 1)[0]
+    return ""
+
+
+def _entry_scenario(sid_key: str, entry: dict) -> str:
+    s = str(entry.get("scenario") or "").strip()
+    if s:
+        return s
+    key = str(sid_key)
+    return key.split("::", 1)[1] if "::" in key else key
+
+
 def record(scenario_id: str, *, title: str, png: bytes,
-           text: str = "", keyword: str = "", where: str = "") -> dict:
+           text: str = "", keyword: str = "", where: str = "",
+           serial: str | None = None) -> dict:
     """把一张卡片截图登记到某个场景名下，返回写进索引的那条记录。
 
-    同一场景重复跑会覆盖：文件名固定成 `<scenario_id>.png`，
-    索引里也直接替换。前端按 id 拿图，永远拿到最新那张。
+    同一场景同一台设备重复跑会覆盖；不同设备各存各的，互不影响。
+    不带 serial 时退化成老行为（按场景存一份）。
     """
+    s = safe_serial(serial)
+    file_name = f"{scenario_id}@{s}.png" if s else f"{scenario_id}.png"
+    key = _key(scenario_id, s)
     entry = {
         "scenario": scenario_id,
+        "serial": s,
         "title": title,
         "text": text,
         "keyword": keyword,
         "where": where,
         "ts": round(time.time(), 3),
-        "file": f"{scenario_id}.png",
+        "file": file_name,
     }
     try:
         d = cards_dir()
-        (d / entry["file"]).write_bytes(png)
+        (d / file_name).write_bytes(png)
     except OSError:
         return {}
 
-    index = load_index()
-    old = index.get(scenario_id)
-    index[scenario_id] = entry
-    _save_index(index)
-    # 旧文件如果名字不一样（早期版本留下的），删掉
-    if old and old.get("file") and old["file"] != entry["file"]:
-        try:
-            (cards_dir() / old["file"]).unlink()
-        except OSError:
-            pass
+    with _index_lock:
+        index = load_index()
+        old = index.get(key)
+        index[key] = entry
+        _save_index(index)
+        # 旧文件如果名字不一样（早期版本留下的），删掉
+        if old and old.get("file") and old["file"] != entry["file"]:
+            try:
+                (cards_dir() / old["file"]).unlink()
+            except OSError:
+                pass
     return entry
 
 
-def list_all() -> dict:
-    """给前端的全量索引，顺手标注图还在不在。"""
+def list_all(serial: str | None = None) -> dict:
+    """给前端的索引，按场景 id 返回，顺手标注图还在不在。
+
+    serial 传了就只返回这台设备的；不传则每个场景挑最新的一张（老前端兼容）。
+    """
     index = load_index()
     d = cards_dir()
-    out = {}
-    for sid, entry in index.items():
+    want = safe_serial(serial)
+    out: dict[str, dict] = {}
+    for key, entry in index.items():
         if not isinstance(entry, dict):
             continue
-        f = entry.get("file") or f"{sid}.png"
+        sid = _entry_scenario(key, entry)
+        own = _entry_serial(key, entry)
+        if want and own and own != want:
+            continue
+        if want and not own:
+            continue        # 指定设备时，没标串号的老记录不混进来
+        f = entry.get("file") or (f"{sid}@{own}.png" if own else f"{sid}.png")
         if not (d / f).is_file():
             continue        # 文件被手工删了就别再报给前端
-        out[sid] = dict(entry)
+        item = dict(entry)
+        item.setdefault("scenario", sid)
+        item.setdefault("serial", own)
+        prev = out.get(sid)
+        if prev is None or float(item.get("ts") or 0) >= float(prev.get("ts") or 0):
+            out[sid] = item
     return out
 
 
-def read_png(scenario_id: str) -> bytes | None:
-    """按场景 id 取卡片 PNG；没有就返回 None。"""
+def list_by_serial() -> dict:
+    """`{serial: {scenario_id: entry}}`：多设备浮层要按设备分列时用。"""
     index = load_index()
-    entry = index.get(scenario_id)
+    d = cards_dir()
+    out: dict[str, dict] = {}
+    for key, entry in index.items():
+        if not isinstance(entry, dict):
+            continue
+        sid = _entry_scenario(key, entry)
+        own = _entry_serial(key, entry)
+        f = entry.get("file") or (f"{sid}@{own}.png" if own else f"{sid}.png")
+        if not (d / f).is_file():
+            continue
+        item = dict(entry)
+        item.setdefault("scenario", sid)
+        item.setdefault("serial", own)
+        out.setdefault(own, {})[sid] = item
+    return out
+
+
+def read_png(scenario_id: str, serial: str | None = None) -> bytes | None:
+    """按场景 id 取卡片 PNG；serial 传了就取那台设备那张。没有返回 None。"""
+    index = load_index()
+    s = safe_serial(serial)
+    entry = None
+    if s:
+        entry = index.get(_key(scenario_id, s))
+        if not isinstance(entry, dict):
+            entry = None
+    if entry is None:
+        # 没指定设备 / 指定了但那台还没图：挑这个场景最新的一张
+        best = None
+        for key, e in index.items():
+            if not isinstance(e, dict):
+                continue
+            if _entry_scenario(key, e) != scenario_id:
+                continue
+            if best is None or float(e.get("ts") or 0) > float(best.get("ts") or 0):
+                best = e
+        entry = best
     f = (entry or {}).get("file") or f"{scenario_id}.png"
     p = cards_dir() / f
     try:

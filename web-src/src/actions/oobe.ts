@@ -1,5 +1,5 @@
 import { state } from "@/stores/core";
-import type { Scenario } from "@/types/api";
+import type { DeviceCaps, Scenario } from "@/types/api";
 
 /** 设备前置条件门禁：某些卡片要求设备满足特定条件，不满足时「一键运行」置灰。
  *
@@ -51,15 +51,43 @@ const FANS_REQUIRED_IDS = new Set([
   "train_ticket_gate",
 ]);
 
+/** 依赖「OOBE 国家=孟加拉 BD」的场景 id：开启礼拜模式卡。
+ *
+ *  规则 10098（AITIPS_Worship_Mode）带 `ability 29 CountryArea CONTAIN ["BD"]`，
+ *  读的是 `persist.tr_oobe.country`，非孟加拉设备这条规则根本不评，卡片永不出。
+ *  判据同样读不到（is_bd === null）时放行，不误拦。 */
+const BD_REQUIRED_IDS = new Set(["worship_mode"]);
+
 /** 这个场景为什么不能跑；能跑返回 null。
  *
  *  返回的是**完整说明文案**，前端直接拿来做按钮 title 和卡面小字。 */
-export function oobeBlockReason(sc: Scenario | null | undefined): string | null {
+export function oobeBlockReason(
+  sc: Scenario | null | undefined,
+  caps?: DeviceCaps | null,
+): string | null {
   if (!sc) return null;
+  // 多机并发：每台设备的 country / root / modelInfo / fans 各不相同，
+  // 所以判据允许从外部传进来（状态浮层按设备判断「这台能不能跑这张卡」）；
+  // 不传就退回「当前正在看的这台」的单例快照，老调用点因此不用改。
+  const country = caps ? caps.country : state.country;
+  const modelInfo = caps ? caps.modelInfo : state.modelInfo;
+  const root = caps ? caps.root : state.root;
+  const fans = caps ? caps.fans : state.fans;
+
+  // ── 开启礼拜模式：必须 OOBE 国家=孟加拉 ──────────────────────
+  if (BD_REQUIRED_IDS.has(sc.id)) {
+    const cn = country;
+    if (cn && cn.is_bd === false) {
+      const where = cn.country ? `（当前 ${cn.country}）` : "";
+      return `OOBE 未选择孟加拉：开启礼拜模式卡片由规则 10098 控制，`
+        + `ability 29 要求设备国家含 BD（孟加拉）才会出卡${where}。`
+        + `请先恢复出厂并在 OOBE 里把国家选成孟加拉。`;
+    }
+  }
 
   // ── 纪念日策划案：NOTE 系列不支持 ────────────────────────────
   if (NON_NOTE_REQUIRED_IDS.has(sc.id)) {
-    const mi = state.modelInfo;
+    const mi = modelInfo;
     if (mi && mi.is_note === true) {
       const which = mi.note_match ? `（${mi.note_match}）` : "";
       return `NOTE 系列手机不支持：纪念日策划案卡片在这类机型上不出卡${which}。`
@@ -69,7 +97,7 @@ export function oobeBlockReason(sc: Scenario | null | undefined): string | null 
 
   // ── 停电建议：必须 root ──────────────────────────────────────
   if (ROOT_REQUIRED_IDS.has(sc.id)) {
-    const rt = state.root;
+    const rt = root;
     if (rt && rt.is_root === false) {
       return "设备未 root：停电建议卡片需要向 TceService 注入事件"
         + "（START_TCE_SERVICE 受 signature|privileged 保护，普通 shell 会被拒），"
@@ -79,7 +107,7 @@ export function oobeBlockReason(sc: Scenario | null | undefined): string | null 
 
   // ── 节日祝福：必须 OOBE 国家=中国 ────────────────────────────
   if (sc.id.startsWith(CN_REQUIRED_PREFIX)) {
-    const cn = state.country;
+    const cn = country;
     if (cn && cn.is_cn === false) {
       const where = cn.country ? `（当前 ${cn.country}）` : "";
       return `OOBE 未选择中国：节日祝福卡片需要设备国家为中国才能触发${where}。`
@@ -89,7 +117,7 @@ export function oobeBlockReason(sc: Scenario | null | undefined): string | null 
 
   // ── 出行卡（接驳/检票口/航班）：必须 FANS 版 ──────────────────
   if (FANS_REQUIRED_IDS.has(sc.id)) {
-    const fa = state.fans;
+    const fa = fans;
     if (fa && fa.is_fans === false) {
       const prop = fa.prop ? `（persist.sys.fans.support=${fa.prop}）` : "";
       return `非 FANS 版（粉丝版/周版本）：这张出行卡走国内管线 TrainChinaUtils/FlightManager，`
@@ -102,11 +130,15 @@ export function oobeBlockReason(sc: Scenario | null | undefined): string | null 
 }
 
 /** 按钮上显示的**短文案**（完整原因放 title / toast）。 */
-export function oobeBlockLabel(sc: Scenario | null | undefined): string {
-  const why = oobeBlockReason(sc);
+export function oobeBlockLabel(
+  sc: Scenario | null | undefined,
+  caps?: DeviceCaps | null,
+): string {
+  const why = oobeBlockReason(sc, caps);
   if (!why) return "";
   if (NON_NOTE_REQUIRED_IDS.has(sc!.id)) return "NOTE 系列不支持";
   if (ROOT_REQUIRED_IDS.has(sc!.id)) return "需要 root 设备";
+  if (BD_REQUIRED_IDS.has(sc!.id)) return "需要孟加拉国家";
   return FANS_REQUIRED_IDS.has(sc!.id) ? "需要 FANS 版" : "OOBE 未选择中国";
 }
 

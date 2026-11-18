@@ -1,0 +1,13 @@
+{
+  "images": {
+    "card_bg": "assets/images/card_bg_dark.png"
+  },
+  "colors": {
+    "card_title_color": "#FFFFFF",
+    "card_subtitle_color": "#FF5F0F",
+    "card_secondary_subtitle_color": "#99FFFFFF",
+    "card_button_bg_color": "#FF5F0F",
+    "card_button_text_color": "#FFFFFF",
+    "card_bg_color": "#00000000"
+  }
+}

@@ -56,13 +56,18 @@ SHARE = r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk"
 # 注意：智能建议小部件的文案有**一轮延迟** —— 刚发完事件时读到的往往还是
 # 上一张卡的文字。这里只用来「确认这张卡在」，找到即可，不做时序推断。
 NAVI_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "回家",
-                 "高德地图", "Amap", "Navigate")
+                 "高德地图", "Amap", "Navigate",
+                 "الاتجاهات", "موقع", "محطات الشحن", "الذهاب إلى العمل", "المنزل")
 QQMUSIC_KEYWORDS = ("已播歌曲", "最近播放", "我喜欢",
-                    "Played songs", "Recently played", "I like")
-VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Watch videos", "Recommended videos")
-MUSIC_KEYWORDS = ("专属音乐", "为你推荐音乐", "Music for you", "Recommended music")
+                    "Played songs", "Recently played", "I like",
+                    "الأغاني المُشغَّلة", "تشغيل حديث", "المفضلة")
+VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Watch videos", "Recommended videos",
+                  "مقاطع فيديو", "فيديوهات موصى بها")
+MUSIC_KEYWORDS = ("专属音乐", "为你推荐音乐", "Music for you", "Recommended music",
+                  "موسيقى مخصصة", "موسيقى موصى بها")
 AUDIOBOOK_KEYWORDS = ("最近订阅", "暂无已订阅的专辑", "发现专辑",
-                      "Recently subscribed", "Discover albums")
+                      "Recently subscribed", "Discover albums",
+                      "الاشتراكات الأخيرة", "اكتشف الألبومات")
 
 # 卡片 key → 定义。main.py 的 hidden={"card": key} 就是从这里取。
 CARDS: dict[str, dict] = {

@@ -451,6 +451,21 @@
   border-color: color-mix(in srgb, var(--g-tone, var(--amber)) 40%, transparent);
 }
 
+/* 门禁条目（OOBE 国家不对 / 需要 root / 需要 FANS 版 / NOTE 系列不支持）：
+ * 和舞台卡一致降饱和压暗，让「这张卡当前跑不了」在列表里就能看出来。
+ * 仍然保留 hover / 选中 / 点击 —— 用户要能点进去看说明与参数。 */
+.catnav-subitem.is-blocked {
+  filter: saturate(.35) brightness(.86);
+  opacity: .72;
+}
+.catnav-subitem.is-blocked:hover,
+.catnav-subitem.is-blocked.on {
+  opacity: .92;
+}
+.catnav-subitem.is-blocked .catnav-thumb img {
+  filter: grayscale(.6) opacity(.85);
+}
+
 /* 卡片 UI 缩略图：现在是独立按钮 —— 点它放大预览，点名字才切换场景。
    有实拍/设计稿时显示图片，否则显示图标（此时禁用点击）。 */
 .catnav-thumb {

@@ -10,6 +10,8 @@ export const STORAGE_KEYS = {
   favorites: "ui.favorites",
   dockPage: "ui.dockPage",
   dismissObs: "ui.dismissObs",
+  /** 新手引导是否已经看过（"1" = 别自动弹了；手动点帮助仍会打开） */
+  onboarding: "ui.onboarding",
 } as const;
 
 export function readJSON<T>(key: string, fallback: T): T {

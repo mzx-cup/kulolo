@@ -63,6 +63,8 @@ import zlib
 import card_probe
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
+import card_inject
+
 from scenario_atomic_mock import ATOMIC_ACTIVITY, ATOMIC_PACKAGE, ensure_installed
 from scenario_birthday import (
     Runner,
@@ -153,6 +155,42 @@ TRAFFIC_HINTS_AR = ("حركة المرور", "الطرق", "الأمطار", "ح
 TRAFFIC_KEYWORDS = (
     TRAFFIC_HINTS_ZH[0], TRAFFIC_HINTS_ZH[1], TRAFFIC_HINTS_ZH[2],
 ) + TRAFFIC_HINTS_EN + TRAFFIC_HINTS_AR + (TRAFFIC_HINTS_ZH[3],)
+
+# ── 直投（mock）用的三语文案 ─────────────────────────────────────────────
+#
+# 键名照抄 TPK `pages/index.json` 的 `@data/*`：
+#   tvTitle   卡片左上标题（带天气图标那一行）
+#   tvTemp    底部温度（大字下面）
+#   tvWeather 底部天气词（暴雨 / Heavy rain / أمطار غزيرة）
+#   tvMessage 中部说明文字
+CARD_TEXTS: dict[str, dict[str, str]] = {
+    "zh": {
+        "tvTitle": "智能路况",
+        "tvTemp": "24°",
+        "tvWeather": "暴雨",
+        "tvMessage": "暴雨可能影响路况，请谨慎出行",
+    },
+    "en": {
+        "tvTitle": "Smart Traffic",
+        "tvTemp": "24°",
+        "tvWeather": "Heavy rain",
+        "tvMessage": "Heavy rain may affect the fare, keep enough balance.",
+    },
+    "ar": {
+        "tvTitle": "حركة المرور الذكية",
+        "tvTemp": "24°",
+        "tvWeather": "أمطار غزيرة",
+        "tvMessage": "قد تؤثر الأمطار الغزيرة على الأجرة، يرجى الاحتفاظ برصيد كافٍ.",
+    },
+}
+
+# 直投后等卡片露面的时间
+MOCK_WAIT_SEC = 25
+
+
+def card_texts(lang: str) -> dict[str, str]:
+    """取该语言的四段卡片文案，认不出的语言按英文出。"""
+    return CARD_TEXTS.get(lang, CARD_TEXTS["en"])
 
 
 def _ensure_awake(dev: Device, r: Runner) -> None:
@@ -1168,6 +1206,44 @@ def back_to_desktop(dev: Device, r: Runner, unlock_retries: int = 3) -> None:
 # ══════════════════════════════════════════════════════════════════════════
 # 两条路径
 # ══════════════════════════════════════════════════════════════════════════
+def run_direct(dev: Device, r: Runner, wait_sec: int = MOCK_WAIT_SEC) -> dict:
+    """主路：直投 TACS，绕开规则引擎与天气记忆。
+
+    老的 ``run_mock`` 要在调试页点两个按钮（写天气记忆 → arm 末闹 latch →
+    评规则），任何一环不满足就出不来卡；``run_real`` 更苛刻（要写 MMKV、
+    冻天气 App、断网、等闹钟响）。这条直投路只依赖 packet 里的
+    ``.debug.DebugService``，实测三语言都能稳定出卡。
+    """
+    lang = card_inject.device_lang(dev)
+    texts = card_texts(lang)
+
+    r.step(f"清掉原子化缓存（当前语言 {lang}）")
+    card_inject.clear_atomic(dev, r)
+
+    r.step("直投智能路况卡片（MockIntentEvent → TACS）")
+    out = card_inject.inject(dev, r, card_inject.INTENT_TRAFFIC, texts, tag="traffic")
+    if not card_inject.dispatch_ok(out):
+        raise UiError(
+            "直投失败：" + (out or "（无输出）")
+            + "。常见原因：①包里没有 .debug.DebugService（老固件）；"
+              "②用了 start-foreground-service（会 5 秒后崩）。")
+    r.ok("已投递 intent")
+
+    found, kw, box = card_inject.wait_card(
+        dev, r, card_inject.INTENT_TRAFFIC, TRAFFIC_KEYWORDS,
+        wait_sec=int(wait_sec), shot_tag="智能路况卡片")
+    return {
+        "method": "direct",
+        "lang": lang,
+        "card_keywords": TRAFFIC_KEYWORDS,
+        "card_text": found,
+        "card_keyword": kw or "",
+        "card_box": box,
+        "dispatch": out,
+        "wait_sec": int(wait_sec),
+    }
+
+
 def run_mock(dev: Device, r: Runner, wait_sec: int = WAIT_CARD_SEC) -> dict:
     """mock 路径：清当日计数 → mock 智能路况卡 → 回桌面 → 等卡。"""
     ensure_installed(dev, r)
@@ -1537,8 +1613,8 @@ def run(dev: Device | None = None, emit=None, *,
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
 
-    if method not in ("mock", "real"):
-        raise UiError(f"未知触发方式 {method!r}，只能是 mock / real")
+    if method not in ("direct", "mock", "real"):
+        raise UiError(f"未知触发方式 {method!r}，只能是 direct / mock / real")
     if not (20 <= wait_sec <= 240):
         raise UiError("wait_sec（解锁后等卡片）必须在 20~240 秒之间")
     if not (10 <= alarm_wait <= 300):
@@ -1565,7 +1641,9 @@ def run(dev: Device | None = None, emit=None, *,
             f"00:00~11:59），收到 {hour:02d}:{minute:02d}")
 
     try:
-        if method == "mock":
+        if method == "direct":
+            out = run_direct(dev, r, min(int(wait_sec), MOCK_WAIT_SEC))
+        elif method == "mock":
             out = run_mock(dev, r, wait_sec)
         else:
             out = run_real(dev, r, abnormal_type=abnormal_type,
@@ -1629,9 +1707,13 @@ def run(dev: Device | None = None, emit=None, *,
             "常见原因：①这个版本的 atomicbrain 不认识 simulate_weather_memory，"
             "天气接口也不下发 abnormalWeatherType，记忆里进不了白名单值；"
             "②闹钟没响或没被关掉，dismiss_latch 没写入；"
-            "③当天额度已用掉（ability 22 每天 1 次）")
+            "③当天额度已用掉（ability 22 每天 1 次）"
+            if method == "real" else
+            "常见原因：①包里没有 .debug.DebugService（老固件）；"
+            "②小部件被别的高优先级卡占满（先 pm clear launcher3 + atomicbrain）；"
+            "③当前语言不在中/英/阿三语里，文案对不上")
         raise UiError(
-            f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到智能路况卡片，"
+            f"等了 {int(wait_sec)} 秒，既没在桌面看到智能路况卡片，"
             f"日志里也没有 tvTitle 含「智能路况」的渲染记录。{hint}")
     r.ok(f"已确认智能路况卡片：{shown or hit or '人工确认'}")
 
@@ -1642,7 +1724,14 @@ def run(dev: Device | None = None, emit=None, *,
     out["triggered"] = bool(hit)
     out["card_shown"] = shown or ""
     out["rule_id"] = RULE_ID
-    if method == "mock":
+    if method == "direct":
+        out["summary"] = (
+            f"完成。直投路径：把 AITIPS_Road_conditions 的 intent 连同 TPK 渲染字段"
+            f"（tvTitle / tvTemp / tvWeather / tvMessage）交给 atomicbrain 的 "
+            f"DebugService（action_type=mock_json、data_type=MOCK_INTENT），"
+            f"由 TACS 取 TPK 90819 渲染，绕开规则引擎、天气记忆与闹钟。"
+            f"语言 = {out.get('lang', '')}，桌面智慧建议出现「智能路况」。")
+    elif method == "mock":
         out["summary"] = (
             "完成。已通过 TransAtomicBrain 调试页触发智能路况卡片："
             "先清理 rule 10058 的当日计数，再点「MOCK 智能路况卡」"
@@ -1661,12 +1750,18 @@ def run(dev: Device | None = None, emit=None, *,
 
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
-    meth = sys.argv[1] if len(sys.argv) > 1 else "mock"
-    wait = int(sys.argv[2]) if len(sys.argv) > 2 else WAIT_CARD_SEC
+    ap = argparse.ArgumentParser(description="智能路况卡片")
+    ap.add_argument("method_pos", nargs="?", default="",
+                    help="（兼容旧用法）direct / mock / real")
+    ap.add_argument("--method", default="", choices=["", "direct", "mock", "real"])
+    ap.add_argument("--wait-sec", type=int, default=WAIT_CARD_SEC)
+    args = ap.parse_args()
+
+    want = args.method or args.method_pos or "direct"
     try:
-        out = run(emit=_cli_emit, method=meth, wait_sec=wait)
+        out = run(emit=_cli_emit, method=want, wait_sec=args.wait_sec)
         print("\n完成：", out)
     except UiError as exc:
         print(f"\n失败：{exc}", file=sys.stderr)

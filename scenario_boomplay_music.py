@@ -44,6 +44,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -169,19 +170,56 @@ def _grant_preflight(dev: Device, r: Runner, package: str) -> None:
 #   频率控制
 # ═══════════════════════════════════════════════════════════════════
 
-def _freq_load() -> dict:
+# 一台设备一桶：`{"<serial>": {"date","count","last_epoch"}}`。
+# 早期版本是整个文件只有一份扁平的 {date,count,last_epoch}，多台设备同时跑
+# 会互相覆盖计数（A 跑完写 count=1，B 跑完拿着旧记录写 count=1，A 那次就丢了）。
+# 读到扁平老格式时归给当前设备，之后自动升级成分桶格式。
+_freq_lock = threading.Lock()
+
+
+def _freq_bucket(dev: Device | None) -> str:
+    serial = getattr(dev, "serial", "") if dev is not None else ""
+    return str(serial or "").strip() or "_default"
+
+
+def _freq_load(dev: Device | None = None) -> dict:
+    """读这台设备的频率记录。不传 dev 时读老格式（兼容只读调用点）。"""
     try:
-        return json.loads(_FREQ_FILE.read_text(encoding="utf-8")) or {}
+        data = json.loads(_FREQ_FILE.read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001  第一次跑 / 文件被删，当空记录
         return {}
+    if not isinstance(data, dict):
+        return {}
+    if "date" in data or "count" in data:
+        # 扁平老格式：里面只有一台设备的历史，归给当前这台
+        return data if dev is not None else dict(data)
+    if dev is None:
+        return {}
+    bucket = data.get(_freq_bucket(dev))
+    return dict(bucket) if isinstance(bucket, dict) else {}
 
 
-def _freq_save(st: dict) -> None:
-    try:
-        _FREQ_FILE.write_text(
-            json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError as exc:
-        raise UiError(f"写不了频率记录 {_FREQ_FILE.name}：{exc}")
+def _freq_save(dev: Device | None, st: dict) -> None:
+    """只替换这台设备那一桶，其它设备的记录原样保留。"""
+    with _freq_lock:
+        try:
+            raw = json.loads(_FREQ_FILE.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        if dev is None:
+            data = dict(st)
+        else:
+            if "date" in raw or "count" in raw:
+                raw = {}         # 老扁平格式：只有一台的历史，丢弃后重建分桶
+            raw[_freq_bucket(dev)] = dict(st)
+            data = raw
+        try:
+            _FREQ_FILE.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError as exc:
+            raise UiError(f"写不了频率记录 {_FREQ_FILE.name}：{exc}")
 
 
 def _device_epoch(dev: Device) -> int:
@@ -196,7 +234,7 @@ def _freq_guard(dev: Device, r: Runner, gap: str) -> dict:
     只有「不改时间」这一档才可能被拦：其它两档会把系统时间往前拨，
     冷却和每日额度都被时间跳跃满足了，这正是它们存在的意义。
     """
-    st = _freq_load()
+    st = _freq_load(dev)
     today = device_date(dev).isoformat()
     if st.get("date") != today:
         st = {"date": today, "count": 0, "last_epoch": 0}
@@ -223,13 +261,13 @@ def _freq_guard(dev: Device, r: Runner, gap: str) -> dict:
 
 
 def _freq_record(dev: Device) -> None:
-    st = _freq_load()
+    st = _freq_load(dev)
     today = device_date(dev).isoformat()
     if st.get("date") != today:
         st = {"date": today, "count": 0, "last_epoch": 0}
     st["count"] = int(st.get("count") or 0) + 1
     st["last_epoch"] = _device_epoch(dev)
-    _freq_save(st)
+    _freq_save(dev, st)
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -304,12 +342,13 @@ def _wait_focus_any(dev: Device, needle: str, timeout: float = 20.0) -> str:
     deadline = time.time() + timeout
     last = ""
     while True:
+        deadline += dev._ctl_gate()
         last = _focus_blob(dev)
         if needle in last:
             return last
         if time.time() >= deadline:
             raise UiError(f"等待窗口 {needle!r} 超时（{timeout:.0f} 秒），当前 {last[:160]!r}")
-        time.sleep(0.4)
+        deadline += dev._ctl_sleep(0.4)
 
 
 def _tap_any_gate(dev: Device) -> str | None:
@@ -563,7 +602,7 @@ def run(dev: Device | None = None, emit=None, *, gap: str = "2h",
 
     # ── 7. 记账（频率控制） ────────────────────────────────────────
     _freq_record(dev)
-    st = _freq_load()
+    st = _freq_load(dev)
     result["triggered_today"] = f"{st.get('count')}/{DAILY_LIMIT}"
 
     dev.stayon(False)

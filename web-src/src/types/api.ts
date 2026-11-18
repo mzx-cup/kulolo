@@ -81,6 +81,12 @@ export type StepState = "start" | "ok" | "fail";
 interface EventBase {
   id: number;
   t: string;
+  /** 事件发生时刻（秒，后端 Session.emit 统一盖章）。
+   *  切机型重放日志时用它卡「这一轮 run 从什么时候开始」的时间窗。 */
+  ts?: number;
+  /** 事件来自哪台设备（多机并发时前端据此分派到各自的日志/步骤条）。
+   *  单机时后端也会带上，老逻辑忽略它即可。 */
+  serial?: string;
 }
 
 export interface StepEvent extends EventBase {
@@ -184,11 +190,19 @@ export interface RunSnapshot {
   paused: boolean;
   result: ScenarioResult | null;
   error: string | null;
+  /** 这台设备上一轮跑的是什么场景（多机并发下前端要用它显示「哪台在跑哪张卡」） */
+  scenario?: string | null;
+  serial?: string;
+  started_at?: number | null;
+  finished_at?: number | null;
 }
 
 export interface EventsResponse {
+  /** 不指定 serial 时：优先给「正在跑的那台」，都没跑则给视图设备 */
   run: RunSnapshot;
   events: RunEvent[];
+  /** 所有设备的运行快照：serial → 快照（多机浮层用） */
+  runs?: Record<string, RunSnapshot>;
 }
 
 /** ── 设备状态（/api/status） ───────────────────────────────────── */
@@ -220,6 +234,8 @@ export interface CardShot {
   ts: number;
   /** 相对 cards 目录的文件名 */
   file: string;
+  /** 是哪台设备拍的（老记录没有这个字段） */
+  serial?: string;
 }
 
 /** 设备 OOBE 国家检测结果（节日卡片要求中国）。
@@ -230,6 +246,8 @@ export interface CountryInfo {
   country: string;
   /** true=中国 / false=非中国 / null=未知 */
   is_cn: boolean | null;
+  /** true=孟加拉 BD / false=非孟加拉 / null=未知（开启礼拜模式卡要求 BD） */
+  is_bd?: boolean | null;
   /** 数据来源：oobe（persist.tr_oobe.country）/ locale（persist.sys.locale） */
   source: string;
 }
@@ -284,8 +302,10 @@ export interface StatusResponse {
   /** 用户手动指定的设备 serial（多机时） */
   selected?: string | null;
   run?: RunSnapshot;
-  /** 卡片库索引：scenario id → 实拍图记录 */
+  /** 卡片库索引（跨设备取最新一张）：scenario id → 实拍图记录 */
   cards?: Record<string, CardShot>;
+  /** 按设备分开的卡片实拍：serial → { scenario id → 记录 }。多机时各显示各的 */
+  cardsBySerial?: Record<string, Record<string, CardShot>>;
   /** 电量百分比 0~100；-1 表示读不到（前端隐藏电量徽标） */
   battery?: number;
   /** 充电状态：charging / discharging / full / not-charging / unknown */
@@ -299,6 +319,23 @@ export interface StatusResponse {
   /** FANS 版检测：非 FANS 版时出行卡（接驳/检票口/航班）会被前端置灰 */
   fans?: FansInfo;
   /** 型号检测：NOTE 系列上纪念日策划案卡会被前端置灰 */
+  modelInfo?: ModelInfo;
+  /** 所有设备的运行快照：serial → 快照 */
+  runs?: Record<string, RunSnapshot>;
+  /** 正在跑的设备串号列表（可能不止一台） */
+  running?: string[];
+  /** adb 视角下所有 transport 及其状态：serial → device/offline/unauthorized */
+  targets?: Record<string, string>;
+  /** 每台设备各自的能力快照（国家/root/FANS/型号），并发时前端要按设备判断能不能跑 */
+  caps?: Record<string, DeviceCaps>;
+}
+
+/** 一台设备的能力快照：决定某张卡在这台机器上能不能跑。
+ *  与 /api/status 顶层同名字段同构，只是按 serial 分开。 */
+export interface DeviceCaps {
+  country?: CountryInfo;
+  root?: RootInfo;
+  fans?: FansInfo;
   modelInfo?: ModelInfo;
 }
 

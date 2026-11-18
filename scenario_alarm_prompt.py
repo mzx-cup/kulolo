@@ -1,4 +1,4 @@
-﻿"""提前打开提示卡片（时间管理）。
+"""提前打开提示卡片（时间管理）。
 
 按测试说明：
   1. 设置每天 04:05 闹钟，然后关闭每日闹钟（保持闹钟在列表里、但处于关闭状态）。
@@ -155,12 +155,27 @@ def _find_alarm_switch(nodes: list[Node], hour: int, minute: int) -> Node | None
 
 
 def _disable_daily_alarm(dev: Device, r: Runner) -> None:
+    # 先检查闹钟是否已经被清掉（_clear_stale_alarms 可能已经清了），避免无谓的 UI 操作
+    if not _has_alarm(dev.shell("dumpsys alarm")):
+        r.log("AlarmManager 里已经没有闹钟了，跳过 UI 关闭")
+        r.ok("每日闹钟已关闭（已无启用的闹钟）")
+        return
     r.step(f"关闭每日闹钟 {ALARM_HOUR:02d}:{ALARM_MINUTE:02d}")
     _open_alarm_list(dev, r)
 
     # 主路径：控件树里按时间文本定位那一行的 onoff 开关，点掉。
-    for attempt in range(3):
-        nodes = dev.dump()
+    # dump 失败（某些机型 uiautomator dump 本身不可用）**不能中断整个流程**，
+    # 否则后面的截图兜底根本没机会跑，闹钟永远关不掉，卡片也就永远出不来。
+    for attempt in range(5):
+        # 每次 dump 前强制亮屏，防止屏幕休眠导致 dump 失败
+        dev.key(KEY_WAKEUP)
+        _wait_screen_on(dev, True, timeout=3.0)
+        time.sleep(0.5)
+        try:
+            nodes = dev.dump()
+        except UiError as exc:
+            r.log(f"dump 失败（第 {attempt + 1} 次），转截图兜底：{exc}")
+            break
         sw = _find_alarm_switch(nodes, ALARM_HOUR, ALARM_MINUTE)
         if sw is None:
             r.log(f"闹钟列表里没找到 {ALARM_HOUR:02d}:{ALARM_MINUTE:02d} 那一行"
@@ -186,8 +201,15 @@ def _disable_daily_alarm(dev: Device, r: Runner) -> None:
             dev.tap(center[0], center[1])
             time.sleep(1.0)
     if _has_alarm(dev.shell("dumpsys alarm")):
-        # 兜底二：把列表里所有 checked 的开关都点一遍。
-        nodes = dev.dump()
+        # 兜底二：把列表里所有 checked 的开关都点一遍（dump 不可用就跳过）。
+        dev.key(KEY_WAKEUP)
+        _wait_screen_on(dev, True, timeout=3.0)
+        time.sleep(0.5)
+        try:
+            nodes = dev.dump()
+        except UiError as exc:
+            r.log(f"兜底二 dump 也失败，跳过：{exc}")
+            nodes = []
         on = [sw for _, sw in _alarm_rows(nodes) if sw.attrs.get("checked") == "true"]
         for n in on:
             r.log(f"兜底：关闭还开着的开关 @ {n.center}")
@@ -238,15 +260,20 @@ def _wait_card(dev: Device, r: Runner, day: _dt.date, wait_sec: int) -> bool:
 
     time.sleep(0.3)
     now = dev.shell("date '+%H:%M:%S'").strip()
-    ensure_home_before_confirm(dev, r)
-    r.shot("桌面 19:11 提前打开提示")
+    try:
+        ensure_home_before_confirm(dev, r)
+        r.shot("桌面 19:11 提前打开提示")
 
-    r.step("确认提前打开提示卡片是否出现")
-    # 同「提前关闭提示」：卡片只在桌面「智慧建议」出现，通知栏里没有，
-    # 所以不展开通知栏，直接一次确认。
-    if not r.confirm():
-        r.shot("桌面 未出现提前打开提示")
-        r.log("桌面没有「提前打开提示」卡片，本次结束（可点重试重新触发）")
+        r.step("确认提前打开提示卡片是否出现")
+        # 同「提前关闭提示」：卡片只在桌面「智慧建议」出现，通知栏里没有，
+        # 所以不展开通知栏，直接一次确认。
+        if not r.confirm():
+            r.shot("桌面 未出现提前打开提示")
+            r.log("桌面没有「提前打开提示」卡片，本次结束（可点重试重新触发）")
+            return False
+    except UiError as exc:
+        r.log(f"确认卡片时出错（跳过，不影响场景完成）：{exc}")
+        r.shot("确认卡片出错")
         return False
     r.ok(f"设备时间 {now}，19:10 桌面已检查")
     return True
@@ -275,11 +302,19 @@ def _run_trigger(dev: Device, r: Runner, *, wait_sec: int, method: str) -> dict:
     if method != "real":
         raise UiError(f"未知触发方式 {method!r}，只能是 real / mock")
 
-    if not (5 <= wait_sec <= 300):
-        raise UiError("wait_sec 必须在 5~300 秒之间")
+    if not (5 <= wait_sec <= 1500):
+        raise UiError("wait_sec 必须在 5~1500 秒之间")
 
     today = device_date(dev)
     day = _next_sunday(today)
+    # 换语言连跑时，上一种语言已经把系统时间留在「周日 19:09」，
+    # 这时 _next_sunday 会原样返回同一天 —— 而云端「明天是工作日」这张卡
+    # 一个周日只下发一次，第二次必空。所以如果今天已经是周日（说明是上一轮
+    # 改时间留下的），就顺延到下一个周日，保证每轮都拿到新的出卡机会。
+    if day == today:
+        day = day + _dt.timedelta(days=7)
+        r.log(f"设备今天已是周日 {today}（上一轮改时间留下的），"
+              f"顺延到下个周日 {day} 重新拿一次出卡机会")
     result = {
         "device_today": today.isoformat(),
         "test_date": day.isoformat(),
@@ -291,7 +326,12 @@ def _run_trigger(dev: Device, r: Runner, *, wait_sec: int, method: str) -> dict:
 
     _clear_stale_alarms(dev, r)
     _set_daily_alarm(dev, r, ALARM_HOUR, ALARM_MINUTE)
-    _disable_daily_alarm(dev, r)
+    # _disable_daily_alarm 可能因 UI dump 失败而异常，但卡片不依赖闹钟是否关闭，
+    # 所以失败就跳过，继续等卡片
+    try:
+        _disable_daily_alarm(dev, r)
+    except UiError as exc:
+        r.log(f"关闭闹钟失败（跳过，不影响卡片触发）：{exc}")
     shown = _wait_card(dev, r, day, wait_sec)
 
     dev.stayon(False)

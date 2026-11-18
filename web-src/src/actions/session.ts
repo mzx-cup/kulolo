@@ -109,10 +109,13 @@ export function clearLog(): void {
 
 /* ── 进度 ─────────────────────────────────────────────────────────── */
 
-export function startClock(estimateSec: number): void {
+export function startClock(estimateSec: number, startedAt?: number | null): void {
   stopClock();
   runEstimateSec = estimateSec;
-  runStart = Date.now();
+  /* startedAt（秒级时间戳）= 这一轮真正开跑的时刻。切到一台「正在跑」的设备、
+     或页面刷新时后端还在跑，用它对齐起点 —— 计时和进度接着它已经跑过的时长走，
+     而不是从 00:00 重新数。tickElapsed 只增不减，第一拍就直接跳到正确位置。 */
+  runStart = startedAt ? startedAt * 1000 : Date.now();
   state.progress = 0;
   state.elapsedText = "00:00";
   state.elapsedFade = false;
@@ -148,10 +151,13 @@ export function tickElapsed(): void {
   state.progress = Math.min(0.95, p);
 }
 
-/** 结束一瞬间把进度条推满，视觉上有个收束 */
-export function finishClock(ok: boolean): void {
+/** 结束一瞬间把进度条推满，视觉上有个收束。
+ *  无论出没出卡都推满：进度环说的是「这一轮跑了多少」，跑完了就是 100% ——
+ *  停在 95% 看着像卡死（成功但没出卡的机器就吃过这个亏）。
+ *  成没成功由颜色（runTone）和结论文字说。 */
+export function finishClock(_ok: boolean): void {
   stopClock();
-  state.progress = ok ? 1 : state.progress;
+  state.progress = 1;
   fadeElapsedLater();
 }
 

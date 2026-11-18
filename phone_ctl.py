@@ -178,6 +178,9 @@ class Device:
         self._stayon_changed = False
         self._size: tuple[int, int] | None = None
         self._model: str | None = None
+        # 运行期由 main._run_scenario 挂上 sess.ctrl：「暂停/结束」在等待循环
+        # 和每个动作前实时生效（见 _ctl_gate）。平时为 None，状态探测不受影响。
+        self.control: dict | None = None
         # 有些 XOS 版本 `uiautomator dump /dev/tty` 会写出 XML 但不退出，
         # 一旦探到就置 True，本次运行后续都走落盘式 dump。
         self._dump_file_mode = False
@@ -186,6 +189,44 @@ class Device:
         self._call(lambda: self.d.shell("echo ok"))
 
     # ---------- 基础 ----------
+    def _ctl_gate(self) -> float:
+        """场景级「暂停 / 结束」的落地点：等待循环每轮、每个动作前都过一次。
+
+        为什么不在 _call() 里统一拦：运行期间 /api/status 的电量、焦点、截图
+        探测和场景共用同一个 Device 句柄，在 _call 拦会把状态轮询一起堵死。
+        等待循环和动作（tap/key/swipe）只有场景流程会走，拦在这里刚刚好。
+
+        stop  → 抛 UiError("用户结束场景")，和 Runner.check() 同一条退出路径；
+        paused → 在这里堵住（0.3s 一查），恢复后返回这次堵住的秒数，调用方
+        加回自己的 deadline —— 否则暂停一分钟，等待窗口就白白超时了。
+        """
+        ctl = self.control
+        if not ctl:
+            return 0.0
+        if ctl.get("stop"):
+            raise UiError("用户结束场景")
+        paused = 0.0
+        while ctl.get("paused"):
+            if ctl.get("stop"):
+                raise UiError("用户结束场景")
+            time.sleep(0.3)
+            paused += 0.3
+        return paused
+
+    def _ctl_sleep(self, sec: float) -> float:
+        """分段睡觉：暂停时冻住（不再消耗秒数），结束立刻抛出。
+
+        返回这段睡觉期间因暂停堵住的秒数（调用方加回 deadline；不关心就忽略）。
+        """
+        left = max(0.0, sec)
+        paused = 0.0
+        while left > 0:
+            paused += self._ctl_gate()
+            step = min(0.3, left)
+            time.sleep(step)
+            left -= step
+        return paused
+
     def _wait_transport(self, timeout: float = 20.0) -> None:
         """等设备重新注册回 adb server，回来后重建 adbutils 句柄。
 
@@ -195,6 +236,7 @@ class Device:
         """
         deadline = time.time() + timeout
         while True:
+            deadline += self._ctl_gate()
             try:
                 for d in adbutils.adb.device_list():
                     if d.serial == self.serial and d.get_state() == "device":
@@ -207,7 +249,7 @@ class Device:
                     f"设备 {self.serial} 掉线了，等了 {timeout:.0f} 秒还没回来。"
                     "请检查 USB 线是否插稳、手机有没有弹出「允许 USB 调试」。"
                 )
-            time.sleep(0.5)
+            deadline += self._ctl_sleep(0.5)
 
     def _call(self, fn):
         """跑一次 adb 操作 fn()（无参闭包，内部自己取 self.d）。
@@ -267,7 +309,7 @@ class Device:
             # 先清掉上一轮可能还卡着的 uiautomator，否则新的那个拿不到桥接
             self.shell("pkill -9 -f uiautomator >/dev/null 2>&1")
             self.shell(f"rm -f {remote}")
-            time.sleep(0.4)
+            self._ctl_sleep(0.4)
             # 前台跑，超时是我们故意设的：文件基本已经写好了，只是进程不退
             self.shell_timeout(f"uiautomator dump {remote}", timeout=timeout)
 
@@ -275,12 +317,13 @@ class Device:
             deadline = time.time() + 5.0
             xml = ""
             while time.time() < deadline:
+                deadline += self._ctl_gate()
                 size = (self.shell(f"stat -c %s {remote} 2>/dev/null") or "").strip()
                 if size.isdigit() and int(size) > 200:
                     xml = self.shell(f"cat {remote}")
                     if "</hierarchy>" in xml:
                         break
-                time.sleep(0.3)
+                deadline += self._ctl_sleep(0.3)
             self.shell(f"rm -f {remote}; pkill -9 -f uiautomator >/dev/null 2>&1")
 
             end = xml.find("</hierarchy>")
@@ -322,7 +365,7 @@ class Device:
                 if nodes:
                     return nodes
                 last = "落盘式 dump 也没拿到内容"
-                time.sleep(0.6)
+                self._ctl_sleep(0.6)
                 continue
             end = raw.find("</hierarchy>")
             xml = raw[: end + len("</hierarchy>")] if end != -1 else raw
@@ -332,7 +375,7 @@ class Device:
             if nodes:
                 return nodes
             last = raw[:200]
-            time.sleep(0.6)
+            self._ctl_sleep(0.6)
         raise UiError("控件树为空，dump 可能失败。原始输出前 200 字符：" + repr(last))
 
     def clear_atomic_services(self):
@@ -342,20 +385,25 @@ class Device:
         停留页、卡片被划走的位置都在 launcher 的 SharedPreferences 里，
         不清的话重试时经常「新卡片被旧状态挡住」。
         """
+        self._ctl_gate()
         for pkg in (LAUNCHER_PKG, ATOMIC_PKG, ATOMIC_CORE_PKG):
             self.shell(f"pm clear {pkg}")
             self.log(f"[info] 已清空 {pkg}")
 
     def key(self, keycode: int) -> None:
+        self._ctl_gate()
         self.shell(f"input keyevent {keycode}")
 
     def tap(self, x: int, y: int) -> None:
+        self._ctl_gate()
         self.shell(f"input tap {int(x)} {int(y)}")
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, ms: int = 300) -> None:
+        self._ctl_gate()
         self.shell(f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} {int(ms)}")
 
     def input_text(self, text: str) -> None:
+        self._ctl_gate()
         if not re.fullmatch(r"[A-Za-z0-9@._%+=:,-]*", text):
             raise UiError(
                 f"input text 只支持 ASCII 字母数字和少量符号，收到 {text!r}。"
@@ -376,12 +424,13 @@ class Device:
         deadline = time.time() + timeout
         last = ""
         while True:
+            deadline += self._ctl_gate()
             last = self.focus()
             if needle.lower() in last.lower():
                 return last
             if time.time() >= deadline:
                 raise UiError(f"等待窗口 {needle!r} 超时({timeout}s)，当前 {last!r}")
-            time.sleep(interval)
+            deadline += self._ctl_sleep(interval)
 
     def keyguard_showing(self) -> bool:
         return self.locked()
@@ -553,7 +602,7 @@ class Device:
         """
         for i in range(max_presses):
             self.key(KEY_HOME)
-            time.sleep(settle if i == 0 else 0.5)
+            self._ctl_sleep(settle if i == 0 else 0.5)
             if self.at_launcher_home():
                 return True
         return False
@@ -581,9 +630,10 @@ class Device:
         这样一次 dump 就命中，而不是 dump 失败后再等一次（每次 dump 2.4s）。
         """
         if settle:
-            time.sleep(settle)
+            self._ctl_sleep(settle)
         deadline = time.time() + timeout
         while True:
+            deadline += self._ctl_gate()
             try:
                 nodes = self.dump()
             except UiError:
@@ -604,21 +654,22 @@ class Device:
     def wait_gone(self, timeout: float = 8.0, settle: float = 0.3, **kw) -> None:
         """等控件消失（对话框关闭），按 dump 轮询。"""
         if settle:
-            time.sleep(settle)
+            self._ctl_sleep(settle)
         deadline = time.time() + timeout
         while True:
+            deadline += self._ctl_gate()
             if self.find_opt(**kw) is None:
                 return
             if time.time() >= deadline:
                 raise UiError(f"等待控件消失超时({timeout}s) {kw}")
-            time.sleep(0.4)
+            deadline += self._ctl_sleep(0.4)
 
     # ---------- 动作 ----------
     def tap_node(self, node: Node, settle: float = 0.4) -> None:
         x, y = node.center
         self.log(f"tap ({x},{y}) {node}")
         self.tap(x, y)
-        time.sleep(settle)
+        self._ctl_sleep(settle)
 
     def tap_by(self, settle: float = 0.5, **kw) -> Node:
         n = self.find(**kw)
@@ -660,7 +711,7 @@ class Device:
                 # 上滑(终点 y 更小) = 数值增大
                 self.swipe(cx, cy, cx, cy - units * WHEEL_PX_PER_UNIT, 250)
                 self.log(f"滚轮 {rid}: {cur[rid]} -> {targets[rid]} (滑 {units} 格)")
-            time.sleep(WHEEL_SETTLE)
+            self._ctl_sleep(WHEEL_SETTLE)
             nodes = None   # 滚轮已动，下一轮必须重新 dump
         _, cur = self.wheel_values(*targets)
         raise UiError(f"滚轮无法收敛：目标 {targets}，当前 {cur}")

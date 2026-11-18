@@ -420,22 +420,23 @@ def run(dev: Device | None = None, emit=None, *,
                         SAVING_HINTS_ZH, SAVING_HINTS_EN, SAVING_HINTS_AR,
                         "停电省电建议卡片")
         result["card_text"] = hit
+
+        # 确认卡片在还原电池之前 —— reset_battery 会让卡片立刻消失
+        r.step("确认智慧建议卡片")
+        ensure_home_before_confirm(dev, r)
+        ok = bool(hit) or r.confirm()
+        if not ok:
+            raise UiError(
+                f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到省电建议卡片，"
+                "日志里也没有 tvTitle=省电建议 的渲染记录。"
+                "常见原因：①电量没低于 49% 或设备被判定在充电（规则 51/31）；"
+                f"②{KPLC_AREA} / {target.isoformat()} 当天没有停电公告；"
+                "③当天的停电卡额度已经被预警卡用掉（三张卡同属 conflict_group"
+                " kplc_power_outage_active，先到的会把后来的 DROP）。")
+        r.ok(f"已确认停电省电建议卡片：{hit or '人工确认'}")
     finally:
         # 电池 mock 不还原会污染后续所有跟电量相关的卡片
         reset_battery(dev, r)
-
-    r.step("确认智慧建议卡片")
-    ensure_home_before_confirm(dev, r)
-    ok = bool(hit) or r.confirm()
-    if not ok:
-        raise UiError(
-            f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到省电建议卡片，"
-            "日志里也没有 tvTitle=省电建议 的渲染记录。"
-            "常见原因：①电量没低于 49% 或设备被判定在充电（规则 51/31）；"
-            f"②{KPLC_AREA} / {target.isoformat()} 当天没有停电公告；"
-            "③当天的停电卡额度已经被预警卡用掉（三张卡同属 conflict_group"
-            " kplc_power_outage_active，先到的会把后来的 DROP）。")
-    r.ok(f"已确认停电省电建议卡片：{hit or '人工确认'}")
 
     dev.stayon(False)
     result["device_time_after"] = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()

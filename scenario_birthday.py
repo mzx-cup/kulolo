@@ -1035,21 +1035,22 @@ def _focus_or_close_shade(dev: Device, needle: str, timeout: float = 15.0) -> st
     """wait_focus 的兜底版：等待窗口期间若焦点变成通知栏，先收起再继续等。"""
     deadline = time.time() + timeout
     while True:
+        deadline += dev._ctl_gate()
         focus = dev.focus()
         if needle.lower() in focus.lower():
             return focus
         if "popupwindow" in focus.lower():
             dev.log("检测到遮挡 PopupWindow，按返回关闭")
             dev.key(KEY_BACK)
-            time.sleep(0.4)
+            deadline += dev._ctl_sleep(0.4)
             continue
         if "notification" in focus.lower():
             _close_shade(dev)
-            time.sleep(0.3)
+            deadline += dev._ctl_sleep(0.3)
             continue
         if time.time() >= deadline:
             raise UiError(f"等待窗口 {needle!r} 超时({timeout}s)，当前 {focus!r}")
-        time.sleep(0.25)
+        deadline += dev._ctl_sleep(0.25)
 
 
 def _prepare(dev: Device, r: Runner) -> tuple[int, int]:
@@ -1275,6 +1276,17 @@ def _add_important_event(dev: Device, r: Runner, name: str, *,
     dev.wait_nodes(timeout=15, settle=0.8, rid="fab_new_layout")
     r.ok("事件已保存，已回到日历主页")
     r.shot("保存后")
+    # 验证事件确实入了 CalendarProvider（防止 UI 看似保存成功但实际未落库）
+    time.sleep(1)
+    esc = name.replace("'", "''")
+    _chk = dev.shell(
+        "content query --uri content://com.android.calendar/events "
+        f"--projection _id:title --where \"title='{esc}'\""
+    )
+    if "Row: " not in _chk:
+        r.shot("保存后未入日历")
+        raise UiError(f"保存后事件未入 CalendarProvider: {name!r}\n查询: {_chk[:200]}")
+    r.log(f"已验证事件入 CalendarProvider: {_chk.strip()[:80]}")
 
 
 def _poll_text(dev: Device, labels: tuple[str, ...], timeout: float = 10) -> Node:

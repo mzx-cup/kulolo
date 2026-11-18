@@ -48,10 +48,13 @@ import scenario_satellite
 import scenario_smart_traffic
 import scenario_summary_report
 import scenario_personal_knowledge
+import scenario_worship_mode
 from phone_ctl import Device, UiError
 
 HOST = "127.0.0.1"
 PORT = 8765
+_START_TIME = time.time()
+SCENARIO_MAX_SEC = 40 * 60  # 看门狗：场景最长跑 40 分钟（闹钟卡需等 20 分钟出卡）
 # 前端产物是只读资源：源码直跑时在工作目录，打包后在 exe 的解包目录里。
 WEB = runtime_paths.resource_path("web")
 
@@ -399,7 +402,8 @@ SCENARIOS = [
         "group": "时间管理",
         "icon": "clock",
         "retryable": False,
-        "card_keywords": ("延后", "睡得有点晚", "闹钟", "alarm", "delay", "snooze"),
+        "card_keywords": ("延后", "睡得有点晚", "闹钟", "alarm", "delay", "snooze",
+                          "تأجيل", "منبه", "تأخير", "غفوة"),
         "params": [
             {"key": "method", "type": "select", "label": "触发方式",
              "value": "real", "options": METHOD_OPTIONS},
@@ -426,7 +430,8 @@ SCENARIOS = [
         "icon": "clock",
         "retryable": False,
         "card_keywords": ("要开启明天的闹钟吗", "明天是工作日", "开启明天的闹钟",
-                          "turn on tomorrow", "tomorrow's alarm", "workday"),
+                          "turn on tomorrow", "tomorrow's alarm", "workday",
+                          "تشغيل منبه الغد", "غدًا يوم عمل", "تفعيل المنبه"),
         "params": [
             {"key": "method", "type": "select", "label": "触发方式",
              "value": "real", "options": METHOD_OPTIONS},
@@ -450,7 +455,12 @@ SCENARIOS = [
         "icon": "clock",
         "retryable": False,
         "card_keywords": ("要关闭明天的闹钟吗", "明天是休息日", "关闭明天的闹钟",
-                          "turn off tomorrow", "tomorrow's alarm", "day off"),
+                          "turn off tomorrow", "tomorrow's alarm", "day off",
+                          # 实测 ar-EG 卡片原文：خذ استراحة. / إيقاف تشغيل منبّه الغد؟ / إيقاف التشغيل
+                          # 注意是「إيقاف تشغيل」（关闭+启用）不是「إيقاف」，
+                          # منبّه 带 shadda（ّ），照抄原文才匹配得上。
+                          "إيقاف تشغيل منبّه الغد", "إيقاف تشغيل منبه الغد",
+                          "غدًا يوم راحة", "غدا يوم راحة", "تعطيل المنبه"),
         "params": [
             {"key": "method", "type": "select", "label": "触发方式",
              "value": "real", "options": METHOD_OPTIONS},
@@ -515,19 +525,24 @@ SCENARIOS = [
         "id": "courier_parcel",
         "title": "快递服务卡片",
         "tag": "courier · parcel · sms",
-        "desc": "往短信库写一条取件码短信，让桌面智慧建议出现「快递提醒」卡片。"
-                "按用户口径四步走：把系统时间调到 17:16 → 发短信（写入收件箱，"
-                "正文带验证码/取件码）→ 把时间调到 17:58 → 息屏两分钟，"
-                "再亮屏上滑解锁，桌面智慧建议小部件里出现「快递提醒 / 取件码」卡。"
-                "不用 root、不装任何 App：靠 atomicbrain 的短信感知器认领新短信后"
-                "派发事件给 TPK 出卡。三个必要条件已内置：appops 放行 WRITE_SMS、"
-                "插入时绑 restricted=0、同一天已触发过就自动顺延到第二天。",
+        "desc": "让桌面智慧建议出现「快递提醒 / 取件码」卡片，三条路可选。"
+                "默认 auto：先按用户口径四步走（系统时间调到 17:16 → 往短信收件箱"
+                "写一条取件码短信 → 时间调到 17:58 → 息屏两分钟 → 亮屏上滑解锁），"
+                "解锁后盯 10 秒；没出卡就自动走主路兜底 —— 把一条 MockIntentEvent "
+                "直投给 atomicbrain 的 DebugService，TACS 按 serviceId=03074 从 APK "
+                "预置目录加载 TPK 渲染成卡，绕开短信、感知器与规则引擎。"
+                "选 mock 则跳过发短信与息屏，改完时间直接投卡（几秒出卡，调试用）。"
+                "不用 root、不装任何 App；卡片文案跟着系统语言走（中 / 英 / 阿）。",
         "module": scenario_courier,
         "group": "出行&快递服务",
         "icon": "parcel",
         "retryable": False,
         "card_keywords": scenario_courier.CARD_KEYWORDS,
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "auto",
+             "options": [{"v": "auto", "t": "自动（先短信，出不来直投）"},
+                         {"v": "mock", "t": "直投卡片（快，调试用）"},
+                         {"v": "sms", "t": "只走短信（还原四步流程）"}]},
             {"key": "hour", "type": "time", "label": "发短信时间", "h": 17, "m": 16},
             {"key": "gap_min", "type": "number", "label": "发完等（分钟）",
              "value": 42, "min": 1, "max": 180, "unit": "分钟"},
@@ -537,12 +552,13 @@ SCENARIOS = [
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
         ],
         "hidden": {"sender": scenario_courier.DEFAULT_SENDER,
-                   "body": scenario_courier.DEFAULT_BODY},
+                   "body": scenario_courier.DEFAULT_BODY,
+                   "code": "3375"},
         "specs": [
             {"k": "发短信", "v": "17:16"},
             {"k": "息屏", "v": "17:58 起 2 分钟"},
-            {"k": "前置", "v": "appops WRITE_SMS + restricted=0"},
-            {"k": "重触发", "v": "自动换下一天"},
+            {"k": "主路", "v": "MockIntentEvent 直投 TACS"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
     _life_card(
@@ -730,7 +746,8 @@ SCENARIOS = [
         "group": "BoomPlay",
         "icon": "music",
         "retryable": False,
-        "card_keywords": ("最近播放", "Boomplay", "boomplay", "音乐", "music", "recently played"),
+        "card_keywords": ("最近播放", "Boomplay", "boomplay", "音乐", "music", "recently played",
+                          "تشغيل حديث", "موسيقى", "تم تشغيله مؤخرًا"),
         "params": [
             {"key": "gap", "type": "select", "label": "间隔（频率控制）",
              "value": "2h",
@@ -763,7 +780,8 @@ SCENARIOS = [
         "group": "玩机技巧卡片",
         "icon": "satellite",
         "retryable": False,
-        "card_keywords": ("卫星通话", "卫星", "satellite", "Satellite"),
+        "card_keywords": ("卫星通话", "卫星", "satellite", "Satellite",
+                          "مكالمة عبر القمر الصناعي", "قمر صناعي"),
         "params": [
             {"key": "wait_sec", "type": "number", "label": "10点后等待",
              "value": 75, "min": 65, "max": 300, "unit": "秒"},
@@ -787,7 +805,8 @@ SCENARIOS = [
         # 总结类卡片靠系统定时 + 云端下发渲染，pm clear launcher3 会把智慧建议
         # 小部件整个删掉，之后每轮只能读到空小部件 —— 所以禁止清缓存重试。
         "no_cache_clear": True,
-        "card_keywords": ("月度总结", "本月总结", "体验报告", "monthly summary", "monthly report"),
+        "card_keywords": ("月度总结", "本月总结", "体验报告", "monthly summary", "monthly report",
+                          "ملخص شهري", "تقرير شهري", "ملخص الشهر"),
         "params": [
             {"key": "wait_sec", "type": "number", "label": "解锁后等待",
               "value": 90, "min": 30, "max": 180, "unit": "秒"},
@@ -816,7 +835,8 @@ SCENARIOS = [
         # "yearly summary" / "annual report"，实测把已经出来的卡判成了没出卡。
         "card_keywords": ("年度总结", "年度报告", "体验报告",
                           "annual summary", "yearly summary", "annual report",
-                          "annual review"),
+                          "annual review",
+                          "ملخص سنوي", "تقرير سنوي", "مراجعة سنوية"),
         "params": [
             {"key": "wait_sec", "type": "number", "label": "解锁后等待",
               "value": 90, "min": 30, "max": 180, "unit": "秒"},
@@ -839,7 +859,8 @@ SCENARIOS = [
         "group": "位置感知卡片",
         "icon": "globe",
         "retryable": False,
-        "card_keywords": ("跨国", "跨城", "印度", "India", "in India", "abroad"),
+        "card_keywords": ("跨国", "跨城", "印度", "India", "in India", "abroad",
+                          "عبر الحدود", "خارج البلاد", "الهند"),
         "params": [
             {"key": "method", "type": "select", "label": "触发方式",
              "value": "mock_country",
@@ -864,10 +885,12 @@ SCENARIOS = [
         "id": "power_outage_warning",
         "title": "停电预警卡片",
         "tag": "kplc · outage · warning",
-        "desc": "需要 root 版设备（要向受 START_TCE_SERVICE 保护的 TceService 注入数据）。"
-                "联网，时区改内罗毕、国家改 KE，注入 5 条内罗毕夜间证据把常住区变成 "
-                "KE-30/Nairobi；清 atomiccore + atomicbrain，时间调到目标日 11:49，"
-                "息屏 60 秒后亮屏解锁，约 25 秒后桌面出现停电预警卡片。",
+        "desc": "默认走直投：把 AITIPS_Power_outage 的 intent 连同 TPK 渲染字段交给 "
+                "atomicbrain 的调试服务，绕开规则引擎与 KPLC 公告，改时间后几秒出卡，"
+                "不需要 root。"
+                "选「只走真实链路」才要 root 版设备：向受 START_TCE_SERVICE 保护的 "
+                "TceService 注入内罗毕夜间证据把常住区变成 KE-30，清 atomiccore + "
+                "atomicbrain，时间调到目标日 11:49，息屏 60 秒后亮屏解锁等卡。",
         "module": scenario_power_outage,
         "group": "停电建议",
         "icon": "bolt",
@@ -878,6 +901,12 @@ SCENARIOS = [
             "انقطاع التيار", "انقطاع الكهرباء", "الكهرباء",
         ),
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "mock",
+             "options": [
+                 {"v": "mock", "t": "直投卡片（快，推荐）"},
+                 {"v": "auto", "t": "自动（真实链路出不来就直投）"},
+                 {"v": "real", "t": "只走真实链路（需 root）"},
+             ]},
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
@@ -895,8 +924,9 @@ SCENARIOS = [
         ],
         "specs": [
             {"k": "规则", "v": "64379 · KPLC"},
-            {"k": "常住区", "v": "KE-30 / Nairobi"},
-            {"k": "时间", "v": "11:49 · 息屏 60s"},
+            {"k": "主路", "v": "MockIntentEvent 直投 64379"},
+            {"k": "常住区", "v": "KE-30 / Nairobi（真链路才要）"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
     {
@@ -983,11 +1013,11 @@ SCENARIOS = [
         "id": "smart_traffic",
         "title": "智能路况卡片",
         "tag": "smart · traffic · weather",
-        "desc": "对应 atomicbrain 规则 10058（需 08:00~11:59 的末闹 dismiss 时刻、"
-                "当天异常天气进记忆、每天 1 次额度）。①Mock：调试页滑到底部先点「清理智能"
-                "路况当日计数」再点「MOCK 智能路况卡」，回桌面十几秒出卡。②真实：刷新天气 "
-                "App、时间调到 12 点前、写异常天气进记忆，再设「下一分钟」闹钟，"
-                "息屏等响、关掉后解锁出卡。",
+        "desc": "对应 atomicbrain 规则 10058。默认走直投：把 AITIPS_Road_conditions 的 "
+                "intent 连同 TPK 渲染字段（tvTitle / tvTemp / tvWeather / tvMessage）交给 "
+                "atomicbrain 的调试服务，绕开规则引擎、天气记忆和闹钟，几秒出卡。"
+                "备路仍是老的两条：①Mock 页点「清理智能路况当日计数」+「MOCK 智能路况卡」；"
+                "②真实链路刷天气、时间调到 12 点前、写异常天气进记忆、设闹钟等响再解锁。",
         "module": scenario_smart_traffic,
         "group": "路况天气",
         "icon": "road",
@@ -999,7 +1029,11 @@ SCENARIOS = [
         "retryable": False,
         "params": [
             {"key": "method", "type": "select", "label": "触发方式",
-             "value": "mock", "options": METHOD_OPTIONS},
+             "value": "direct", "options": [
+                 {"v": "direct", "t": "直投卡片（快，推荐）"},
+                 {"v": "mock", "t": "调试页 MOCK（需要调试页按钮）"},
+                 {"v": "real", "t": "只走真实链路（天气记忆 + 闹钟）"},
+             ]},
             {"key": "abnormal_type", "type": "select", "label": "异常天气",
              "value": 7, "options": [
                  {"v": 7, "t": "暴雨（7）"},
@@ -1018,8 +1052,9 @@ SCENARIOS = [
         ],
         "specs": [
             {"k": "规则", "v": "10058 · 智能路况"},
+            {"k": "主路", "v": "MockIntentEvent 直投 90819"},
             {"k": "异常天气", "v": "7 暴雨 / 10 大雨 / 12 中雨 / 15 雷雨"},
-            {"k": "额度", "v": "每天 1 次"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
     {
@@ -1203,6 +1238,40 @@ SCENARIOS = [
             {"k": "额度", "v": "总共 6 次 · 每天 1 次"},
         ],
     },
+    {
+        "id": "worship_mode",
+        "title": "开启礼拜模式卡片",
+        "tag": "worship · prayer · BD · card",
+        "desc": "青绿色清真寺底图的「启用礼拜模式」卡片（规则 10098 · "
+                "intent AITIPS_Worship_Mode）。①OOBE 国家必须是孟加拉 BD"
+                "（ability 29）；②设置/声音与振动/礼拜模式必须关闭"
+                "（ability 59）；③时钟 App 里打开穆斯林时钟并授予定位权限；"
+                "④把系统时间拨到某个礼拜前 15~30 分钟，息屏亮屏解锁出卡。"
+                "频控：总共 3 次 / 30 天 2 次 / 间隔 7 天，只有恢复出厂才重置。",
+        "module": scenario_worship_mode,
+        "group": "礼拜模式",
+        "icon": "moon",
+        "retryable": False,
+        # 声明关键词 → main._confirm_fn 会走「识别 + 抠图入库」这条链路。
+        # 场景里已经用 card_probe 认出卡片并放进 r.pre_hit，_confirm_fn 看到
+        # pre_hit 就直接抠图，不再回桌面重扫 90 秒（重扫会把轮播划走）。
+        "card_keywords": scenario_worship_mode.CARD_KEYWORDS,
+        "params": [
+            {"key": "lead_min", "type": "number", "label": "提前量",
+             "value": 18, "min": 15, "max": 30, "unit": "分钟"},
+            {"key": "off_sec", "type": "number", "label": "息屏",
+             "value": 6, "min": 3, "max": 60, "unit": "秒"},
+            {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
+             "value": 10, "min": 3, "max": 90, "unit": "秒"},
+            {"key": "reset_freq", "type": "number", "label": "重置频控",
+             "value": 0, "min": 0, "max": 1, "unit": "（1=清计数）"},
+        ],
+        "specs": [
+            {"k": "规则", "v": "10098 · 孟加拉礼拜模式"},
+            {"k": "国家", "v": "OOBE 必须选孟加拉（BD）"},
+            {"k": "额度", "v": "总共 3 次 · 30 天 2 次 · 间隔 7 天"},
+        ],
+    },
 ]
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
 
@@ -1225,25 +1294,220 @@ MIME = {
 }
 
 _lock = threading.Lock()
-_events: list[dict] = []
-_state = {"running": False, "result": None, "error": None,
-          "scenario": None, "started_at": None, "finished_at": None}
-# 上一次跑完的场景：id + 是否算成功（confirmed_ok is False 或抛异常 → 失败）。
-# 用它兜底：同一个场景上次没触发成功，这次再点运行就自动当「重试」处理（先清原子服务），
-# 不依赖前端是否带 retry=1（老页面缓存 JS 时会漏传）。
-_prev_run = {"id": None, "ok": False}
-_ctrl = {"paused": False, "stop": False}          # 场景线程运行控制（暂停/结束）
-_confirm_evt = threading.Event()                  # 场景线程等待前端确认卡片
-_confirm_state = {"pending": False, "ok": None}   # pending=等待中；ok=True已触发/False未触发
-_ask_evt = threading.Event()                      # 场景线程等待前端回答前置问题
-_ask_state = {"pending": False, "ok": None, "prompt": ""}   # 触发前询问（如 OOBE 国家）
-_dev: Device | None = None
-_selected: str | None = None   # 用户在多个设备里指定的首选串号；失效后自动回落
+
+# ── 多设备并发：每台设备一个 Session ──────────────────────────────────
+#
+# 以前这里是一堆模块级单例（_state / _ctrl / _events / _confirm_state / _dev…），
+# 天生只能跑一台设备：第二台只要一点运行就会撞上「已有任务在运行」。
+# 现在按串号拆成 Session，一台设备一份上下文；场景侧一行都不用改 ——
+# 场景拿到的 emit / control / confirm_fn / ask_fn 本来就是参数，它们从不 import main。
+EVENT_LIMIT = 4000   # 每台设备最多留这么多条事件，跑久了自动滚掉最老的
+
+_selected: str | None = None   # 前端「正在查看」的串号；失效后自动回落
 _model_cache: dict[str, str] = {}   # serial -> ro.product.model，读过就记住
-_country_cache: tuple[float, dict] | None = None   # (时间戳, 国家检测结果)，10 秒缓存
-_root_cache: tuple[float, dict] | None = None      # (时间戳, root 检测结果)，10 秒缓存
-_fans_cache: tuple[float, dict] | None = None      # (时间戳, FANS 版检测结果)，10 秒缓存
-_model_info_cache: tuple[float, dict] | None = None   # (时间戳, 型号检测结果)，30 秒缓存
+# 下面四个都是 serial -> (时间戳, 结果)：多台设备各测各的，不能共用一份。
+_country_cache: dict[str, tuple[float, dict]] = {}      # 国家检测，10 秒缓存
+_root_cache: dict[str, tuple[float, dict]] = {}         # root 检测，10 秒缓存
+_fans_cache: dict[str, tuple[float, dict]] = {}         # FANS 版检测，10 秒缓存
+_model_info_cache: dict[str, tuple[float, dict]] = {}   # 型号检测，30 秒缓存
+_caps_cache: dict[str, tuple[float, dict]] = {}         # 能力快照（给前端置灰用），60 秒
+_caps_warming: set[str] = set()
+_CAPS_TTL = 60.0
+
+
+class Session:
+    """一台设备的独立运行上下文。原先「全进程唯一」的东西都搬到了这里。
+
+    每台设备各自持有：设备句柄、事件流（含独立自增 id）、运行快照、上次结果、
+    暂停/结束开关、卡片确认与前置询问的等待状态。这样两台设备可以同时跑同一张
+    或不同的卡片，事件、进度、暂停、结束全都互不干扰。
+    """
+
+    __slots__ = ("serial", "dev", "events", "seq", "run", "prev_run", "ctrl",
+                 "confirm_evt", "confirm_state", "ask_evt", "ask_state", "thread")
+
+    def __init__(self, serial: str):
+        self.serial = serial
+        self.dev: Device | None = None
+        self.events: list[dict] = []
+        self.seq = 0
+        self.run = {"running": False, "result": None, "error": None,
+                    "scenario": None, "started_at": None, "finished_at": None}
+        self.prev_run = {"id": None, "ok": False}
+        self.ctrl = {"paused": False, "stop": False}
+        self.confirm_evt = threading.Event()
+        self.confirm_state = {"pending": False, "ok": None}
+        self.ask_evt = threading.Event()
+        self.ask_state = {"pending": False, "ok": None, "prompt": ""}
+        self.thread: threading.Thread | None = None
+
+    # ---- 事件流：一台设备一条，id 用进程内全局递增 ----
+    #
+    # id 全局递增（不是每台各从 1 开始）：这样「不带 serial 拉全部事件」时
+    # 几台设备的流合并起来仍然是一条严格递增的序列，一条游标就能同时跟住
+    # 所有设备；而单台的事件 id 也必然递增，所以 ?serial= 的按台游标照样能用。
+    def emit(self, e: dict) -> None:
+        global _ev_seq
+        with _lock:
+            e = dict(e)
+            _ev_seq += 1
+            self.seq = _ev_seq
+            e["id"] = self.seq            # 全局递增，前端一条游标跟所有设备
+            e["ts"] = round(time.time(), 3)
+            e["serial"] = self.serial
+            self.events.append(e)
+            if len(self.events) > EVENT_LIMIT:
+                del self.events[:len(self.events) - EVENT_LIMIT]
+
+    def log(self, msg: str, no: int = 0) -> None:
+        self.emit({"t": "log", "no": no, "msg": msg})
+
+    def events_after(self, after_id: int) -> list[dict]:
+        with _lock:
+            return [dict(e) for e in self.events if e["id"] > after_id]
+
+    def snapshot(self) -> dict:
+        """给 /api/status、/api/events 用的运行快照。
+
+        必须带 result：多机时前端「正在看的那台」用的就是这份快照（d.runs[serial]），
+        不带 result 的话成功跑完的机器前端拿不到 confirmed_ok / summary，
+        进度会永远停在 95%、结算动效也不会触发 —— 出卡的机器显示「未出卡」，
+        没出卡的反而因为 error 字段有值能正常结算（木桶效应）。"""
+        with _lock:
+            return {"serial": self.serial,
+                    "running": bool(self.run["running"]),
+                    "paused": bool(self.ctrl["paused"]),
+                    "result": self.run["result"],
+                    "scenario": self.run["scenario"],
+                    "started_at": self.run["started_at"],
+                    "finished_at": self.run["finished_at"],
+                    "error": self.run["error"]}
+
+    def full_run(self) -> dict:
+        with _lock:
+            return {k: self.run[k] for k in
+                    ("running", "result", "error", "scenario",
+                     "started_at", "finished_at")} | {"paused": self.ctrl["paused"],
+                                                     "serial": self.serial}
+
+
+_SESSIONS: dict[str, Session] = {}
+_ev_seq = 0   # 全局事件序号：合并多台事件流时保证 id 唯一且递增
+
+
+def _session(serial: str) -> Session:
+    """按串号拿 Session（没有就建一个）。串号允许为空串（当前没有设备）。"""
+    key = str(serial or "")
+    with _lock:
+        sess = _SESSIONS.get(key)
+        if sess is None:
+            sess = _SESSIONS[key] = Session(key)
+        return sess
+
+
+def _peek_session(serial: str) -> "Session | None":
+    """只查不建：给「只想读状态」的地方用，避免凭空造出一条空会话。"""
+    with _lock:
+        return _SESSIONS.get(str(serial or ""))
+
+
+def _all_sessions() -> list["Session"]:
+    with _lock:
+        return list(_SESSIONS.values())
+
+
+def _any_running() -> bool:
+    """任意一台设备是否有场景在跑 —— adb 自愈敢不敢动手就看它。"""
+    with _lock:
+        return any(s.run["running"] for s in _SESSIONS.values())
+
+
+def _running_serials() -> list[str]:
+    with _lock:
+        return [s.serial for s in _SESSIONS.values() if s.run["running"]]
+
+
+def _resolve_serial(raw: object = None) -> str:
+    """把请求里的 serial 解析成真实串号：显式给的 → 当前查看的 → 第一台在线的。"""
+    s = str(raw or "").strip()
+    if s:
+        return s
+    if _selected:
+        return _selected
+    for serial, st in _adb_devs():
+        if st == "device":
+            return serial
+    return ""
+
+
+def _serial_pending(kind: str) -> str:
+    """哪台设备正在等前端答复（confirm / ask）。
+
+    两台设备几乎同时跑到「卡片是否已触发」那一问时，前端如果没带串号，
+    默认按 _selected 答就可能答到另一台身上 —— 先找真正在等的那台。
+    """
+    with _lock:
+        for sess in _SESSIONS.values():
+            st = sess.ask_state if kind == "ask" else sess.confirm_state
+            if st["pending"]:
+                return sess.serial
+    return ""
+
+
+def _caps_for(serial: str, dev) -> dict:
+    """单台设备的「能跑哪些卡」快照：国家 / root / FANS / 型号。
+
+    多设备下每台各自一份（老代码只有当前设备一份，切设备就得重测）。
+    60 秒缓存；设备正在跑场景时只回旧值 —— 状态接口每 3~5 秒被拉一次，
+    不能让 root/fans/modelInfo 那几条 adb shell 去打扰正在跑的场景。
+    """
+    now = time.time()
+    hit = _caps_cache.get(serial)
+    if hit and now - hit[0] < _CAPS_TTL:
+        return hit[1]
+    if hit is not None:
+        sess = _session(serial)
+        if sess.run["running"]:
+            return hit[1]
+    caps = {"country": _device_country(dev), "root": _device_root(dev),
+            "fans": _device_fans(dev), "modelInfo": _device_model_info(dev)}
+    _caps_cache[serial] = (now, caps)
+    return caps
+
+
+def _warm_caps_async(serials: list[str]) -> None:
+    """后台把非当前设备的「能力快照」预热出来，别让 /api/status 被拖慢。
+
+    每台机器要跑 4 组探测（其中 modelInfo 是 6 条 getprop），串行做完再返回
+    会让状态接口在设备一多时明显变卡；前端只是用这些字段决定「一键运行」
+    要不要置灰，晚一个轮询周期拿到完全无所谓。
+    """
+    todo: list[str] = []
+    with _lock:
+        for s in serials:
+            if s and s not in _caps_warming and s not in _caps_cache:
+                _caps_warming.add(s)
+                todo.append(s)
+    if not todo:
+        return
+
+    def _work() -> None:
+        try:
+            for s in todo:
+                try:
+                    sess = _session(s)
+                    if sess.run["running"]:
+                        continue
+                    dev = get_device(s)
+                    _caps_for(s, dev)
+                except Exception:  # noqa: BLE001 —— 预热失败下一轮再来
+                    continue
+        finally:
+            with _lock:
+                for s in todo:
+                    _caps_warming.discard(s)
+
+    threading.Thread(target=_work, name="warm-caps", daemon=True).start()
 
 # NOTE 系列机型：纪念日策划案卡片（anniversary）在这些机型上实测不出卡
 # （轮播翻满一圈也找不到），前端据此把按钮置灰。
@@ -1257,14 +1521,6 @@ _last_adb_chase = 0.0   # 最近一次 adb 自愈尝试的时间戳（节流用�
 _ADB: str | None = runtime_paths.bootstrap()
 _SCRCPY_UNSET = object()
 _scrcpy: object = _SCRCPY_UNSET   # 未解析哨兵；解析后缓存 str | None
-
-
-def _emit(e: dict) -> None:
-    with _lock:
-        e = dict(e)
-        e["id"] = len(_events) + 1
-        e["ts"] = round(time.time(), 3)
-        _events.append(e)
 
 
 def _find_scrcpy() -> str | None:
@@ -1302,30 +1558,35 @@ def _find_scrcpy() -> str | None:
 
 
 def _device_country(dev) -> dict:
-    """读设备 OOBE 国家，判断是否为中国。结果给前端做「一键运行」置灰依据。
+    """读设备 OOBE 国家，判断是否为中国 / 孟加拉。结果给前端做「一键运行」置灰依据。
 
     为什么需要它：节日祝福卡片（`festival_*`）依赖 OOBE 国家=中国才会触发，
-    以前是场景跑到一半弹一个「是否已在 OOBE 里把国家调整到中国？」让人点。
-    现在改成开跑前就自动检测，前端把按钮置灰并写明原因，用户点不了也就
-    不会白等两分钟再失败。
+    礼拜模式卡片（`worship_mode`）依赖 OOBE 国家=孟加拉（规则 10098 里
+    `ability 29 CountryArea CONTAIN ["BD"]`）才会触发。以前是场景跑到一半弹
+    一个「是否已在 OOBE 里把国家调整到中国？」让人点。现在改成开跑前就自动
+    检测，前端把按钮置灰并写明原因，用户点不了也就不会白等两分钟再失败。
 
-    判据（实测 X6766）：
+    判据（实测 X6766 / LK7k）：
       * `persist.tr_oobe.country`  —— 主判据，XOS 在 OOBE 里写入的就是它；
       * `persist.sys.locale` 的 `-CN` 后缀 —— 兜底（部分机型只改语言）。
     两个都读不到时返回 unknown，前端**不**据此置灰（宁可放行也别误拦）。
+    `is_bd` 只看 OOBE 国家（locale 的 `-BD` 只是语言区域，不能当国家用），
+    读不到同样是 None = 放行。
 
     每次 /api/status 都调，但 adb 往返一次约 80ms，且带 10 秒缓存，
     对 3~5 秒一次的状态轮询没有压力。
     """
-    global _country_cache
+    serial = getattr(dev, "serial", "") or ""
     now = time.time()
-    if _country_cache and now - _country_cache[0] < 10:
-        return _country_cache[1]
-    out = {"country": "", "is_cn": None, "source": ""}
+    hit = _country_cache.get(serial)
+    if hit and now - hit[0] < 10:
+        return hit[1]
+    out = {"country": "", "is_cn": None, "is_bd": None, "source": ""}
     try:
         raw = (dev.shell("getprop persist.tr_oobe.country") or "").strip()
         if raw:
-            out.update(country=raw, is_cn=(raw.upper() == "CN"), source="oobe")
+            out.update(country=raw, is_cn=(raw.upper() == "CN"),
+                       is_bd=(raw.upper() == "BD"), source="oobe")
         else:
             loc = (dev.shell("getprop persist.sys.locale") or "").strip()
             out["country"] = loc
@@ -1333,7 +1594,7 @@ def _device_country(dev) -> dict:
                 out.update(is_cn=loc.upper().endswith("-CN"), source="locale")
     except Exception:  # noqa: BLE001 —— 读不到就当未知，前端不拦
         pass
-    _country_cache = (now, out)
+    _country_cache[serial] = (now, out)
     return out
 
 
@@ -1394,10 +1655,11 @@ def _device_model_info(dev) -> dict:
     且属于已知 NOTE 型号集。用「已知集合」而不是「X\\d{4} 正则」是故意的：
     以后遇到新的 NOTE 型号，往 NOTE_MODELS 里加一行就行，不会误伤别的机型。
     """
-    global _model_info_cache
+    serial = getattr(dev, "serial", "") or ""
     now = time.time()
-    if _model_info_cache and now - _model_info_cache[0] < 30:
-        return _model_info_cache[1]
+    hit = _model_info_cache.get(serial)
+    if hit and now - hit[0] < 30:
+        return hit[1]
 
     props = {}
     for k in ("ro.product.model", "ro.product.device", "ro.product.name",
@@ -1416,7 +1678,7 @@ def _device_model_info(dev) -> dict:
         "is_note": bool(hit),
         "note_match": hit,
     }
-    _model_info_cache = (now, out)
+    _model_info_cache[serial] = (now, out)
     return out
 
 
@@ -1434,10 +1696,11 @@ def _device_root(dev) -> dict:
 
     10 秒缓存，避免每 3~5 秒的状态轮询都跑一次 adb。
     """
-    global _root_cache
+    serial = getattr(dev, "serial", "") or ""
     now = time.time()
-    if _root_cache and now - _root_cache[0] < 10:
-        return _root_cache[1]
+    hit = _root_cache.get(serial)
+    if hit and now - hit[0] < 10:
+        return hit[1]
     out = {"is_root": None, "uid": ""}
     try:
         uid = (dev.shell("id") or "").strip()
@@ -1448,7 +1711,7 @@ def _device_root(dev) -> dict:
             out["is_root"] = head.startswith("uid=0")
     except Exception:  # noqa: BLE001 —— 读不到就当未知，前端不拦
         pass
-    _root_cache = (now, out)
+    _root_cache[serial] = (now, out)
     return out
 
 
@@ -1466,10 +1729,11 @@ def _device_fans(dev) -> dict:
     `is_fans` 为 `None` 表示读不到 —— 这时前端**不**拦，宁可放行也不误判。
     10 秒缓存，避免每 3~5 秒的状态轮询都跑一次 adb。
     """
-    global _fans_cache
+    serial = getattr(dev, "serial", "") or ""
     now = time.time()
-    if _fans_cache and now - _fans_cache[0] < 10:
-        return _fans_cache[1]
+    hit = _fans_cache.get(serial)
+    if hit and now - hit[0] < 10:
+        return hit[1]
     out = {"is_fans": None, "prop": ""}
     try:
         prop = (dev.shell("getprop persist.sys.fans.support") or "").strip()
@@ -1478,7 +1742,7 @@ def _device_fans(dev) -> dict:
             out["is_fans"] = prop == "1"
     except Exception:  # noqa: BLE001 —— 读不到就当未知，前端不拦
         pass
-    _fans_cache = (now, out)
+    _fans_cache[serial] = (now, out)
     return out
 
 
@@ -1505,9 +1769,10 @@ def _adb_devs() -> list[tuple[str, str]]:
     # 立刻消失，正在跑的场景会集体报 `device 'xxx' not found` 直接整场报废
     # （实际踩过：一轮 tick 到一半突然 AdbError: device not found）。
     # 运行中更不许自愈，等这一轮跑完再说。
-    with _lock:
-        if _state["running"]:
-            return devs
+    # 多设备并发下判据变成「任意一台在跑」：只要有场景在跑，自愈就可能把
+    # 其它设备正在用的 transport 一并掐掉，所以照样不许动。
+    if _any_running():
+        return devs
 
     def _start(exe: str, env: dict | None = None) -> int:
         """起一次 daemon，返回进程返回码（0 = 成功）。"""
@@ -1536,27 +1801,35 @@ def _adb_devs() -> list[tuple[str, str]]:
     return _list()
 
 
-def get_device() -> Device:
-    """拿到当前操作的 Device。多设备时优先用 _selected（前端指定的），
-    它消失/掉线则自动回落：当前 _dev 还在 → 沿用，否则取第一个可用设备。"""
-    global _dev, _selected
+def get_device(serial: str | None = None) -> Device:
+    """拿到某台设备的 Device 句柄。多设备下按串号各管各的。
+
+    * 传了 serial：就要这台。它掉线/没授权**直接报错**，绝不悄悄换成别的机器 ——
+      否则 A 设备的任务会跑到 B 设备上去。
+    * 没传：沿用老语义 —— 前端指定的 _selected，失效则取第一台在线设备。
+
+    句柄缓存在各自的 Session 里，同时把 adb 侧日志接到那台设备自己的事件流，
+    这样日志不会串到别的设备上。
+    """
     devs = _adb_devs()
     good = [s for s, st in devs if st == "device"]
+    want = str(serial or "").strip()
     if not good:
         if devs:
-            serial, st = devs[0]
-            raise UiError(f"设备 {serial} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
+            first, st = devs[0]
+            raise UiError(f"设备 {first} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
         raise UiError("未检测到设备。请确认：USB 已连接、已开启 USB 调试、并在手机弹窗点了「允许」。")
-    cur = None
-    if _selected and _selected in good:
-        cur = _selected
-    elif _dev is not None and _dev.serial in good:
-        cur = _dev.serial
-    else:
-        cur = good[0]
-    if _dev is None or _dev.serial != cur:
-        _dev = Device(serial=cur, log=lambda m: _emit({"t": "log", "no": 0, "msg": m}))
-    return _dev
+    if want and want not in good:
+        st = dict(devs).get(want) or "offline"
+        raise UiError(f"设备 {want} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
+    if not want:
+        want = _selected if (_selected and _selected in good) else good[0]
+    sess = _session(want)
+    if sess.dev is None or sess.dev.serial != want:
+        sess.dev = Device(
+            serial=want,
+            log=lambda m, _sess=sess: _sess.emit({"t": "log", "no": 0, "msg": m}))
+    return sess.dev
 
 
 def _scenarios_json() -> list[dict]:
@@ -1640,7 +1913,7 @@ def _allowed_params(sce: dict, params: dict) -> dict:
     return out
 
 
-def _confirm_fn(r) -> bool:
+def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
     """场景线程的确认回调：**自动**识别卡片是否出来了，不再问人。
 
     以前这里会发一个 confirm 事件、阻塞等前端点「已触发 / 未触发」。
@@ -1666,8 +1939,12 @@ def _confirm_fn(r) -> bool:
       拉节日数据、生成最慢，亮屏后先安静等 7 分钟再决定要不要清；其它
       卡片仍是 90 秒快速失败，不跟着干等。
     * 可被暂停/结束打断：识别期间穿插检查，点了「结束」能立刻停。
+
+    多设备并发下它不再读任何全局：设备句柄、场景 id、事件出口、控制开关
+    全部由调用方（Session.run_scenario）按这台设备传进来 —— 两台设备同时
+    认卡时，日志、暂停/结束、卡片入库各走各的。
     """
-    sid = _current_scenario_id()
+    sid = scenario_id
     sce = SCENARIOS_BY_ID.get(sid) or {}
     keywords = sce.get("card_keywords") or ()
     # 有的卡片标题里带随机名字，要等场景跑到一半才知道 —— 允许写成回调
@@ -1675,19 +1952,20 @@ def _confirm_fn(r) -> bool:
         keywords = keywords(r)
     keywords = tuple(k for k in (keywords or ()) if k)
     if not keywords:
-        _emit({"t": "log", "no": r._no,
-               "msg": "本场景没有登记卡片文案，跳过自动识别（按已触发处理）"})
+        emit({"t": "log", "no": r._no,
+              "msg": "本场景没有登记卡片文案，跳过自动识别（按已触发处理）"})
         return True
 
-    _emit({"t": "log", "no": r._no,
-           "msg": "自动识别桌面智慧建议卡片（滑动轮播），无需人工确认…"})
-    try:
-        dev = get_device()
-    except Exception as exc:  # noqa: BLE001
-        _emit({"t": "log", "no": r._no, "msg": f"自动识别跳过：取不到设备（{exc}）"})
-        return True
+    emit({"t": "log", "no": r._no,
+          "msg": "自动识别桌面智慧建议卡片（滑动轮播），无需人工确认…"})
+    if dev is None:
+        try:
+            dev = get_device()
+        except Exception as exc:  # noqa: BLE001
+            emit({"t": "log", "no": r._no, "msg": f"自动识别跳过：取不到设备（{exc}）"})
+            return True
 
-    log = lambda m: _emit({"t": "log", "no": r._no, "msg": m})
+    log = lambda m: emit({"t": "log", "no": r._no, "msg": m})
 
     # 场景自己跑的时候可能**已经认到卡**了（生活服务卡片会边发事件边实时盯
     # 小部件，见 scenario_app_suggest._watch_card）。这种情况下直接把那张
@@ -1749,9 +2027,9 @@ def _confirm_fn(r) -> bool:
             f"（清 launcher 会让智慧建议小部件消失，反而再也认不到卡）")
 
     while hit is None and time.time() - started < DEADLINE_SEC:
-        if _ctrl["stop"]:
+        if ctrl["stop"]:
             raise UiError("用户结束场景")
-        if _ctrl["paused"]:
+        if ctrl["paused"]:
             return True      # 暂停中不折腾设备，交给用户继续时再跑
         round_no += 1
         left = int(DEADLINE_SEC - (time.time() - started))
@@ -1778,14 +2056,14 @@ def _confirm_fn(r) -> bool:
             wait = min(QUIET_POLL_SEC, max(1, int(quiet_until - time.time())))
             log(f"安静期：卡片还没出来，{wait}s 后再看一眼（不清数据）")
             for _ in range(wait):
-                if _ctrl["stop"]:
+                if ctrl["stop"]:
                     raise UiError("用户结束场景")
                 time.sleep(1)
             continue
         if no_cache_clear:
             log("总结类卡片：不清缓存，8s 后再看一眼（清 launcher 会让小部件消失）")
             for _ in range(8):
-                if _ctrl["stop"]:
+                if ctrl["stop"]:
                     raise UiError("用户结束场景")
                 time.sleep(1)
             continue
@@ -1796,7 +2074,7 @@ def _confirm_fn(r) -> bool:
             log(f"清缓存失败（继续重试）：{exc}")
         # 清完 launcher 后桌面要重建，期间别急着 dump
         for _ in range(ROUND_GAP // 3):
-            if _ctrl["stop"]:
+            if ctrl["stop"]:
                 raise UiError("用户结束场景")
             time.sleep(3)
 
@@ -1818,16 +2096,17 @@ def _confirm_fn(r) -> bool:
             except Exception as exc:  # noqa: BLE001
                 log(f"清 launcher3 失败（不影响翻下一张）：{exc}")
             for _ in range(max(1, ROUND_GAP // 3)):
-                if _ctrl["stop"]:
+                if ctrl["stop"]:
                     raise UiError("用户结束场景")
                 time.sleep(3)
-        _emit({"t": "card", "no": r._no, "ok": False, "scenario": sid})
-        # 自动识别失败也要落进 _confirm_state：前端「卡片没出来 → 要不要把
+        emit({"t": "card", "no": r._no, "ok": False, "scenario": sid})
+        # 自动识别失败也要落进 confirm_state：前端「卡片没出来 → 要不要把
         # 目标日期平移一个月重试」的弹窗，判据是 result.confirmed_ok === false。
-        # 以前这里只发 card 事件、不写 _confirm_state，导致自动识别路径下
+        # 以前这里只发 card 事件、不写 confirm_state，导致自动识别路径下
         # confirmed_ok 恒为 None，重试弹窗永远不弹（用户实测反馈）。
         with _lock:
-            _confirm_state["ok"] = False
+            sess = _session(getattr(dev, "serial", "") or "")
+            sess.confirm_state["ok"] = False
         return False
     log(f"第 {round_no} 轮命中，共用时 {int(time.time() - started)}s")
 
@@ -1871,15 +2150,17 @@ def _confirm_fn(r) -> bool:
     if png:
         entry = card_gallery.record(
             sid, title=sce.get("title") or sid, png=png,
-            text=hit.text, keyword=hit.keyword, where=hit.where)
+            text=hit.text, keyword=hit.keyword, where=hit.where,
+            serial=getattr(dev, "serial", "") or None)
     log(f"已识别：{hit.where} / 「{hit.text}」"
         + (f"，截图已存入卡片库（{entry.get('file')}）" if entry else "，截图失败"))
-    _emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
-           "text": hit.text, "keyword": hit.keyword, "where": hit.where,
-           "has_shot": bool(entry)})
-    # 命中也要写进 _confirm_state：confirmed_ok=True 才会触发前端的绿卡结算动效。
+    emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
+          "text": hit.text, "keyword": hit.keyword, "where": hit.where,
+          "has_shot": bool(entry)})
+    # 命中也要写进 confirm_state：confirmed_ok=True 才会触发前端的绿卡结算动效。
     with _lock:
-        _confirm_state["ok"] = True
+        sess = _session(getattr(dev, "serial", "") or "")
+        sess.confirm_state["ok"] = True
     return True
 
 
@@ -1891,8 +2172,11 @@ def _safe_screenshot(dev) -> bytes:
         return b""
 
 
-def _last_lockscreen_shot() -> bytes:
+def _last_lockscreen_shot(events: list[dict]) -> bytes:
     """取本轮场景已经发过的最后一张「锁屏卡片」截图（base64 → bytes）。
+
+    只接受**这台设备**的事件流（调用方传进来）：以前是筛全局 _events，
+    多设备并发时会把别的设备的锁屏截图误当成自己的。
 
     为什么需要它：重要日卡片（生日策划案 / 纪念日 / 追星 / 重要日提醒）
     是**锁屏卡片**，场景在 `r.shot("锁屏卡片")` 拍完就立刻上滑解锁、
@@ -1904,9 +2188,8 @@ def _last_lockscreen_shot() -> bytes:
     """
     import base64
 
-    with _lock:
-        shots = [e for e in _events
-                 if e.get("t") == "shot" and "锁屏" in (e.get("tag") or "")]
+    shots = [e for e in events
+             if e.get("t") == "shot" and "锁屏" in (e.get("tag") or "")]
     if not shots:
         return b""
     try:
@@ -1915,43 +2198,74 @@ def _last_lockscreen_shot() -> bytes:
         return b""
 
 
-def _current_scenario_id() -> str:
-    """当前正在跑（或刚跑完）的场景 id。"""
+def _current_scenario_id(serial: str) -> str:
+    """某台设备当前正在跑（或刚跑完）的场景 id。"""
     with _lock:
-        return str(_state.get("scenario") or "")
+        return str(_session(serial).run.get("scenario") or "")
 
 
 
-def _ask_fn(r, prompt: str) -> bool:
+def _ask_impl(serial: str, r, prompt: str, emit, ctrl) -> bool:
     """场景线程的前置询问回调：发 ask 事件给前端，阻塞等用户回答。
 
     用于触发前询问 OOBE 国家是否为中国等前置条件；选「否」时调用方据此中止。
-    可被暂停/结束打断；120 秒无回应默认按「是」继续（兜底不卡死流程）。"""
+    可被暂停/结束打断；120 秒无回应默认按「是」继续（兜底不卡死流程）。
+
+    多设备并发下等待状态挂在**这台设备自己的 Session** 上：A 设备在等回答时
+    点 B 设备的「是/否」不会串到 A 上。
+    """
+    sess = _session(serial)
     with _lock:
-        _ask_state.update(pending=True, ok=None, prompt=prompt)
-    _ask_evt.clear()
-    _emit({"t": "ask", "no": r._no, "prompt": prompt})
+        sess.ask_state.update(pending=True, ok=None, prompt=prompt)
+    sess.ask_evt.clear()
+    emit({"t": "ask", "no": r._no, "prompt": prompt})
     deadline = time.time() + 120
     while time.time() < deadline:
-        if _ctrl["stop"]:
+        if ctrl["stop"]:
             raise UiError("用户结束场景")
-        if _ask_evt.wait(0.3):
+        if sess.ask_evt.wait(0.3):
             with _lock:
-                ok = _ask_state["ok"]
-                _ask_state["pending"] = False
+                ok = sess.ask_state["ok"]
+                sess.ask_state["pending"] = False
             return bool(ok)
     with _lock:
-        _ask_state["pending"] = False
+        sess.ask_state["pending"] = False
     return True
 
 
-def _run_scenario(scenario_id: str, params: dict) -> None:
+def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
+    """在某台设备上跑一个场景（线程体）。
+
+    原来是纯全局的，现在所有状态都从这台设备的 Session 拿：两台机器同时跑，
+    各自的进度、日志、暂停、结束、卡片识别互不影响。
+    """
     sce = SCENARIOS_BY_ID.get(scenario_id)
+    sess = _session(serial)
+    emit = sess.emit
+    ctrl = sess.ctrl
     with _lock:
-        _ctrl.update(paused=False, stop=False)
-        _confirm_state.update(pending=False, ok=None)
+        ctrl.update(paused=False, stop=False)
+        sess.confirm_state.update(pending=False, ok=None)
         # 自动识别回调要靠它查「这个场景该认哪几个文案」
-        _state["scenario"] = scenario_id
+        sess.run["scenario"] = scenario_id
+
+    # ── 看门狗：20 分钟后强杀场景，防止卡死后 409 死锁 ──
+    _watchdog_fired = threading.Event()
+    def _watchdog():
+        if _watchdog_fired.is_set():
+            return
+        _watchdog_fired.set()
+        with _lock:
+            sess.prev_run.update(id=scenario_id, ok=False)
+            sess.run.update(running=False,
+                            error=f"场景运行超过 {SCENARIO_MAX_SEC // 60} 分钟，看门狗强制结束",
+                            finished_at=time.time())
+        emit({"t": "error", "msg": f"场景 {scenario_id} 超时被看门狗终止"})
+        traceback.print_stack()
+    _wd_timer = threading.Timer(SCENARIO_MAX_SEC, _watchdog)
+    _wd_timer.daemon = True
+    _wd_timer.start()
+
     try:
         if sce is None:
             raise ValueError(f"未知场景 {scenario_id!r}")
@@ -1963,60 +2277,80 @@ def _run_scenario(scenario_id: str, params: dict) -> None:
         # 触发语言只在这里消费（切系统语言 + 可能重启），不下传给场景 run()。
         # 空值表示「不切语言，用手机当前语言」，这是老调用方的行为，保持不变。
         want_locale = str(kwargs.pop("locale", "") or "").strip()
-        kwargs["control"] = _ctrl
-        kwargs["confirm_fn"] = _confirm_fn
-        kwargs["ask_fn"] = _ask_fn
-        dev = get_device()
+        kwargs["control"] = ctrl
+        # 闭包把「这台设备」焊死：场景侧签名一个字都不用改
+        kwargs["confirm_fn"] = (
+            lambda r, _d=serial, _s=scenario_id: _confirm_impl(
+                _session(_d).dev, _s, r, emit, ctrl))
+        kwargs["ask_fn"] = (
+            lambda r, p, _d=serial: _ask_impl(_d, r, p, emit, ctrl))
+        dev = get_device(serial)
+        # 把「暂停/结束」闸门挂到设备句柄上：长等待/动作前实时响应，
+        # 而不是等步骤边界才生效（用户点了暂停但手机还在动的那种假死感）。
+        dev.control = ctrl
         if want_locale:
             _label = locale_kit.label_for_locale(want_locale)
             _norm = locale_kit.normalize_locale(want_locale)
             _shown = _label if _label.replace("-", "").lower() == _norm.replace("-", "").lower() \
                 else f"{_label}（{_norm}）"
-            _emit({"t": "log", "no": 0, "msg": f"触发语言：{_shown}"})
+            emit({"t": "log", "no": 0, "msg": f"触发语言：{_shown}"})
             # 用真实 Runner 承载语言切换的日志/步骤事件，前端进度条能看见这一段；
             # 重启后 adb transport 会换掉，所以下面重新取一次设备句柄。
             locale_switch.ensure_locale(
                 dev, want_locale,
-                scenario_birthday.Runner(dev, emit=_emit, control=_ctrl),
+                scenario_birthday.Runner(dev, emit=emit, control=ctrl),
                 timeout=240.0)
-            dev = get_device()
+            dev = get_device(serial)
+            dev.control = ctrl
         # 上一次同一场景以「未触发 / 报错」收尾 → 这次也算重试，照样先清缓存。
         # 但总结类卡片（monthly/yearly summary，sce["no_cache_clear"]）例外：
         # 它们靠系统定时 + 云端下发渲染，而 pm clear launcher3 会把智慧建议小部件
         # 整个删掉 —— 上一轮失败后再来一次 pre-clear，等于开局就把小部件清空，
         # 后面无论等多久都读不到卡片（实测踩过：第 1 轮后每轮都是空小部件）。
         with _lock:
-            prev_failed = (_prev_run["id"] == scenario_id and not _prev_run["ok"])
+            prev_failed = (sess.prev_run["id"] == scenario_id
+                           and not sess.prev_run["ok"])
         no_cache_clear = bool(sce.get("no_cache_clear"))
         if is_retry or prev_failed:
             why = "点了重新触发" if is_retry else "上次没触发成功"
             if no_cache_clear:
-                _emit({"t": "log", "no": 0,
-                       "msg": f"重新触发（{why}）：总结类卡片不清缓存，直接重跑"
-                              f"（清 launcher 会让智慧建议小部件消失）"})
+                emit({"t": "log", "no": 0,
+                      "msg": f"重新触发（{why}）：总结类卡片不清缓存，直接重跑"
+                             f"（清 launcher 会让智慧建议小部件消失）"})
             else:
-                _emit({"t": "log", "no": 0,
-                       "msg": f"重新触发（{why}）：先清空 launcher3 / atomicbrain / atomiccore"})
-                dev.log = lambda m: _emit({"t": "log", "no": 0, "msg": m})
+                emit({"t": "log", "no": 0,
+                      "msg": f"重新触发（{why}）：先清空 launcher3 / atomicbrain / atomiccore"})
+                dev.log = lambda m: emit({"t": "log", "no": 0, "msg": m})
                 dev.clear_atomic_services()
-        result = sce["module"].run(dev, emit=_emit, **kwargs)
+        result = sce["module"].run(dev, emit=emit, **kwargs)
+        _wd_timer.cancel()
+        _watchdog_fired.set()
         # 场景中途是否有过卡片确认（ok=True/False）；没有则为 None
         with _lock:
-            result["confirmed_ok"] = _confirm_state["ok"]
-            _prev_run.update(id=scenario_id,
-                             ok=(result["confirmed_ok"] is not False))
-        with _lock:
-            _state.update(running=False, result=result, error=None,
-                          finished_at=time.time())
-        _emit({"t": "done", "result": result})
+            result["confirmed_ok"] = sess.confirm_state["ok"]
+            sess.prev_run.update(id=scenario_id,
+                                 ok=(result["confirmed_ok"] is not False))
+            sess.run.update(running=False, result=result, error=None,
+                            finished_at=time.time())
+        emit({"t": "done", "result": result})
     except Exception as exc:
+        _wd_timer.cancel()
+        _watchdog_fired.set()
         with _lock:
-            _prev_run.update(id=scenario_id, ok=False)
-            _state.update(running=False, error=str(exc), finished_at=time.time())
+            sess.prev_run.update(id=scenario_id, ok=False)
+            sess.run.update(running=False, error=str(exc), finished_at=time.time())
         # 只留 str(exc) 会把真正的出错位置弄丢，排障全靠猜；
         # 这里把完整 traceback 打到 stderr（服务日志里能看）。
         traceback.print_exc()
-        _emit({"t": "error", "msg": f"{type(exc).__name__}: {exc}"})
+        emit({"t": "error", "msg": f"{type(exc).__name__}: {exc}"})
+    finally:
+        # 运行一结束（不管成败）就把闸门摘掉：它只在运行期间有意义，
+        # 留着的话下一次 /api/status 的电量/截图探测会被 _ctl_gate 堵住。
+        # 只在「没有新运行顶上」时摘：看门狗杀掉旧线程后用户马上又点运行，
+        # 旧线程的 finally 不能把新一轮的闸门也清了。
+        s = _peek_session(serial)
+        if s is not None and s.dev is not None and not s.run["running"]:
+            s.dev.control = None
 
 
 class Server(ThreadingHTTPServer):
@@ -2082,18 +2416,31 @@ class Handler(BaseHTTPRequestHandler):
     def _route_get(self):
         url = urlparse(self.path)
         path = url.path
+        q = parse_qs(url.query)
+        serial = (q.get("serial", [""])[0] or "").strip()
         if path == "/api/status":
             return self._status()
+        if path == "/api/health":
+            # scenario 只在真正跑着的时候才回填：run["scenario"] 跑完不清，
+            # 直接把原值返回会让「场景是否收尾」的判断永远为假。
+            _cur = ""
+            for _s in _all_sessions():
+                if _s.run["running"]:
+                    _cur = str(_s.run["scenario"] or "")
+                    break
+            return self._json({"ok": True, "uptime": time.time() - _START_TIME,
+                               "scenario": _cur, "running": _running_serials()})
         if path == "/api/scenarios":
             return self._json({"scenarios": _scenarios_json()})
         if path == "/api/events":
-            return self._events_after(parse_qs(url.query).get("after", ["0"])[0])
+            return self._events_after(q.get("after", ["0"])[0], serial)
         if path == "/api/screenshot":
-            return self._screenshot()
+            return self._screenshot(serial)
         if path == "/api/cards":
-            return self._json({"cards": card_gallery.list_all()})
+            return self._json({"cards": card_gallery.list_all(),
+                               "bySerial": card_gallery.list_by_serial()})
         if path.startswith("/api/cards/"):
-            return self._card_image(path[len("/api/cards/"):])
+            return self._card_image(path[len("/api/cards/"):], serial)
         if path in ("/", "/index.html"):
             return self._static("index.html")
         if path.startswith("/") and ".." not in path:
@@ -2102,16 +2449,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(name)
         self._json({"error": "not found"}, 404)
 
-    def _card_image(self, rest: str):
+    def _card_image(self, rest: str, serial: str = ""):
         """按场景 id 取卡片截图（自动识别时存下来的那张）。
 
-        `/api/cards/<scenario_id>.png`，前端直接当 <img src> 用。
-        `?ts=` 是前端加的时间戳，用来破缓存；服务端不看它。
+        多设备下同一张卡在不同手机上各有一张实拍图，所以两种写法都认：
+        /api/cards/<scenario_id>.png?serial=<串号> 或
+        /api/cards/<scenario_id>@<串号>.png。
+        不带串号就取这张卡最新的一张（老前端的调用方式，行为保持不变）。
+        ?ts= 是前端加的时间戳，用来破缓存；服务端不看它。
         """
         sid = rest[:-4] if rest.endswith(".png") else rest
         if not sid or ".." in sid or "/" in sid or "\\" in sid:
             return self._json({"error": "bad id"}, 400)
-        png = card_gallery.read_png(sid)
+        if "@" in sid:
+            sid, _, serial = sid.partition("@")
+        png = card_gallery.read_png(sid, serial=serial or None)
         if png is None:
             return self._json({"error": "not found"}, 404)
         # 卡片图按 id 覆盖写（同一场景重跑就换一张），所以不能让浏览器缓存：
@@ -2126,31 +2478,84 @@ class Handler(BaseHTTPRequestHandler):
         self._bytes(data, MIME.get(Path(name).suffix, "application/octet-stream"))
 
     def _status(self):
+        """状态总览。
+
+        老字段（connected / serial / model / run / country / root / fans /
+        modelInfo …）描述的都是「当前正在看的那台」，行为完全不变，老前端
+        照旧能用。多设备新增三样：
+
+        * runs    —— 每个串号一份运行快照（谁在跑、跑的是哪张、暂停没）；
+        * caps    —— 每个串号一份「能跑哪些卡」的能力快照（国家 / root /
+                     FANS / 型号），前端据此给每台设备分别置灰「一键运行」；
+        * targets —— 每个串号当前的 adb 状态（device / offline / unauthorized）。
+
+        三者都只对在线设备求值；正在跑场景的设备直接复用上次的能力快照，
+        不去打扰它（root / fans / modelInfo 各自都要一次 adb shell）。
+        """
         info = {"connected": False, "scrcpy": _find_scrcpy_async()}
-        with _lock:
-            info["run"] = {k: _state[k] for k in ("running", "result", "error")}
-            info["run"]["paused"] = _ctrl["paused"]
-            info["run"]["scenario"] = _state["scenario"]
-        # 已采集到的卡片索引：前端左侧每张卡片据此显示「实拍图」缩略图。
-        # 单独一个 /api/cards 也有，但这条和状态同发，首屏就能拿到，省一次请求。
-        info["cards"] = card_gallery.list_all()
         devs = _adb_devs()   # 实时列表，前端每 3~5 秒拉一次，插线/换机自动识别
+        good = [s for s, st in devs if st == "device"]
         info["devices"] = [{"serial": s, "state": st, "model": _device_model(s)}
                            for s, st in devs]
         info["selected"] = _selected
+        info["targets"] = {s: st for s, st in devs}
+
+        # 每台一份运行快照：两台同时跑时前端靠它分别渲染各自的进度。
+        runs: dict[str, dict] = {}
+        for sess in _all_sessions():
+            runs[sess.serial] = sess.snapshot()
+        for s in good:
+            runs.setdefault(s, _session(s).snapshot())
+        info["runs"] = runs
+        info["running"] = _running_serials()
+
+        # 老前端的单一 run：给「当前查看的那台」；它没在跑就退回任意在跑的。
+        cur = _selected if (_selected and _selected in good) else (good[0] if good else "")
+        # selected 报「当前正在看的那台」，不是裸 _selected：单机、没人显式挑过机器
+        # 时 _selected 是 None，前端拿去当「正在看的机器」就是 null，「一键运行」会
+        # 误报「没有在线设备」——明明状态栏都认出机型了。跟下面 view_run 用同一个 cur。
+        info["selected"] = cur or None
+        view_run = _session(cur).full_run()
+        if not view_run["running"]:
+            for sess in _all_sessions():
+                if sess.run["running"]:
+                    view_run = sess.full_run()
+                    break
+        info["run"] = view_run
+        # 已采集到的卡片索引：前端左侧每张卡片据此显示「实拍图」缩略图。
+        # 单独一个 /api/cards 也有，但这条和状态同发，首屏就能拿到，省一次请求。
+        # cards 是「每个场景取最新一张」（跨设备，老前端兼容）；
+        # cardsBySerial 按串号分开，多机时前端要各显示各的实拍。
+        info["cards"] = card_gallery.list_all()
+        info["cardsBySerial"] = card_gallery.list_by_serial()
         if not devs:
             info["error"] = ("未检测到设备。请确认 USB 已连接、已在开发者选项开启 USB 调试，"
                              "并在手机弹窗点「允许」——正在自动重连。")
             return self._json(info)
-        good = [s for s, st in devs if st == "device"]
         if not good:
             serial, st = devs[0]
             info["serial"] = serial
             info["error"] = (f"设备 {serial} 状态异常（{st}）："
                              f"请在手机上点击「允许 USB 调试」后自动重连。")
             return self._json(info)
+
+        # 先把每台设备的能力快照备齐。当前查看的那台同步算（首屏就要用），
+        # 其余的交后台线程预热，避免设备一多状态接口就被 adb 拖慢。
+        caps: dict[str, dict] = {}
         try:
-            d = get_device()
+            caps[cur] = _caps_for(cur, get_device(cur))
+        except Exception:  # noqa: BLE001 —— 单台取不到就跳过，别拖垮整条状态
+            pass
+        for s in good:
+            if s in caps:
+                continue
+            hit = _caps_cache.get(s)
+            if hit and time.time() - hit[0] < _CAPS_TTL:
+                caps[s] = hit[1]
+        _warm_caps_async([s for s in good if s not in caps])
+        info["caps"] = caps
+        try:
+            d = get_device(cur or None)
             w, h = d.screen_size()
             info.update(connected=True, serial=d.serial, model=d.model(),
                         width=w, height=h, focus=d.focus(),
@@ -2167,44 +2572,66 @@ class Handler(BaseHTTPRequestHandler):
                 info["android"] = d.android_version()
             except Exception:
                 info["android"] = ""
+            # 能力四项优先用刚算好的快照，省掉重复探测。
+            cap = caps.get(d.serial) or {}
             # OOBE 国家：前端据此把「一键运行」置灰（节日卡片要求中国）
-            info["country"] = _device_country(d)
+            info["country"] = cap.get("country") or _device_country(d)
             # root 检测：停电建议三张卡要求 root 版设备
-            info["root"] = _device_root(d)
+            info["root"] = cap.get("root") or _device_root(d)
             # FANS 版检测：出行卡（接驳/检票口/航班）要求国内管线
-            info["fans"] = _device_fans(d)
+            info["fans"] = cap.get("fans") or _device_fans(d)
             # 型号检测：NOTE 系列上纪念日策划案卡不出卡
-            info["modelInfo"] = _device_model_info(d)
+            info["modelInfo"] = cap.get("modelInfo") or _device_model_info(d)
         except Exception as exc:
             info["error"] = str(exc)
         self._json(info)
 
-    def _events_after(self, after: str):
-        """返回 id > after 的事件。
+    def _events_after(self, after: str, serial: str = ""):
+        """返回 id > after 的事件（可只取某一台设备的）。
 
-        注意：暂停/结束/确认等控制类事件不经过 _emit（直接 append），
-        id 和 seq 不一定连续，所以前端游标必须用 id；另外结果事件里带着
-        _events 的引用，serialize 时必须排除 "result"，否则会把整个历史
-        回放一遍、前端看到的永远是旧场景的 done。"""
+        事件 id 在进程内全局递增，每条都带 serial 字段：前端可以用一条游标
+        同时跟所有设备，也可以按串号只看一台。
+
+        注意：done 事件里带着完整 result，serialize 时必须排除，否则会把整个
+        历史回放一遍、前端看到的永远是旧场景的 done。
+        """
         try:
             after_id = int(after)
         except ValueError:
             after_id = 0
-        with _lock:
-            out = [e for e in _events if e["id"] > after_id]
-            run = {k: _state[k] for k in ("running", "result", "error")}
-            run["paused"] = _ctrl["paused"]
+        want = str(serial or "").strip()
+        if want:
+            out = _session(want).events_after(after_id)
+        else:
+            out = []
+            for sess in _all_sessions():
+                out.extend(sess.events_after(after_id))
+            out.sort(key=lambda e: e.get("id") or 0)
+        # 只报「真的有内容或真在线」的会话：_session() 是懒建的，
+        # 空串会话（没指定设备时 _resolve_serial 给的默认）不该出现在 runs 里，
+        # 否则前端会拿一个 serial="" 的幽灵设备去渲染浮层。
+        runs = {sess.serial: sess.snapshot() for sess in _all_sessions() if sess.serial}
+        key = want or _selected or ""
+        view = _peek_session(key)
+        run = view.full_run() if view else Session("").full_run()
+        # 只有没指定设备时才做「谁在跑就给谁」的兜底（老前端的单设备语义）；
+        # 指定了设备就必须老老实实回那台的，否则前端会把别人的进度画到自己头上。
+        if not want and not run["running"]:
+            for sess in _all_sessions():
+                if sess.run["running"]:
+                    run = sess.full_run()
+                    break
         # 回放历史事件时不带完整 result（可能很大且已经通过 done 事件给过）
         slim = []
         for e in out:
             if e.get("t") == "done" and isinstance(e.get("result"), dict):
                 e = {k: v for k, v in e.items() if k != "result"}
             slim.append(e)
-        self._json({"events": slim, "run": run})
+        self._json({"events": slim, "run": run, "runs": runs})
 
-    def _screenshot(self):
+    def _screenshot(self, serial: str = ""):
         try:
-            png = get_device().screenshot_png()
+            png = get_device(_resolve_serial(serial) or None).screenshot_png()
         except Exception as exc:
             return self._json({"error": str(exc)}, 500)
         self._bytes(png, "image/png")
@@ -2216,6 +2643,14 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+    def _post_serial(self, body: dict) -> str:
+        """POST 里的设备串号：body.serial 优先，其次 ?serial=，都没有交给兜底。"""
+        raw = str(body.get("serial") or "").strip()
+        if raw:
+            return raw
+        q = parse_qs(urlparse(self.path).query)
+        return str((q.get("serial", [""])[0] or "")).strip()
 
     def _route_post(self):
         path = urlparse(self.path).path
@@ -2238,45 +2673,56 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
     def _ctrl_action(self, action: str):
-        """运行中的场景控制：暂停 / 继续 / 结束。"""
+        """运行中的场景控制：暂停 / 继续 / 结束（按设备）。"""
+        body = self._body()
+        serial = _resolve_serial(self._post_serial(body))
+        sess = _session(serial)
         with _lock:
-            if not _state["running"]:
+            if not sess.run["running"]:
                 return self._json({"error": "当前没有运行中的任务"}, 400)
             if action == "pause":
-                _ctrl["paused"] = True
+                sess.ctrl["paused"] = True
             elif action == "resume":
-                _ctrl["paused"] = False
+                sess.ctrl["paused"] = False
             elif action == "stop":
-                _ctrl["stop"] = True
-        _emit({"t": action, "no": 0})
-        self._json({"ok": True, "paused": _ctrl["paused"]})
+                sess.ctrl["stop"] = True
+            paused = bool(sess.ctrl["paused"])
+        # emit 内部还要拿 _lock，必须在锁外面发（_lock 不是可重入锁）
+        sess.emit({"t": action, "no": 0})
+        self._json({"ok": True, "paused": paused, "serial": serial})
 
     def _confirm_answer(self):
         """前端对「卡片是否已触发」的答复。ok: true=已触发 / false=未触发。"""
         body = self._body()
         if "ok" not in body:
             return self._json({"error": "缺少 ok 字段（true=已触发 / false=未触发）"}, 400)
+        # 没带串号就找那台正在等答复的：两台同时跑到确认环节时不能答错设备
+        serial = _resolve_serial(self._post_serial(body)
+                                 or _serial_pending("confirm"))
+        sess = _session(serial)
         with _lock:
-            if not _confirm_state["pending"]:
+            if not sess.confirm_state["pending"]:
                 return self._json({"error": "当前没有等待中的卡片确认"}, 400)
-            _confirm_state["ok"] = bool(body["ok"])
-        _confirm_evt.set()
-        self._json({"ok": True})
+            sess.confirm_state["ok"] = bool(body["ok"])
+        sess.confirm_evt.set()
+        self._json({"ok": True, "serial": serial})
 
     def _ask_answer(self):
         """前端对触发前询问（如 OOBE 国家是否为中国）的答复。ok: true=是 / false=否。"""
         body = self._body()
         if "ok" not in body:
             return self._json({"error": "缺少 ok 字段（true=是 / false=否）"}, 400)
+        serial = _resolve_serial(self._post_serial(body) or _serial_pending("ask"))
+        sess = _session(serial)
         with _lock:
-            if not _ask_state["pending"]:
+            if not sess.ask_state["pending"]:
                 return self._json({"error": "当前没有等待中的询问"}, 400)
-            _ask_state["ok"] = bool(body["ok"])
-        _ask_evt.set()
-        self._json({"ok": True})
+            sess.ask_state["ok"] = bool(body["ok"])
+        sess.ask_evt.set()
+        self._json({"ok": True, "serial": serial})
 
     def _set_device(self):
-        """多设备时指定要操作的设备串号。只接受当前在线（state=device）的串号。"""
+        """多设备时指定「当前正在看」的设备串号。只接受当前在线（state=device）的串号。"""
         global _selected
         body = self._body()
         serial = str(body.get("serial") or "").strip()
@@ -2291,20 +2737,27 @@ class Handler(BaseHTTPRequestHandler):
         sce = SCENARIOS_BY_ID.get(scenario_id)
         if sce is None:
             return self._json({"error": f"未知场景 {scenario_id!r}"}, 404)
+        body = self._body()
+        want = str(body.pop("serial", "") or "").strip()
+        serial = _resolve_serial(want)
+        sess = _session(serial)
         with _lock:
-            if _state["running"]:
+            if sess.run["running"]:
                 return self._json({"error": "已有任务在运行"}, 409)
-            _state.update(running=True, result=None, error=None,
-                          started_at=time.time(), finished_at=None)
+            sess.run.update(running=True, result=None, error=None,
+                            started_at=time.time(), finished_at=None)
         try:
-            allowed = _allowed_params(sce, self._body())
+            allowed = _allowed_params(sce, body)
         except UiError as exc:
             with _lock:
-                _state.update(running=False, error=str(exc), finished_at=time.time())
+                sess.run.update(running=False, error=str(exc), finished_at=time.time())
             return self._json({"error": str(exc)}, 400)
-        threading.Thread(target=_run_scenario, args=(scenario_id, allowed),
-                         daemon=True).start()
-        self._json({"started": True, "scenario": scenario_id, "params": allowed})
+        sess.thread = threading.Thread(target=_run_scenario,
+                                       args=(serial, scenario_id, allowed),
+                                       daemon=True)
+        sess.thread.start()
+        self._json({"started": True, "scenario": scenario_id,
+                    "params": allowed, "serial": serial})
 
     def _scrcpy(self):
         exe = _find_scrcpy()
@@ -2314,7 +2767,8 @@ class Handler(BaseHTTPRequestHandler):
                          "下载 Windows 版解压到 D:\\tools\\scrcpy\\，或用 --scrcpy 指定路径，"
                          "或设置环境变量 SCRCPY_PATH。"}, 404)
         try:
-            d = get_device()
+            body = self._body()
+            d = get_device(_resolve_serial(self._post_serial(body)) or None)
             subprocess.Popen([exe, "-s", d.serial],
                              creationflags=subprocess.CREATE_NEW_CONSOLE)
         except Exception as exc:

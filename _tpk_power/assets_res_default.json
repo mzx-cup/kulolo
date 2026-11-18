@@ -1,0 +1,8 @@
+{
+  "images": {
+    "card_bg": "assets/images/card_bg.png",
+    "power_icon": "assets/images/power_icon.png",
+    "power_icon_background": "assets/images/power_icon_background.png",
+    "power_icon_foreground": "assets/images/power_icon_foreground.png"
+  }
+}

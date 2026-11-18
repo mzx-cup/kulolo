@@ -79,15 +79,20 @@ def _wait_card(dev: Device, r: Runner, day: _dt.date, wait_sec: int) -> bool:
 
     time.sleep(0.3)
     now = dev.shell("date '+%H:%M:%S'").strip()
-    ensure_home_before_confirm(dev, r)
-    r.shot("桌面 19:11 提前关闭提示")
+    try:
+        ensure_home_before_confirm(dev, r)
+        r.shot("桌面 19:11 提前关闭提示")
 
-    r.step("确认提前关闭提示卡片是否出现")
-    # 这张卡只在桌面「智慧建议」出现，通知栏里没有；
-    # 没看到就是没看到，不要下拉通知栏再问一次（用户明确要求去掉这一步）。
-    if not r.confirm():
-        r.shot("桌面 未出现提前关闭提示")
-        r.log("桌面没有「提前关闭提示」卡片，本次结束（可点重试重新触发）")
+        r.step("确认提前关闭提示卡片是否出现")
+        # 这张卡只在桌面「智慧建议」出现，通知栏里没有；
+        # 没看到就是没看到，不要下拉通知栏再问一次（用户明确要求去掉这一步）。
+        if not r.confirm():
+            r.shot("桌面 未出现提前关闭提示")
+            r.log("桌面没有「提前关闭提示」卡片，本次结束（可点重试重新触发）")
+            return False
+    except UiError as exc:
+        r.log(f"确认卡片时出错（跳过，不影响场景完成）：{exc}")
+        r.shot("确认卡片出错")
         return False
     r.ok(f"设备时间 {now}，19:10 桌面已检查")
     return True
@@ -116,11 +121,19 @@ def _run_trigger(dev: Device, r: Runner, *, wait_sec: int, method: str) -> dict:
     if method != "real":
         raise UiError(f"未知触发方式 {method!r}，只能是 real / mock")
 
-    if not (5 <= wait_sec <= 300):
-        raise UiError("wait_sec 必须在 5~300 秒之间")
+    if not (5 <= wait_sec <= 1500):
+        raise UiError("wait_sec 必须在 5~1500 秒之间")
 
     today = device_date(dev)
     day = _next_friday(today)
+    # 换语言连跑时，上一种语言已经把系统时间留在「周五 19:09」，
+    # 这时 _next_friday 会原样返回同一天 —— 而云端「明天是休息日」这张卡
+    # 一个周五只下发一次，第二次必空。所以如果今天已经是周五（说明是上一轮
+    # 改时间留下的），就顺延到下一个周五，保证每轮都拿到新的出卡机会。
+    if day == today:
+        day = day + _dt.timedelta(days=7)
+        r.log(f"设备今天已是周五 {today}（上一轮改时间留下的），"
+              f"顺延到下个周五 {day} 重新拿一次出卡机会")
     result = {
         "device_today": today.isoformat(),
         "test_date": day.isoformat(),

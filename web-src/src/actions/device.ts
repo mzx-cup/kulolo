@@ -5,6 +5,7 @@ import type { DeviceEntry } from "@/types/api";
 import { appendLine } from "./session";
 import { toast } from "./toast";
 import { shotStateRefresh, fetchShot } from "./shot";
+import { reconcileView, syncMulti } from "./multi";
 
 /** 设备状态轮询 + 多机切换 + 首次抓帧。 */
 
@@ -54,7 +55,18 @@ export async function refreshStatus(): Promise<void> {
     state.scrcpyPath = s.scrcpy || "";
     state.scrcpyDisabled = !s.scrcpy;
     state.devices = (s.devices || []).filter((d) => d.state === "device");
-    state.selectedSerial = s.selected ?? null;
+    /* 切主视图由用户点出来的，后端要等到 POST /api/device 落地后才会回新的
+       selected。点选后一两秒内回来的那几次轮询里 selected 还是旧值，直接覆盖
+       会把主视图弹回去（点浮层某一行 → 一眼没看清就跳回原来的机器）。
+       所以本地点选先算数，等后端确认到位就清掉这个「愿望」。 */
+    if (state.viewWanted && !state.devices.some((d) => d.serial === state.viewWanted)) {
+      state.viewWanted = null;
+    }
+    reconcileView();
+    const want = state.viewWanted;
+    const fromServer = s.selected ?? null;
+    if (want && fromServer === want) state.viewWanted = null;
+    state.selectedSerial = state.viewWanted ?? fromServer;
     /* OOBE 国家：非中国时节日卡片会被置灰（见 actions/oobe.ts） */
     state.country = s.country ?? null;
     /* root 检测：非 root 时停电建议卡片会被置灰（见 actions/oobe.ts） */
@@ -65,6 +77,11 @@ export async function refreshStatus(): Promise<void> {
     state.modelInfo = s.modelInfo ?? null;
     /* 卡片库索引随状态一起下发：跑完一轮场景，缩略图会自动换新 */
     if (s.cards) state.cards = s.cards;
+    if (s.cardsBySerial) state.cardsBySerial = s.cardsBySerial;
+    /* 多机：每台设备各自的运行快照 / 能力快照 / 在线状态。
+       主界面那几项（country/root/...）只描述「正在看的这台」，
+       浮层判定「这台能不能跑这张卡」要看 multiCaps。 */
+    syncMulti(s);
 
     shotStateRefresh();
 
@@ -105,6 +122,7 @@ export async function refreshCards(): Promise<void> {
   try {
     const r = await api.cards();
     if (r.cards) state.cards = r.cards;
+    if (r.bySerial) state.cardsBySerial = r.bySerial;
   } catch {
     /* 拉不到就等下一次状态轮询；不打扰用户 */
   }
@@ -118,12 +136,19 @@ export function recheckDevice(): void {
 }
 
 export async function pickDevice(serial: string): Promise<void> {
+  /* 先落地本地意图再发请求：请求在飞的那一两百毫秒里如果正好有一次
+     /api/status 回来，不至于把刚点的主视图冲掉。 */
+  state.viewWanted = serial;
+  state.selectedSerial = serial;
   try {
     const r = await api.pickDevice(serial);
     if (r.error) {
+      state.viewWanted = null;
       toast("选择设备失败：" + r.error, true);
+      void refreshStatus();
       return;
     }
+    state.viewWanted = null;
     state.selectedSerial = serial;
     const dev = state.devices.find((d) => d.serial === serial);
     appendLine("detail", `切换到设备 ${dev ? deviceLabel(dev) : shortSerial(serial)}`);

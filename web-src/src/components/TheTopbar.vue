@@ -3,7 +3,8 @@ import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from "vue"
 import { state } from "@/stores/core";
 import { recheckDevice, launchScrcpy, deviceLabel } from "@/actions/device";
 import { toggleTheme, THEMES } from "@/actions/theme";
-import { pickDevice } from "@/actions/device";
+import { isMultiSelected } from "@/actions/multi";
+import { openTour } from "@/actions/tour";
 
 export default defineComponent({
   name: "TheTopbar",
@@ -25,12 +26,30 @@ export default defineComponent({
     onMounted(() => document.addEventListener("click", onDocClick));
     onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
 
+    /** 设备胶囊是纯显示的：高亮 = 正在查看的机型，点它【不切换】。
+     *  切换机型统一走右下角「多机运行」浮层里点行（focus() → viewDevice），
+     *  「一起跑」名单的开关也在那里的每一行上 —— 这样「看哪台」和
+     *  「哪几台一起跑」两件事各有一个入口，不会再出现左上角亮着 A、
+     *  右下角亮着 B 的错位观感。 */
+    function chipTitle(d: { serial: string }): string {
+      const view =
+        d.serial === state.selectedSerial
+          ? "● 正在查看这台（高亮）"
+          : "点右下角「多机运行」里的行可切到这台";
+      const roster = isMultiSelected(d.serial)
+        ? "● 点了「一键运行」会一起跑（名单开关在浮层行上）"
+        : "○ 不在「一起跑」名单里";
+      return `${d.serial}\n${view}\n${roster}`;
+    }
+
     return {
       state,
       recheckDevice,
       launchScrcpy,
       toggleTheme,
-      pickDevice,
+      openTour,
+      chipTitle,
+      isMultiSelected,
       deviceLabel,
       THEMES,
       themeLabel,
@@ -97,17 +116,17 @@ export default defineComponent({
         <span class="led" aria-hidden="true" /><span class="txt">{{ state.devLabel }}</span>
       </button>
       <span id="devpick" class="devpick" :hidden="state.devices.length < 2">
-        <button
-          v-for="d in state.devices"
-          :key="d.serial"
-          type="button"
-          class="chip"
-          :class="{ on: d.serial === state.selectedSerial }"
-          :title="d.serial"
-          @click="pickDevice(d.serial)"
-        >
-          {{ deviceLabel(d) }}
-        </button>
+        <span class="devpick-list">
+          <span
+            v-for="d in state.devices"
+            :key="d.serial"
+            class="chip"
+            :class="{ sel: d.serial === state.selectedSerial }"
+            :title="chipTitle(d)"
+          >
+            <span class="chip-dot" :class="{ on: isMultiSelected(d.serial) }" aria-hidden="true" />{{ deviceLabel(d) }}
+          </span>
+        </span>
       </span>
     </div>
 
@@ -123,6 +142,21 @@ export default defineComponent({
           <path d="M4 7h16M4 12h16M4 17h10" />
         </svg>
         <span class="txt">场景目录</span>
+      </button>
+      <button
+        id="btn-tour"
+        class="btn ghost tour-btn-top"
+        type="button"
+        title="新手引导：从头讲一遍这个平台怎么用"
+        aria-label="新手引导"
+        @click="openTour(0)"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.2" />
+          <path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.7v.3" />
+          <path d="M12 17.2h.01" />
+        </svg>
+        <span class="txt">新手引导</span>
       </button>
       <button
         id="btn-scrcpy"

@@ -11,7 +11,9 @@ import ModalStop from "@/components/ModalStop.vue";
 import ShotLightbox from "@/components/ShotLightbox.vue";
 import CardZoom from "@/components/CardZoom.vue";
 import ResultFx from "@/components/ResultFx.vue";
+import MultiRunDock from "@/components/MultiRunDock.vue";
 import ToastBar from "@/components/ToastBar.vue";
+import OnboardingTour from "@/components/OnboardingTour.vue";
 import { state } from "@/stores/core";
 import { initTheme, loadScenarios } from "@/actions/boot";
 import { applyTheme } from "@/actions/theme";
@@ -20,7 +22,9 @@ import { poll, runScenario } from "@/actions/run";
 import { shotSchedule, shotStateRefresh, setVisible, fetchShot, closeLightbox } from "@/actions/shot";
 import { cycleScenario } from "@/actions/catalog";
 import { oobeBlockReason } from "@/actions/oobe";
+import { capsOf, multiTargets } from "@/actions/multi";
 import { toast } from "@/actions/toast";
+import { openTour, tourSeen } from "@/actions/tour";
 
 export default defineComponent({
   name: "App",
@@ -36,7 +40,9 @@ export default defineComponent({
     ShotLightbox,
     CardZoom,
     ResultFx,
+    MultiRunDock,
     ToastBar,
+    OnboardingTour,
   },
   setup() {
     /** 轮播组件实例引用，用来把 ← / → 键盘事件转发进去 */
@@ -46,6 +52,9 @@ export default defineComponent({
      *  顺序保持原样：先处理面板类（Ctrl+K / Ctrl+Enter / Esc / 斜杠），
      *  再处理方向键 —— 否则在输入框里按方向键会误切场景。 */
     function onKeydown(e: KeyboardEvent): void {
+      /* 引导开着的时候把全局快捷键让出去：← → 要用来翻引导页，
+         Ctrl+Enter 也别一按就在后台把场景跑起来。 */
+      if (state.tourOpen) return;
       const t = e.target as HTMLElement | null;
       const typing =
         !!t &&
@@ -70,11 +79,19 @@ export default defineComponent({
           toast(state.selected.unsupported_note, true);
           return;
         }
-        // OOBE 国家门禁：节日卡片要求设备国家=中国，不对时快捷键也不放行
-        const blocked = oobeBlockReason(state.selected);
+        // OOBE 国家门禁：节日卡片要求设备国家=中国，不对时快捷键也不放行。
+        // 多机时逐台判：一台能跑一台不能跑，就让能跑的那几台开跑，
+        // 不能跑的报出来，别因为其中一台把整批都拦死。
+        const caps = capsOf(state.selectedSerial);
+        const blocked = oobeBlockReason(state.selected, caps);
         if (blocked) {
-          toast(blocked, true);
-          return;
+          const others = multiTargets().filter((s) => s !== state.selectedSerial);
+          const okOthers = others.filter((s) => !oobeBlockReason(state.selected, capsOf(s)));
+          if (!okOthers.length) {
+            toast(blocked, true);
+            return;
+          }
+          toast(`${blocked}（改由另外 ${okOthers.length} 台运行）`, true);
         }
         void runScenario();
         return;
@@ -287,6 +304,14 @@ export default defineComponent({
         if (!document.hidden) void poll();
       }, 600);
 
+      /* 第一次进站自动放一遍引导。等一拍再弹：卡片目录、设备状态这些
+         要等首屏数据回来才量得准，太早弹会指到空位。 */
+      if (!tourSeen()) {
+        window.setTimeout(() => {
+          if (!state.tourOpen) openTour(0);
+        }, 1400);
+      }
+
       document.addEventListener("keydown", onKeydown);
       document.addEventListener("visibilitychange", onVisibility);
       document.addEventListener("pointerdown", onPointerDown);
@@ -322,6 +347,11 @@ export default defineComponent({
 
   <TheTopbar />
 
+  <!-- 连接状态提示：poll 连续失败时显示，恢复后自动消失 -->
+  <div v-if="state.apiError" class="api-error-bar" role="alert">
+    <span class="api-error-icon">⚠</span> {{ state.apiError }}
+  </div>
+
   <main class="shell">
     <div class="scrim" :class="{ show: state.catalogOpen }" :hidden="!state.catalogOpen" @click="state.catalogOpen = false" />
 
@@ -349,5 +379,8 @@ export default defineComponent({
   <ShotLightbox />
   <CardZoom />
   <ResultFx />
+  <!-- 右下角多机进度：单机空闲时不渲染，两台以上或任一在跑时浮出 -->
+  <MultiRunDock />
+  <OnboardingTour />
   <ToastBar />
 </template>

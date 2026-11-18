@@ -8,6 +8,7 @@ import { pad2 } from "@/lib/format";
 import { artFor } from "@/actions/cards";
 import { specValue as specVal } from "@/actions/params";
 import { oobeBlockReason, oobeBlockLabel } from "@/actions/oobe";
+import { capsOf } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
 import { toast } from "@/actions/toast";
 
@@ -774,8 +775,9 @@ export default defineComponent({
 
     /** 设备前置条件门禁：节日卡要 OOBE=中国、停电卡要 root。
      *  判断逻辑集中在 actions/oobe.ts，这里只取当前居中场景的原因/短文案。 */
-    const oobeBlock = computed(() => oobeBlockReason(center.value));
-    const oobeBlockTxt = computed(() => oobeBlockLabel(center.value));
+    const viewCaps = computed(() => capsOf(state.selectedSerial));
+    const oobeBlock = computed(() => oobeBlockReason(center.value, viewCaps.value));
+    const oobeBlockTxt = computed(() => oobeBlockLabel(center.value, viewCaps.value));
 
     function onRun(): void {
       if (!center.value) return;
@@ -921,7 +923,11 @@ export default defineComponent({
           v-for="it in deck"
           :key="it.key"
           class="stage-card is-deck glow-target"
-          :class="{ 'is-center': isCenterSlot(it), 'is-side': !isCenterSlot(it) }"
+          :class="{
+            'is-center': isCenterSlot(it),
+            'is-side': !isCenterSlot(it),
+            'is-blocked': isCenterSlot(it) && Boolean(oobeBlock),
+          }"
           :data-slot="it.slot"
           :data-card-id="it.card.id"
           :style="deckStyle(it)"
@@ -929,7 +935,7 @@ export default defineComponent({
           <span v-if="isCenterSlot(it)" class="stage-card-glow" aria-hidden="true" />
           <span v-if="isCenterSlot(it)" class="stage-card-topline" aria-hidden="true" />
           <span class="stage-card-glyph" aria-hidden="true">
-            <img v-if="artFor(it.card.id)" :src="artFor(it.card.id)" alt="" loading="lazy" decoding="async" />
+            <img v-if="artFor(it.card.id)" :src="artFor(it.card.id)" alt="" loading="lazy" decoding="async" @error="(($event.target as HTMLImageElement).style.display = 'none')" />
             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" :stroke-width="isCenterSlot(it) ? 1.6 : 1.5" stroke-linecap="round" stroke-linejoin="round" v-html="iconBody(it.card)" />
           </span>
 

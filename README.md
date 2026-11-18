@@ -387,9 +387,58 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 
 **停电预警卡片**（power_outage_warning · 停电建议）
 
-> 这一组需要 **root 版设备**（`adb shell id` 要是 `uid=0(root)`）。要向
+> **默认走直投，不需要 root、不需要联网、不需要 KPLC 公告。** 把
+> `AITIPS_Power_outage` 的 intent 连同 TPK 渲染字段丢给 atomicbrain 的
+> 调试服务（`action_type=mock_json` + `data_type=MOCK_INTENT`），TACS 按
+> `serviceId=64379` 从 APK 预置目录加载 TPK 渲染成卡 —— 改个时间、几秒出卡，
+> 三语言实测都是第 1~2 屏命中（见下面的「直投主路」）。
+>
+> 下面这一整套 root 流程（常住区注入 + KPLC 公告匹配）仍然保留，作为
+> 「只走真实链路」模式；它才是真正复现用户使用路径的做法，但要 **root 版
+> 设备**（`adb shell id` 要是 `uid=0(root)`）。要向
 > `com.transsion.tranradionet/.tce.TceService` 发 action，该服务受 `signature|privileged`
 > 的 `START_TCE_SERVICE` 保护，普通 `shell` 用户会被拒。
+
+#### 直投主路（`mode=mock`，默认）
+
+`scenario_power_outage.py` 的 `run(..., mode="mock")` 只做四件事：
+
+1. `pm clear com.transsion.launcher3` + `pm clear com.transsion.atomicbrain`
+   —— 清掉轮播里别的高优先级卡（应用文件夹 / Ximalaya / 早报）和曝光计时，
+   不清的话这张卡常排在第 2、3 位，第一屏根本看不见
+2. 系统时间调到目标日 11:49（极速直设，`settings put global auto_time 0` + `cmd alarm set-time`）
+3. `am start-service -n com.transsion.atomicbrain/.debug.DebugService -a brain.intent.action.DISPATCH_EVENT
+   --es action_type mock_json --es data_type MOCK_INTENT --es request_id <rid>
+   --es json_data <base64> --ez json_b64 true`
+4. 回桌面，在智慧建议小部件里竖滑找卡（`card_inject.find_card_by_swipe`）
+
+载荷里 `businessData.data` 必须同时放 `intentID` 和渲染字段，键名照抄 TPK
+`pages/index.json` 的 `@data/*`：
+
+| 语言 | tvTitle | tvDate | tvTimeRange | tvSubtitle |
+|---|---|---|---|---|
+| 中文 | 停电预警 | 明天 | 09:00-17:00 | 请提前做好电力储备 |
+| 英文 | Power Outage Alert | Tomorrow | 09:00-17:00 | Prepare backup power in advance |
+| 阿拉伯语 | تحذير انقطاع التيار | غداً | ٠٩:٠٠-١٧:٠٠ | يرجى تجهيز مصدر طاقة احتياطي مسبقاً |
+
+阿语下时间会被 TPK 渲染成阿拉伯数字并带 RTL 方向标记（`⁦٠٩:٠٠⁩-⁦١٧:٠٠⁩`）。
+
+**四个必踩的坑**（都实测过，写在 `card_inject.py` 的模块 docstring 里）：
+
+1. **只能 `am start-service`**。`start-foreground-service` 会因为 DebugService
+   没调 `startForeground()`，5 秒后抛 `ForegroundServiceDidNotStartInTimeException`
+   并弹「Application Error」抢焦点。
+2. **载荷必须 base64**。明文 JSON 的引号会被 PowerShell → adb → 设备 sh 三层解析吃掉，
+   报 `org.json.JSONException: Unterminated object`。
+3. **`json_b64` 是布尔，要用 `--ez`**。字节码是 `Bundle.getBoolean("json_b64")`，
+   用 `--es` 传字符串永远进不了解码分支（表现是 `eventData=null`）。
+4. **渲染字段放 `businessData.data`**。放顶层 `cardData` 会被原样透传但不参与渲染，
+   卡片退回 TPK 默认占位。
+
+真机实测（X6878 / Android 17 / 1208x2644）：中文第 1 屏、英文第 2 屏、阿语第 2 屏命中，
+单轮耗时约 10~30 秒（含两次 `pm clear`）。
+
+#### 真实链路（`mode=real`，需 root）
 
 流程（全程联网）：
 
@@ -471,6 +520,9 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 实测：中文在第 25 秒从控件树直接看到「停电预警」；英语第 4 秒就在桌面命中 `Outage Alert`；
 阿拉伯语第 12 秒走 logcat 兜底判定为「已派发到智慧建议轮播」。
 
+三语言卡片实拍素材（512×512 透明圆角，裁自真机出卡那一屏的 `(639,238)-(1125,724)`）：
+`web-src/public/cards/power_outage_{zh,en,ar}.png`，在前端按「灯箱三语并列」陈列。
+
 **停电省电提醒卡片**（power_outage_saving · 停电建议）
 
 > 同样需要 **root 版设备**（要 `setprop persist.*`、`pm clear`、`dumpsys battery`）。
@@ -543,9 +595,39 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 
 **快递服务卡片**（courier_parcel · 出行&快递服务）
 
-链路和别的场景完全不同：**不 mock、不装 App、不发 intent**，而是往短信库插一条
-短信，让系统自己的短信感知器（`com.transsion.atomicbrain` 的
-`taps_p_SmsDataPercept`）读到并派发，再由它决定出「快递提醒」卡。所以四步一步都不能省：
+两条路，一主一备：
+
+- **主路（mock 直投，实测三种语言各出卡一次，几秒完成）**：把一条 `MockIntentEvent`
+  直接投给 `com.transsion.atomicbrain/.debug.DebugService`，它转手交给
+  `TACS-ServiceDispatchManager`，TACS 按 `serviceId=03074` 找到 **APK 里预置的**
+  TPK `com.transsion.atomicbrain.aitips.pickup`（日志 `loadTPK: dir=.../files/tpk/03074`）
+  渲染成卡。这条路**不碰短信、不碰 SmsDataPercept、不碰规则引擎**，文案由我们填。
+  ```
+  am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
+    -a brain.intent.action.DISPATCH_EVENT \
+    --es action_type mock_json --es data_type MOCK_INTENT \
+    --es request_id <任意> --es json_data <BASE64> --ez json_b64 true
+  ```
+  四个必踩的坑：
+  1. **只能 `am start-service`**，不能 `start-foreground-service` —— DebugService 不调
+     `startForeground()`，用 foreground 会在 5 秒后抛
+     `ForegroundServiceDidNotStartInTimeException` 并弹「Application Error」抢焦点。
+  2. **JSON 必须 base64，且开关是 `--ez json_b64 true`（布尔）**。`--es json_data
+     '{"k":"v"}'` 经 PowerShell→adb→设备 sh 三层解析会把双引号吃掉，报
+     `JSONException: Unterminated object`；写成 `--es json_b64` 则
+     `Bundle.getBoolean("json_b64")` 拿到 false，base64 不解码。
+  3. **渲染字段必须放进 `businessData.data`**。放顶层 `cardData` 无效，卡片会退回 TPK
+     默认占位 `A1-2345 / Delivery Notice / Pickup code / View Details`。
+  4. 四个字段：`suggestion_title`（**大字**，取件码本身）/ `suggestion_subTitle`（上标题）
+     / `suggestion_secondary_subTitle`（小字说明）/ `image_suggestion_icon`（按钮文案）。
+
+- **备路（插短信，还原用户口径的四步流程，但当前固件下几乎不出卡）**：往短信库插一条
+  短信，让 `taps_p_SmsDataPercept` 读到并派发。断点见下方引用块。
+
+`mode=auto`（默认）先走备路四步，解锁后盯 10 秒；没出卡就自动走主路兜底，再盯 12 秒。
+`mode=mock` 跳过发短信与息屏，改完时间直接投卡（调试用，5 步出卡）。
+
+四步流程（备路，用户口径 m00524 / m00781）：
 
 1. **改时间 → 17:16**
    `settings put global auto_time 0` + `cmd alarm set-time <epoch>`（极速路径）。
@@ -565,44 +647,44 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
    `input keyevent 224`（KEYCODE_WAKEUP）→ `input swipe 604 2100 604 700 300` 上滑解锁
    → 回桌面轮询「快递提醒」。息屏那一跳是**必需的**，插完短信直接回桌面看不到卡。
 
-判定出卡：桌面智慧建议小部件里出现 `快递提醒` / `取件码`（英 `Parcel` / `Pickup code`）。
+判定出卡：桌面智慧建议小部件里出现 `快递提醒` / `取件码`（英 `Express Delivery` /
+`Pickup code`，阿 `إشعار التسليم` / `رمز الاستلام`）。**卡片本体真实像素边界是
+(571,215)-(1005,649)**（1080x2364），`uiautomator` 给的 (613,259)-(964,608) 只框住文字，
+裁图会把左上角图标和右边距切掉。
 
-> **⚠️ 出卡不稳定：当前固件/云端配置下多数时候不出卡**（2026-11-26 逐层抓 logcat 定位）
+> **为什么插短信这条路几乎不出卡**（2026-11-26 逐层抓 logcat 定位，主路已完全绕开）
 >
 > 短信侧链路每次都正常，断点在卡片渲染这一环，有两条各自独立的断点：
 >
-> 1. **`SmsExtractEvent` 没人消费**。插库后感知器、正则抽取全部正常：
+> 1. **`onBusEvent` 的 pickup 分支被前置守卫挡掉**。插库后感知器、正则抽取全部正常：
 >    ```
 >    SMS percept extract complete id=N scene=express ruleId=remote_pickup_code_en_1
 >    SmsExtractEvent sent id=N eventType=pickup_code ...
 >    TAB.BrainEventManager: onBusEvent:{"eventName":"SmsExtractEvent",...}
 >    ```
->    到此为止。全缓冲统计 `TAB.*Intent` 类名，只有 `IntentClickTimeByIntent` /
->    `TodayTodoScheduleIntent` / `SportsIntent` / `AIFunctionIntent` /
->    `KnowledgeAuthorizationIntent` / `HolidayWishIntent` / `ClockControlIntent` /
->    `BuddyFestivalCelebrationIntent`，**没有处理 SmsExtract 的 handler**。
->    规则 `ruleId=10041`（`atomic_switch_item_aitips_express_pickup`）在 18:00 tick
->    时确实 `isRuleMatch AND match`，匹配完就断了，没有任何 `sendAtomicCard`。
-> 2. **云端没下发快递卡的 TPK 渲染服务**（最硬的证据）。
+>    到此为止。反汇编 `EventManager.onBusEvent(SmsExtractEvent)`（classes11.dex
+>    @ `code_off=97592`）可看到 `pickup_code` 的 hash 分支确实指向
+>    `[215] getPickupCode` / `[219] getBody` / `[223] savePickupCodeData`，但
+>    `[202] if-3d -> 8504` 是一条**运行时状态守卫**，不满足就 `goto 227` 跳过整个
+>    switch 主体，MMKV 的 `pickup_code_data` 永远不被写入。
+>    用 `data_type=SMS_REGULAR` mock 注入同样被这条守卫挡掉。
+> 2. **云端没下发快递卡的 TPK 渲染服务**。
 >    `TACS-DownloadManager: updateWidgetServiceFromCloud ... newList.size=53` 下发 53 条，
 >    但 `loadWidgetServiceInfo: widgetServiceInfoMapDb=` 里只有 8 个 intentId，全是
 >    天气/应用类，**没有 `transsion.intent.aitips.AITIPS_Express_Pickup`**：
 >    `AITIPS_TODAY_WEATHER` / `AITIPS_UNUSUAL_WEATHER` / `AITIPS_TOMORROW_WEATHER` /
 >    `AITIPS_COUNTRY_APPS` / `AITIPS_TRANSSION` / `AITIPS_DIANPING` /
 >    `com.transsion.atomic.demo.news.SUGGESTION` / `com.transsion.atomic.demo.test.INTENT`。
->    没有渲染服务，`TACS-DynamicManager available BuddyInfo` 里就永远不会有它，
->    桌面小部件只剩「智慧建议」空壳。
+>    运行时注册表的 8 个 serviceId 在 APK 预置的 155 条里**一个都找不到** —— 完全来自云端。
 >
-> 对照组证明这套 API 本身没问题：`transsion.intent.buddy.COLLECT_02` 能完整走
-> `sendAtomicCard` → `IntentDispatcher.dataToBrain` → `TACS-ExternalProvider.receiveIntentList`
-> → `handleCreateOrUpdateIntent` → `dispatchServices` → `TACS-DynamicManager available BuddyInfo`。
-> **所以云端一旦给快递卡配上 TPK 服务，这套代码立刻就能用。**
+> **主路正是从这两处同时绕开**：直接给 TACS 投一条带完整 `businessData` 的 intent，
+> `serviceId=03074` 的 TPK 在 `assets/prebuild_tpk/` 里（`operationStatus=1`），
+> TACS 自己会从 APK 复制到 `/data/user/0/com.transsion.launcher3/files/tpk/03074` 并渲染。
+> 规则引擎和 MMKV 都不参与。
 >
-> 历史上 11-14 / 11-15×2 / 11-18 共 4 次真的出过卡（截图与抠图仍在
-> `web-src/public/cards/courier_parcel_zh.png`），那几次没抓到 `sendAtomicCard` 那一层，
-> 无法判断是走了别的通道还是当时云端配置里还带着 Express 服务
-> （当前 `newVersion=20261112174451`）。场景因此按「尽力尝试 + 如实报告」实现：
-> 流程照跑，出不出卡以桌面实测为准，不假装成功。
+> 历史上 11-14 / 11-15×2 / 11-18 共 4 次插短信真的出过卡，那几次没抓到
+> `sendAtomicCard` 那一层，无法判断是走了别的通道还是当时云端配置里还带着 Express 服务
+> （当前 `newVersion=20261112174451`）。
 
 > **另一条坑：感知器有 600 秒新鲜度窗口**
 > `syncNewSms: freshness filter skipped=1 windowMs=600000` —— 短信 `date` 距设备时间
@@ -739,9 +821,10 @@ adb shell am start-service --user 0 \
 也就是说：命令发对了、规则也读明白了，**卡在「Boomplay 播不了歌」这一环**。
 换一台能正常播歌的机器（或给 Boomplay 通上它自己的服务），这张卡应该就能出来。
 
-## 智能路况卡片（两条路径）
+## 智能路况卡片（三条路径）
 
-`smart_traffic`，分组 `路况天气`。这张卡有**两种触发方式**，用参数 `触发方式` 切换。
+`smart_traffic`，分组 `路况天气`。这张卡有**三种触发方式**，用参数 `触发方式` 切换：
+默认 `direct`（直投），另有 `mock`（调试页点按钮）与 `real`（天气记忆 + 闹钟）。
 
 出卡规则 **`rule_id=10058`**（`assets/rule/SMART_TRAFFIC.json`，
 `intent_id=transsion.intent.aitips.AITIPS_Road_conditions`）：
@@ -757,7 +840,33 @@ adb shell am start-service --user 0 \
 **7 = 暴雨 / 10 = 大雨 / 12 = 中雨 / 15 = 雷雨**，`abnormal_type` 下拉就用这套名字。
 这个白名单**硬编码在 App 里，改不了**，所以只能往里挑值，不能让 App 接受别的值。
 
-### mock 路径（默认，稳定可用）
+### direct 路径（默认，最快）
+
+和停电卡的直投共用 `card_inject.py`：把 `AITIPS_Road_conditions` 的 intent 连同
+TPK 渲染字段丢给 `com.transsion.atomicbrain/.debug.DebugService`，TACS 按
+`serviceId=90819` 取 TPK 渲染，**绕开上面四条 ability 全部**。
+
+```bash
+python scenario_smart_traffic.py --method direct      # 或直接 python scenario_smart_traffic.py
+```
+
+渲染字段（TPK `pages/index.json` 的 `@data/*`）：
+
+| 语言 | tvTitle | tvTemp | tvWeather | tvMessage |
+|---|---|---|---|---|
+| 中文 | 智能路况 | 24° | 暴雨 | 暴雨可能影响路况，请谨慎出行 |
+| 英文 | Smart Traffic | 24° | Heavy rain | Heavy rain may affect the fare, keep enough balance. |
+| 阿拉伯语 | حركة المرور الذكية | 24° | أمطار غزيرة | قد تؤثر الأمطار الغزيرة على الأجرة، يرجى الاحتفاظ برصيد كافٍ. |
+
+这张卡的 TPK 自带下雨的 lottie 动态背景，截图上底色偏暗是正常的。
+真机实测：中文第 3 屏、英文第 3 屏、阿语第 3 屏命中，单轮约 15~20 秒。
+
+三语言实拍素材（512×512 透明圆角，同一裁切框 `(639,238)-(1125,724)`）：
+`web-src/public/cards/smart_traffic_{zh,en,ar}.png`。旧的单图
+`web-src/public/cards/smart_traffic.png` 已不再被引用（`cardArt.ts` 里
+`ART.smart_traffic` 条目已删，改登记在 `LANG_ART.smart_traffic`）。
+
+### mock 路径（调试页点按钮）
 
 全程只动 test brain 调试页，不依赖真实天气：
 
@@ -1160,12 +1269,13 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_satellite.py` | 玩机技巧：卫星通话卡片，支持检查 + 清原子化模拟器 + 断网重连 + 3 天/10:00 |
 | `scenario_summary_report.py` | 体验报告：月度总结（下月第二个周一 08:59）/ 年度总结（当年 12-25 08:59） |
 | `scenario_cross_region.py` | 位置感知：跨国 / 跨城卡片（LocationEvent 直发，或上海→新德里定位切换） |
-| `scenario_power_outage.py` | 停电建议：停电预警卡片（**需 root**；注入内罗毕常住区 → 清原子化 → 目标日 11:49 → 息屏 60s → 解锁出卡） |
+| `scenario_power_outage.py` | 停电建议：停电预警卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 `AITIPS_Power_outage`（TPK 64379），不需要 root / 联网 / KPLC 公告；`mode=real` 才是原来的 root 链路（注入内罗毕常住区 → 清原子化 → 目标日 11:49 → 息屏 60s → 解锁出卡），`mode=auto` 先真链路失败后兜底直投 |
 | `scenario_power_saving.py` | 停电建议：停电省电提醒卡片（**需 root**；mock 电量 30% + KPLC 查公告 → 时间 12:30 → 息屏 10s → 解锁出卡） |
 | `scenario_power_restore.py` | 停电建议：停电恢复卡片（**需 root**；先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡） |
-| `scenario_smart_traffic.py` | 路况天气：智能路况卡片。mock = 调试页清当日计数 + 点 mock 按钮；real = 天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain |
+| `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**主路 `direct`（默认）** 用 `card_inject` 直投 `AITIPS_Road_conditions`（TPK 90819），绕开四条 ability；mock = 调试页清当日计数 + 点 mock 按钮；real = 天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
-| `scenario_courier.py` | 出行&快递服务：快递服务卡片。插短信库（appops WRITE_SMS + `restricted:i:0`）→ 17:16 发 → 17:58 息屏 2 分钟 → 解锁出「快递提醒」；按 date 回查落库、看 `SmsDataPercept` 派发、自动换下一天。**注意：当前固件/云端配置下多数时候出不了卡**，断点在 `SmsExtractEvent` 无 handler + 云端未下发 `AITIPS_Express_Pickup` 的 TPK 服务，详见该模块 docstring |
+| `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。含 `device_lang` / `inject` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`，快递·停电·路况三个场景共用 |
+| `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |
 | `scenario_life_card.py` | 生活：导航 / 听歌 / 视频 / 音乐 / 听书五张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
 | `locale_kit.py` | 三语词表与解析：月份/星期/阿拉伯-印度数字归一化、日期格候选、UI 标签表、RTL 方向判定 |
 | `locale_switch.py` | 触发语言切换：`cmd locale set-device-locale` 即时生效（不重启），并还原语言列表；老系统退回重启路径 |

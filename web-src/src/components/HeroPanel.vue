@@ -4,6 +4,7 @@ import { state } from "@/stores/core";
 import type { ScenarioParam, ScenarioSpec } from "@/types/api";
 import { collectParams, resetParams, setParam, specValue } from "@/actions/params";
 import { oobeBlockReason, oobeBlockLabel } from "@/actions/oobe";
+import { capsOf } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
 import { resetRunUi } from "@/actions/session";
 import { toast } from "@/actions/toast";
@@ -43,11 +44,14 @@ export default defineComponent({
 
     /** 机型不支持的场景：按钮禁用，点一下给个说明，别让人白等两分钟 */
     const unsupported = computed(() => Boolean(sel.value?.unsupported_note));
-    /** 设备前置条件门禁：节日卡要 OOBE=中国、停电卡要 root */
-    const oobeBlock = computed(() => oobeBlockReason(sel.value));
+    /** 设备前置条件门禁：节日卡要 OOBE=中国、停电卡要 root。
+     *  判据取「正在看的这台」的能力快照 —— 多机时每台国家/root/FANS 都不同，
+     *  用全局单例会把 A 的条件套到 B 头上。 */
+    const viewCaps = computed(() => capsOf(state.selectedSerial));
+    const oobeBlock = computed(() => oobeBlockReason(sel.value, viewCaps.value));
     /** 按钮上的短文案（完整原因走 title / toast） */
     const blockedText = computed(() =>
-      unsupported.value ? "此机型不支持" : oobeBlockLabel(sel.value),
+      unsupported.value ? "此机型不支持" : oobeBlockLabel(sel.value, viewCaps.value),
     );
 
     function onRun(): void {

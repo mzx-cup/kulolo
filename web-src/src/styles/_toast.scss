@@ -52,3 +52,24 @@
 .toast.err::before { background: var(--rust); box-shadow: 0 0 10px var(--rust); }
 .toast.err::after { background: linear-gradient(90deg, var(--rust), transparent); }
 @keyframes toastbar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* ── 连接断开提示条 ─────────────────────────────────────────── */
+.api-error-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  padding: 8px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--rust, #c0392b);
+  background: color-mix(in srgb, var(--rust, #c0392b) 12%, var(--toast-bg, rgba(26,18,32,.97)));
+  border-bottom: 1px solid color-mix(in srgb, var(--rust, #c0392b) 30%, transparent);
+  animation: apiErrPulse 2s ease-in-out infinite;
+}
+.api-error-icon { margin-right: 4px; }
+@keyframes apiErrPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.7; }
+}

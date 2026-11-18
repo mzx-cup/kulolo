@@ -61,6 +61,8 @@ from phone_ctl import (
     UiError,
 )
 
+import card_inject
+
 from scenario_birthday import (
     Runner,
     _cli_emit,
@@ -102,6 +104,49 @@ CARD_HINTS_ZH = ("停电预警", "请提前做好电力储备", "停电", "电�
 CARD_HINTS_EN = ("power outage", "power outage warning", "outage", "kplc",
                  "power supply", "electricity")
 CARD_HINTS_AR = ("انقطاع التيار", "انقطاع الكهرباء", "الكهرباء", "الطاقة")
+
+# 收口翻轮播用：三语拼一条，最具体的排前面（免得被泛词「停电」抢先命中别的卡）
+CARD_KEYWORDS = CARD_HINTS_ZH + CARD_HINTS_EN + CARD_HINTS_AR
+
+# ── 直投（mock）用的三语文案 ─────────────────────────────────────────────
+#
+# 键名照抄 TPK `pages/index.json` 里的 `@data/*`，与真机出卡的渲染字段一致：
+#   tvTitle     大字标题（带闪电图标那一行）
+#   tvDate      第二行「明天 / Tomorrow / غداً」
+#   tvTimeRange 时间区间（阿语下会渲染成阿拉伯数字 + RTL 方向标记）
+#   tvSubtitle  底部灰色说明
+#   tvSource    数据来源（KPLC），真机卡片上不显示，但 TPK 里有这个位
+CARD_TEXTS: dict[str, dict[str, str]] = {
+    "zh": {
+        "tvTitle": "停电预警",
+        "tvDate": "明天",
+        "tvTimeRange": "09:00-17:00",
+        "tvSubtitle": "请提前做好电力储备",
+        "tvSource": "KPLC",
+    },
+    "en": {
+        "tvTitle": "Power Outage Alert",
+        "tvDate": "Tomorrow",
+        "tvTimeRange": "09:00-17:00",
+        "tvSubtitle": "Prepare backup power in advance",
+        "tvSource": "KPLC",
+    },
+    "ar": {
+        "tvTitle": "تحذير انقطاع التيار",
+        "tvDate": "غداً",
+        "tvTimeRange": "09:00-17:00",
+        "tvSubtitle": "يرجى تجهيز مصدر طاقة احتياطي مسبقاً",
+        "tvSource": "KPLC",
+    },
+}
+
+# 直投后等卡片露面的时间
+MOCK_WAIT_SEC = 25
+
+
+def card_texts(lang: str) -> dict[str, str]:
+    """取该语言的五段卡片文案，认不出的语言按英文出。"""
+    return CARD_TEXTS.get(lang, CARD_TEXTS["en"])
 
 WAIT_CARD_SEC = 90
 # 常住区查询重试次数：刚注入完往往只拿到 CURRENT，要等地理编码回填才会变 RESIDENT
@@ -485,16 +530,64 @@ def _wait_card(dev: Device, r: Runner, wait_sec: int) -> str | None:
     return hit
 
 
+def _run_mock(dev: Device, r: Runner, *, target: _dt.date, hour: int, minute: int,
+              wait_sec: int) -> dict:
+    """主路：跳过规则引擎，直接把停电卡投给 TACS。
+
+    不用 root、不用常住区、不用 KPLC 公告、不用息屏解锁 —— 这条路上
+    唯一可能失败的是 `am start-service` 本身（包里没有 DebugService 的
+    老固件），所以成功率接近 100%。
+    """
+    lang = card_inject.device_lang(dev)
+    texts = card_texts(lang)
+    r.step(f"清掉原子化缓存（当前语言 {lang}）")
+    card_inject.clear_atomic(dev, r)
+
+    r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
+    set_system_datetime(dev, r, target, int(hour), int(minute))
+    r.ok(f"设备时间 {dev.shell('date \"+%Y-%m-%d %H:%M:%S %Z\"').strip()}")
+
+    r.step("直投停电预警卡片（MockIntentEvent → TACS）")
+    out = card_inject.inject(dev, r, card_inject.INTENT_OUTAGE, texts, tag="outage")
+    if not card_inject.dispatch_ok(out):
+        raise UiError(
+            "直投失败：" + (out or "（无输出）")
+            + "。常见原因：①包里没有 .debug.DebugService（老固件）；"
+              "②用了 start-foreground-service（会 5 秒后崩）。")
+    r.ok("已投递 intent")
+
+    texts_found, kw_found, box = card_inject.wait_card(
+        dev, r, card_inject.INTENT_OUTAGE, CARD_KEYWORDS,
+        wait_sec=min(int(wait_sec), MOCK_WAIT_SEC), shot_tag="停电预警卡片")
+    if texts_found is None:
+        raise UiError(
+            "直投的 intent 被接住了，但桌面上没滑出卡片。"
+            "常见原因：①小部件被别的高优先级卡占满（先 pm clear launcher3 + "
+            "atomicbrain 再来）；②当前语言不在中/英/阿三语里，文案对不上。")
+    return {
+        "card_texts": (texts_found,),
+        "card_keyword": kw_found or "",
+        "card_box": box,
+        "lang": lang,
+        "path": "mock",
+        "dispatch": out,
+        "_texts": texts,
+    }
+
+
 def run(dev: Device | None = None, emit=None, *,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
-        unlock_retries: int = 3, control: dict | None = None,
+        unlock_retries: int = 3, mode: str = "auto",
+        control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
 
+    if mode not in ("auto", "mock", "real"):
+        raise UiError(f"未知触发方式 {mode!r}，只能是 auto / mock / real")
     if not (10 <= off_sec <= 300):
         raise UiError("off_sec（息屏等待）必须在 10~300 秒之间")
     if not (20 <= wait_sec <= 240):
@@ -514,76 +607,128 @@ def run(dev: Device | None = None, emit=None, *,
         "wait_sec": int(wait_sec),
         "timezone": TIMEZONE,
         "country": COUNTRY,
+        "mode": mode,
     }
 
-    _check_root(dev, r)
-    _ensure_network(dev, r)
-    _set_timezone(dev, r)
+    # ── 主路：mock 直投 ────────────────────────────────────────────
+    if mode == "mock":
+        mock = _run_mock(dev, r, target=target, hour=int(hour),
+                         minute=int(minute), wait_sec=int(wait_sec))
+    else:
+        # ── 备路：真实链路（需要 root，且要常住区 / KPLC 公告都对得上）──
+        has_root = True
+        try:
+            _check_root(dev, r)
+        except UiError as exc:
+            has_root = False
+            r.log(f"没有 root：{exc}")
+            if mode == "real":
+                raise
+            r.log("自动模式：没有 root 就跳过真实链路，直接走直投")
 
-    # 先把自己解锁回桌面，否则 pm clear 后的第一次解锁会被这次用掉
-    r.step("先解锁回桌面（把「首次解锁」留给真正的触发）")
-    dev.stayon(True)
-    dev.key(KEY_WAKEUP)
-    time.sleep(1.0)
-    if dev.locked():
-        _unlock_with_retries(dev, r, unlock_retries)
-    dev.key(KEY_HOME)
-    time.sleep(1.0)
-    r.ok("已在桌面")
+        if not has_root:
+            mock = _run_mock(dev, r, target=target, hour=int(hour),
+                             minute=int(minute), wait_sec=int(wait_sec))
+        else:
+            mock = None
+            _ensure_network(dev, r)
+            _set_timezone(dev, r)
 
-    # 顺序很关键：TceCountyResidentMgr 只把「相对设备当前日期最近几夜」算进
-    # resident 投票，所以必须先把时间拨到目标日，再注入那 5 个夜晚。
-    r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
-    set_system_datetime(dev, r, target, int(hour), int(minute))
-    now = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
-    r.ok(f"设备时间 {now}")
+            # 先把自己解锁回桌面，否则 pm clear 后的第一次解锁会被这次用掉
+            r.step("先解锁回桌面（把「首次解锁」留给真正的触发）")
+            dev.stayon(True)
+            dev.key(KEY_WAKEUP)
+            time.sleep(1.0)
+            if dev.locked():
+                _unlock_with_retries(dev, r, unlock_retries)
+            dev.key(KEY_HOME)
+            time.sleep(1.0)
+            r.ok("已在桌面")
 
-    try:
-        _mock_locate_nairobi(dev, r)
-        _inject_county(dev, r, target)
-        _clear_atomic(dev, r)
+            # 顺序很关键：TceCountyResidentMgr 只把「相对设备当前日期最近几夜」
+            # 算进 resident 投票，所以必须先把时间拨到目标日，再注入那 5 个夜晚。
+            r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
+            set_system_datetime(dev, r, target, int(hour), int(minute))
+            now = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+            r.ok(f"设备时间 {now}")
 
-        off_at, wake_at = _screen_off_wait(dev, r, int(off_sec))
-        result["screen_off_at"] = off_at
-        result["screen_on_at"] = wake_at
+            hit = None
+            try:
+                _mock_locate_nairobi(dev, r)
+                _inject_county(dev, r, target)
+                _clear_atomic(dev, r)
 
-        _wake_and_unlock(dev, r, unlock_retries)
-        hit = _wait_card(dev, r, int(wait_sec))
-        result["card_text"] = hit
-    finally:
-        # mock 定位不能留在设备上（会污染后续所有定位相关的卡片）
-        _clear_mock_location(dev, r)
+                off_at, wake_at = _screen_off_wait(dev, r, int(off_sec))
+                result["screen_off_at"] = off_at
+                result["screen_on_at"] = wake_at
+
+                _wake_and_unlock(dev, r, unlock_retries)
+                hit = _wait_card(dev, r, int(wait_sec))
+                result["card_text"] = hit
+            finally:
+                # mock 定位不能留在设备上（会污染后续所有定位相关的卡片）
+                _clear_mock_location(dev, r)
+
+            if hit:
+                mock = {"card_texts": (hit,), "card_box": None,
+                        "lang": card_inject.device_lang(dev),
+                        "path": "real", "_texts": {}}
+            else:
+                r.log("真实链路没等到卡（KPLC 公告 / 常住区 / 当日额度任一不满足就会这样），转直投兜底")
+                mock = _run_mock(dev, r, target=target, hour=int(hour),
+                                 minute=int(minute), wait_sec=int(wait_sec))
+
+    result["path"] = mock.get("path", "mock")
+    result["lang"] = mock.get("lang", "")
+    if mock.get("card_box"):
+        result["card_box"] = mock["card_box"]
 
     r.step("确认智慧建议卡片")
     ensure_home_before_confirm(dev, r)
-    ok = bool(hit) or r.confirm()
+    ok = bool(mock.get("card_texts")) or r.confirm()
     if not ok:
         raise UiError(
-            f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到停电预警卡片，"
+            f"等了 {int(wait_sec)} 秒，既没在桌面看到停电预警卡片，"
             "日志里也没有派发记录。"
             "常见原因：①常住区没变成 KE-30（看上面 QUERY_COUNTY 的结果）；"
             f"②{target.isoformat()} 次日 KPLC 没有该地区的停电公告；"
-            "③当天已经出过这张卡（规则 22 每天最多 1 次，pm clear 才能重置）。")
-    r.ok(f"已确认停电预警卡片：{hit or '人工确认'}")
+            "③当天已经出过这张卡（规则 22 每天最多 1 次，pm clear 才能重置）；"
+            "④直投通道也不可用（包里没有 .debug.DebugService）。")
+    shown = (mock.get("card_texts") or ("人工确认",))[0]
+    r.ok(f"已确认停电预警卡片：{shown}")
 
     dev.stayon(False)
     result["device_time_after"] = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
     result["steps"] = r._no
     result["ok"] = True
     result["summary"] = (
-        f"完成。时区已切到 {TIMEZONE}、常住区已注入为 KE-30/Nairobi，"
-        f"清理原子化后把时间设到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}，"
-        f"息屏 {int(off_sec)} 秒再亮屏上滑解锁，桌面出现停电预警卡片。")
+        f"完成。时区 {TIMEZONE}、触发日 {target.isoformat()} {int(hour):02d}:{int(minute):02d}，"
+        f"路径 = {result['path']}"
+        + ("（直投 MockIntentEvent → TACS，绕开规则引擎与 KPLC 公告）"
+           if result["path"] == "mock" else "（真实链路：常住区 KE-30 + KPLC 公告匹配）")
+        + f"，语言 = {result['lang']}，桌面智慧建议出现停电预警卡片。")
     return result
 
 
 if __name__ == "__main__":
-    import sys
+    import argparse
 
-    off = int(sys.argv[1]) if len(sys.argv) > 1 else OFF_SECONDS
-    wait = int(sys.argv[2]) if len(sys.argv) > 2 else WAIT_CARD_SEC
+    ap = argparse.ArgumentParser(description="停电预警卡片")
+    ap.add_argument("mode_pos", nargs="?", default="", help="（兼容旧用法）auto/mock/real")
+    ap.add_argument("--mode", default="", choices=["", "auto", "mock", "real"])
+    ap.add_argument("--off-sec", type=int, default=OFF_SECONDS)
+    ap.add_argument("--wait-sec", type=int, default=WAIT_CARD_SEC)
+    ap.add_argument("--date", default=f"{DEFAULT_YEAR:04d}-{DEFAULT_MONTH:02d}-{DEFAULT_DAY:02d}")
+    ap.add_argument("--hour", type=int, default=TRIGGER_HOUR)
+    ap.add_argument("--minute", type=int, default=TRIGGER_MIN)
+    args = ap.parse_args()
+
+    want = args.mode or args.mode_pos or "auto"
+    y, m, d = (int(x) for x in args.date.split("-"))
     try:
-        out = run(emit=_cli_emit, off_sec=off, wait_sec=wait)
+        out = run(emit=_cli_emit, mode=want, off_sec=args.off_sec,
+                  wait_sec=args.wait_sec, year=y, month=m, day=d,
+                  hour=args.hour, minute=args.minute)
         print("\n完成：", out)
     except UiError as exc:
         print(f"\n失败：{exc}", file=sys.stderr)

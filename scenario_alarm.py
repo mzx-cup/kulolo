@@ -216,8 +216,8 @@ def _run_trigger(dev: Device, r: Runner, *, warmup_min: int, wait_sec: int,
 
     if not (0 <= warmup_min <= 30):
         raise UiError("warmup_min 必须在 0~30 分钟之间")
-    if not (5 <= wait_sec <= 300):
-        raise UiError("wait_sec 必须在 5~300 秒之间")
+    if not (5 <= wait_sec <= 1500):
+        raise UiError("wait_sec 必须在 5~1500 秒之间")
 
     today = device_date(dev)
     day = _next_wednesday(today)

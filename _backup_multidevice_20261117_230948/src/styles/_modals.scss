@@ -1,0 +1,231 @@
+// 遮罩与弹层：确认 / 询问 / 重试 / 停止 + 各自响应式
+
+/* ── 遮罩 & 弹层 ────────────────────────────────────────────────── */
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .3s var(--ease-out);
+}
+.scrim.show { opacity: 1; pointer-events: auto; }
+.scrim[hidden] { display: none !important; }
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .3s var(--ease-out);
+}
+.modal.show { opacity: 1; pointer-events: auto; }
+
+/* 卡片确认 / 重试：右下角局部卡片，不再全屏遮挡 */
+.modal.corner {
+  inset: auto 24px 24px auto;
+  z-index: 86;
+  display: block;
+  padding: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+.modal.corner.show { pointer-events: none; }
+.modal.corner .modal-card {
+  width: min(360px, calc(100vw - 36px));
+  padding: 20px 20px 18px;
+  border-radius: 20px;
+  text-align: left;
+  pointer-events: auto;
+  transform: translateY(14px) scale(.97);
+  transition: opacity .35s var(--ease-out), transform .5s var(--ease-spring);
+}
+.modal.corner.show .modal-card { opacity: 1; transform: none; }
+.modal.corner .modal-card::before {
+  inset: 0 22px auto;
+  height: 2.5px;
+}
+.modal.corner .modal-icon {
+  width: 40px;
+  height: 40px;
+  margin: 0 0 10px;
+  border-radius: 12px;
+}
+.modal.corner .modal-icon svg { width: 20px; height: 20px; }
+.modal.corner .eyebrow { font-size: 8px; }
+.modal.corner h3 { margin: 7px 0 7px; font-size: 17px; }
+.modal.corner .v-detail { margin: 0 0 14px; max-width: none; font-size: 12px; line-height: 1.6; }
+.modal.corner .v-actions { gap: 8px; }
+.modal.corner .vbtn { height: 40px; font-size: 12px; border-radius: 10px; }
+@media (max-width: 720px) {
+  .modal.corner { inset: auto 14px 14px 14px; }
+  .modal.corner .modal-card { width: auto; }
+}
+.modal-card {
+  position: relative;
+  width: min(92vw, 440px);
+  padding: 34px 32px 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  background: var(--modal-bg);
+  box-shadow: var(--shadow-pop);
+  text-align: center;
+  opacity: 0;
+  transform: translateY(20px) scale(.96);
+  transition: opacity .35s var(--ease-out),
+              transform .5s var(--ease-spring);
+}
+.modal.show .modal-card { opacity: 1; transform: none; }
+.modal-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 28px auto;
+  height: 2.5px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(90deg, transparent, var(--modal-tone, var(--amber)), transparent);
+}
+.tone-jade  { --modal-tone: var(--jade); }
+.tone-blue  { --modal-tone: var(--blue); }
+.tone-amber { --modal-tone: var(--amber); }
+.tone-rust  { --modal-tone: var(--rust); }
+
+.modal-icon {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 16px;
+  border: 1px solid color-mix(in srgb, var(--modal-tone, var(--amber)) 28%, transparent);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--modal-tone, var(--amber)) 12%, transparent);
+  color: var(--modal-tone, var(--amber));
+  box-shadow: 0 14px 32px -20px var(--modal-tone, var(--amber));
+  transition: transform .26s var(--ease-out);
+}
+.modal-card:hover .modal-icon {
+  transform: scale(1.08) rotate(-3deg);
+}
+.modal-icon svg { width: 28px; height: 28px; }
+.eyebrow {
+  display: block;
+  font: 8.5px/1 var(--mono);
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--modal-tone, var(--amber));
+}
+.modal h3 {
+  margin: 11px 0 9px;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.v-detail {
+  margin: 0 auto 24px;
+  max-width: 32em;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.v-actions { display: flex; gap: 10px; }
+.vbtn {
+  position: relative;
+  overflow: hidden;
+  flex: 1;
+  height: 48px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font: 600 13.5px/1 var(--sans);
+  cursor: pointer;
+  transition: transform .14s var(--ease-spring),
+              background .18s var(--ease-out),
+              border-color .18s var(--ease-out),
+              box-shadow .2s var(--ease-out),
+              color .18s;
+}
+.vbtn:hover { transform: translateY(-1px); box-shadow: var(--shadow-lift); }
+.vbtn:active { transform: translateY(1px) scale(.992); }
+.vbtn.ok {
+  background: var(--jade-grad);
+  border-color: transparent;
+  color: var(--on-jade);
+  box-shadow: 0 18px 34px -18px var(--jade);
+}
+.vbtn.ok:hover { box-shadow: 0 22px 42px -16px var(--jade); }
+.vbtn.bad {
+  background: var(--rust-soft);
+  border-color: color-mix(in srgb, var(--rust) 38%, transparent);
+  color: var(--rust);
+}
+.vbtn.bad:hover { background: color-mix(in srgb, var(--rust) 16%, transparent); box-shadow: 0 14px 28px -18px var(--rust); }
+.vbtn.plain { color: var(--ink-3); }
+.vbtn.plain:hover { color: var(--ink); background: var(--panel-3); }
+
+/* 截图大图 */
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 34px;
+  background: rgba(3, 5, 8, .86);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .3s var(--ease-out);
+}
+.lightbox.show { opacity: 1; pointer-events: auto; }
+.lightbox img {
+  max-width: min(92vw, 500px);
+  max-height: 80vh;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 30px;
+  box-shadow: 0 50px 140px -24px #000;
+  transform: scale(.95);
+  transition: transform .5s var(--ease-spring);
+}
+.lightbox.show img { transform: none; }
+.lightbox-cap {
+  font: 10px/1.5 var(--mono);
+  letter-spacing: .1em;
+  color: rgba(255, 255, 255, .6);
+  text-align: center;
+}
+.lightbox-close {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .08);
+  color: #fff;
+  cursor: pointer;
+  transition: background .18s, transform .18s;
+}
+.lightbox-close:hover { background: rgba(255, 255, 255, .16); transform: rotate(90deg) scale(1.05); }
+.lightbox-close svg { width: 18px; height: 18px; }

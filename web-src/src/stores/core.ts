@@ -2,10 +2,12 @@ import { reactive } from "vue";
 import type {
   CardShot,
   CountryInfo,
+  DeviceCaps,
   DeviceEntry,
   FansInfo,
   ModelInfo,
   RootInfo,
+  RunSnapshot,
   ScenarioGroup,
   ScenarioView,
 } from "@/types/api";
@@ -49,6 +51,8 @@ export const state = reactive({
   favorites: [] as string[],
   loading: true,
   loadError: "",
+  /** 连续 poll 失败时的提示文案，空串=连接正常 */
+  apiError: "",
   catalogOpen: false,
   /** 运行参数浮层是否打开（贴着「调节参数」按钮向右展开） */
   paramsOpen: false,
@@ -129,7 +133,25 @@ export const state = reactive({
   scrcpyPath: "",
   scrcpyDisabled: true,
   devices: [] as DeviceEntry[],
+  /** 「正在看哪台」—— 决定主界面（大截图 / 步骤 / 日志 / 置灰判据）描述谁。
+   *  和下面的 multiSelected 是两件事：这个只影响显示，那个决定跑不跑。 */
   selectedSerial: null as string | null,
+  /** 本地刚点选、还在等后端确认的视图设备。
+   *  轮询回来的 /api/status 里 selected 可能还是旧值（那次请求早在点选前就发出去了），
+   *  没这个标记的话主视图会被它一秒内弹回去。见 actions/device.ts 的 refreshStatus。 */
+  viewWanted: null as string | null,
+
+  /* ── 多机并发 ─────────────────────────────────────────────── */
+  /** 「要一起跑哪几台」—— 勾选集合。空 = 只跑当前查看的那台。 */
+  multiSelected: [] as string[],
+  /** 每个串号一份运行快照（/api/status 的 runs） */
+  multiRuns: {} as Record<string, RunSnapshot>,
+  /** 每个串号一份能力快照（国家 / root / FANS / 型号），给每台分别置灰用 */
+  multiCaps: {} as Record<string, DeviceCaps>,
+  /** 每个串号当前的 adb 状态：device / offline / unauthorized */
+  multiTargets: {} as Record<string, string>,
+  /** 右下角并发浮层是否展开 */
+  multiDockOpen: true,
 
   /* ── 截图 ─────────────────────────────────────────────────── */
   shotSrc: "",
@@ -147,6 +169,9 @@ export const state = reactive({
   /** 自动识别时采集到的卡片实拍图：scenario id → 记录。
    *  由 /api/status 一起带回来（每 3~5 秒刷新），跑完一轮自动出现新图。 */
   cards: {} as Record<string, CardShot>,
+  /** 按设备分开的同一份索引：serial → { scenario id → 记录 }。
+   *  多机时「我正在看的那台」应该显示它自己拍的那张，而不是别的机器拍的最新一张。 */
+  cardsBySerial: {} as Record<string, Record<string, CardShot>>,
   /** 放大查看的卡片场景 id；空表示没开灯箱 */
   cardZoomId: "",
   /** 运行事件里最近一次「自动识别结果」，给 Steps 面板显示 */
@@ -158,6 +183,12 @@ export const state = reactive({
   dockPage: "trigger" as "trigger" | "dismiss",
   /** 消失检测台的观察记录：行 id → "gone"=卡片消失 / "stay"=卡片仍在 */
   dismissObs: {} as Record<string, "gone" | "stay" | "">,
+
+  /* ── 新手引导 ─────────────────────────────────────────────── */
+  /** 引导是否打开。首次进站自动打开一次；之后只能从顶栏「?」按钮手动打开 */
+  tourOpen: false,
+  /** 当前看到第几步（0 起）。关闭再打开会从头，但用 « 退回去也行 */
+  tourStep: 0,
 
   /* ── 外观 ─────────────────────────────────────────────────── */
   theme: "dark" as "dark" | "light" | "rose" | "mint" | "violet" | "midnight",

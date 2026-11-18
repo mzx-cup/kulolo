@@ -60,7 +60,9 @@ async function shotOnce(tag: string, signal?: AbortSignal): Promise<ShotResult> 
   /* 进队列时可能已排队了一会，超时取消的请求就别再发了 */
   if (signal?.aborted) return { ok: false, reason: "截图超时，请重试" };
   try {
-    const r = await api.screenshot(signal);
+    /* 必须点名是哪台：截图请求在飞的时候用户可能点了另一台设备，
+       不带 serial 的话后端按 _selected 取，会把 B 的画面画进 A 的框里。 */
+    const r = await api.screenshot(signal, state.selectedSerial ?? undefined);
     if (!r.ok) {
       /* 后端 5xx 会带 JSON {error:...}，把它读出来给用户看真正的原因 */
       let reason = `截图服务返回 ${r.status}`;
@@ -122,7 +124,11 @@ export function shotSchedule(): void {
   if (timer !== null) clearTimeout(timer);
   if (state.shotGap <= 0) return;
   timer = window.setTimeout(async () => {
-    if (visible && state.connected === true && !state.running && !state.starting) {
+    /* 以前 !state.running 会把「正在跑」的设备整个冻结（「运行中暂停」），
+       多机监控时切到一台正在跑的机器画面就永远定格在切过去的那一帧。
+       现在运行中照常刷 —— 监控就是要看它此刻在干什么。只在 starting
+       的一瞬跳过，那会儿后端正在接管手机，截图可能拿到过渡画面。 */
+    if (visible && state.connected === true && !state.starting) {
       await fetchShot("自动刷新 " + new Date().toLocaleTimeString());
     }
     shotSchedule();
@@ -141,9 +147,7 @@ export function setShotGap(v: number): void {
 export function shotStateRefresh(): void {
   let text: string;
   let on = false;
-  if (state.running) {
-    text = "运行中暂停";
-  } else if (state.connected !== true) {
+  if (state.connected !== true) {
     text = "等待设备";
   } else if (!visible) {
     text = "后台暂停";

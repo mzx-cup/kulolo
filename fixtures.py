@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import re
 import shlex
+import threading
 from pathlib import Path
 
 import runtime_paths
@@ -29,6 +30,11 @@ _ROW_RE = re.compile(r"^\s*Row:\s*\d+\s+(.*)$")
 
 
 # ── 配置文件 ───────────────────────────────────────────────────────
+# 多设备并发：两台同时 register() 是「读-改-写」，不加锁会丢对方那次写入。
+# 文件按 serial 分桶本身是安全的，问题只在这段读改写窗口。
+_FILE_LOCK = threading.Lock()
+
+
 def _load() -> dict:
     try:
         data = json.loads(FIXTURE_FILE.read_text(encoding="utf-8"))
@@ -49,28 +55,30 @@ def get(dev: Device, ev_value: str) -> dict | None:
 
 
 def register(dev: Device, ev_value: str, event: dict) -> None:
-    data = _load()
-    devices = data.setdefault("devices", {})
-    per_dev = devices.setdefault(dev.serial, {})
-    per_dev[ev_value] = {
-        "event_id": int(event["_id"]),
-        "calendar_id": int(event.get("calendar_id") or 0),
-        "title": event.get("title", ""),
-        "registered_at": dt.datetime.now().isoformat(timespec="seconds"),
-    }
-    _save(data)
+    with _FILE_LOCK:
+        data = _load()
+        devices = data.setdefault("devices", {})
+        per_dev = devices.setdefault(dev.serial, {})
+        per_dev[ev_value] = {
+            "event_id": int(event["_id"]),
+            "calendar_id": int(event.get("calendar_id") or 0),
+            "title": event.get("title", ""),
+            "registered_at": dt.datetime.now().isoformat(timespec="seconds"),
+        }
+        _save(data)
 
 
 def clear(dev: Device | None = None, ev_value: str | None = None) -> None:
-    data = _load()
-    devices = data.get("devices", {})
-    if dev is None:
-        data = {}
-    elif ev_value is None:
-        devices.pop(dev.serial, None)
-    else:
-        devices.get(dev.serial, {}).pop(ev_value, None)
-    _save(data)
+    with _FILE_LOCK:
+        data = _load()
+        devices = data.get("devices", {})
+        if dev is None:
+            data = {}
+        elif ev_value is None:
+            devices.pop(dev.serial, None)
+        else:
+            devices.get(dev.serial, {}).pop(ev_value, None)
+        _save(data)
 
 
 # ── 查询 ───────────────────────────────────────────────────────────
@@ -225,3 +233,29 @@ def ensure_fixture(dev: Device, ev_value: str, *, title: str, day: dt.date,
         raise RuntimeError("fixture 创建后仍未在 CalendarProvider 中找到事件")
     register(dev, ev_value, ev)
     return ev, True
+
+
+# ── 健康检查 ───────────────────────────────────────────────────────
+def health_check(dev: Device) -> dict[str, dict]:
+    """逐项检查已登记 fixture 是否仍然可用。
+
+    返回 {ev_value: {"status": "healthy"|"missing"|"type_lost"|"unregistered",
+                     "event_id": int|None, "title": str}}。
+    """
+    data = _load()
+    per_dev = data.get("devices", {}).get(dev.serial, {}) or {}
+    result: dict[str, dict] = {}
+    for ev_value, fx in sorted(per_dev.items()):
+        eid = fx.get("event_id")
+        title = fx.get("title", "")
+        if eid is None:
+            result[ev_value] = {"status": "unregistered", "event_id": None, "title": title}
+            continue
+        ev = get_event(dev, int(eid))
+        if ev is None:
+            result[ev_value] = {"status": "missing", "event_id": eid, "title": title}
+        elif not event_has_type(dev, int(eid), ev_value):
+            result[ev_value] = {"status": "type_lost", "event_id": eid, "title": title}
+        else:
+            result[ev_value] = {"status": "healthy", "event_id": eid, "title": title}
+    return result

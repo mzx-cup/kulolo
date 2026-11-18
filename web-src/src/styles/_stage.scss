@@ -220,6 +220,25 @@
   box-shadow: var(--shadow-pop);
 }
 
+/* 门禁卡（OOBE 国家不是孟加拉 / 需要 root / 需要 FANS 版 / NOTE 系列不支持）：
+ * 整张卡降饱和 + 压暗，和「按钮不可点」一起给出「这张卡当前跑不了」的视觉信号。
+ * 原来的门禁只把运行按钮 disabled（.commit:disabled 的 filter），卡片本身看起来
+ * 仍然是可用的，用户会以为只是按钮暂时灰。这里补整卡视觉。
+ * 注意：只用 filter/opacity，不动布局与 pointer-events —— 卡片仍要能点开参数、
+ * 仍要能拖拽切换，只是「跑不了」。 */
+.stage-card.is-center.is-blocked {
+  filter: saturate(.34) brightness(.82);
+  opacity: .78;
+}
+.stage-card.is-center.is-blocked:hover {
+  box-shadow: var(--shadow-pop);
+}
+/* 高亮装饰（顶部发光线 / 光晕）在门禁态一并收敛，避免整卡压暗后这两道光显得突兀 */
+.stage-card.is-center.is-blocked .stage-card-glow,
+.stage-card.is-center.is-blocked .stage-card-topline {
+  opacity: .35;
+}
+
 /* 描述区：默认最多 4 行，超出省略，并给一个「展开完整说明」开关。
  *
  * 为什么不用 -webkit-line-clamp 做展开：line-clamp 是布尔切换，展开时会瞬闪，

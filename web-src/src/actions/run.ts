@@ -8,6 +8,8 @@ import { toast } from "./toast";
 import { isBusy, selectScenario } from "./catalog";
 import { refreshCards } from "./device";
 import { setShot, shotStateRefresh } from "./shot";
+import { capsOf, labelOf, multiRun, multiTargets, noteCard, syncRuns } from "./multi";
+import { oobeBlockReason } from "./oobe";
 import {
   appendLine,
   bumpRunToken,
@@ -30,23 +32,99 @@ import {
  *  拆开之后每个函数只做一件事。 */
 
 let lastId = 0;
-let eventsPrimed = false;
 let wasRunning = false;
 let suppressStaleResult = false;
 let fxTimers: number[] = [];
+/* 主界面（步骤条/日志/截图/弹窗）只属于「正在看的那台」—— 多机并发时
+   别的设备的事件必须静默跳过，否则两台机器的日志会串在一起。
+   切台时 switchView 会把「这一台」自己的运行日志整台重放回来：
+   replayedUpTo = 已重放到的事件 id（轮询里 <= 它的直接跳过，防双写）；
+   replaying = 重放还在进行中（轮询整个批次丢弃、不推游标 —— 重放拉的是
+   全量，覆盖到它发出请求那一刻，之后到的事件 id 比它大，下次轮询自然补上）。 */
+let replayedUpTo = 0;
+let replaying = false;
+let switchTok = 0;
+/* 上一轮轮询时主视图停在哪个串号，用来发现「用户切了设备」 */
+let lastView: string | null = null;
 
 export const isRunning = (): boolean => wasRunning;
+
+/** 主视图切到另一台设备后，重新对齐「这一台」的运行边沿。
+ *
+ *  不调用的话，切过去的那一瞬间 poll 会把「上一台在跑 → 这一台没在跑」
+ *  当成一次结束边沿，白放一遍结算动效、把进度条按旧场景算成完成。 */
+export function adoptView(): void {
+  const serial = state.selectedSerial;
+  const run = serial ? state.multiRuns[serial] : null;
+  wasRunning = Boolean(run && run.running);
+  /* 新设备可能是「刚跑完还挂着上一轮 result」，别把它当成本轮结论 */
+  suppressStaleResult = true;
+}
+
+/** 切机型：主界面整体换成「这一台」的运行现场。
+ *
+ *  1) 清掉上一台的步骤条 / 日志（不清就串台了）；
+ *  2) 把这一台自己的运行日志整台重放回来（?serial= 单台拉全量，
+ *     按这一轮 started_at 截窗口；从没跑过就只回放最后 60 条）；
+ *  3) 时钟按它这轮的 started_at 接着走，不是从 00:00 重新数。 */
+async function switchView(serial: string | null): Promise<void> {
+  const tok = ++switchTok;
+  adoptView();
+  resetRunUi();
+  const run = serial ? (state.multiRuns[serial] ?? null) : null;
+  if (serial) setRunOwner(run?.scenario || state.selected?.id || null);
+  if (run?.running) {
+    /* 本台正在跑：wasRunning 已置 true，poll 的开始边沿不会再触发，
+       所以这里自己把现场摆出来、把表接上（带 started_at 偏移）。 */
+    state.running = true;
+    state.paused = Boolean(run.paused);
+    state.runDisabled = true;
+    state.runBusy = true;
+    state.runLabel = "运行中";
+    state.runTone = "doing";
+    state.runStateText = run.paused ? "已暂停…点「继续」恢复" : "运行中…请勿拔线、勿手动操作手机。";
+    startClock(estimateRunSeconds(state.selected, state.params), run.started_at);
+    shotStateRefresh();
+    suppressStaleResult = false;
+  } else if (run && (run.result || run.error)) {
+    /* 复盘：这一台上一轮的结论直接摆出来，别只给个「就绪」 */
+    const text = run.error ? "失败：" + run.error : run.result?.summary || "完成。";
+    state.progress = 1;
+    state.runTone = run.error || run.result?.confirmed_ok === false ? "fail" : "ok";
+    state.runStateText = text;
+  }
+  if (!serial) return;
+  replaying = true;
+  try {
+    const d = await api.events(0, serial);
+    if (tok !== switchTok) return; /* 中途又切走了，这批重放作废 */
+    const evs = Array.isArray(d?.events) ? d.events : [];
+    /* 只重放这一轮：started_at 前 5 秒起（开跑时的准备日志也算上）。
+       没有运行记录的设备回放最后 60 条就好，别把几千条历史全倒出来。 */
+    const from = run?.started_at ? run.started_at - 5 : 0;
+    const win = run?.started_at ? evs.filter((e) => (e.ts || 0) >= from) : evs.slice(-60);
+    for (const e of win) {
+      renderEvent(e, run);
+      replayedUpTo = Math.max(replayedUpTo, e.id);
+    }
+  } catch {
+    /* 日志重放失败不影响主流程，轮询照常继续 */
+  } finally {
+    if (tok === switchTok) replaying = false;
+  }
+}
 
 /* ── 启动一轮 ─────────────────────────────────────────────────────── */
 
 export async function runScenario(extra: Record<string, string | number> = {}): Promise<void> {
   if (!state.selected || isBusy()) return;
 
+  const sid = state.selected.id;
   const params = collectParams();
   state.starting = true;
   resetRunUi();
   /* 这一轮的 result 只属于当前选中的场景，切走后不允许再渲染它 */
-  setRunOwner(state.selected.id);
+  setRunOwner(sid);
   state.runDisabled = true;
   state.runBusy = true;
   state.runLabel = "启动中…";
@@ -55,34 +133,76 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
   /* 选场景 / 新开跑时，先别把上一轮遗留的 result 当成这一轮的结论 */
   suppressStaleResult = true;
 
+  /* 要派给谁：勾了多台就是多台，一台没勾就是「正在看的这台」。
+     单机时 targets 只含当前设备，走的还是以前那条路径。 */
+  const all = multiTargets();
+  /* 主视图停在空串（后端一台设备都没识别出来）时，默认盯第一台 */
+  const view = state.selectedSerial ?? all[0] ?? null;
+  if (!all.length) {
+    settleStartFail(sid, "没有在线设备");
+    return;
+  }
+
+  /* 逐台过设备前置条件：节日卡要 OOBE=中国、停电卡要 root、出行卡要 FANS……
+     多机时这些条件各台不同，所以按每台自己的能力快照判，不满足的跳过并说明，
+     而不是像单机那样「一台不满足就整批不动」。 */
+  const targets = all.filter((s) => !oobeBlockReason(state.selected, capsOf(s)));
+  if (!targets.length) {
+    settleStartFail(sid, oobeBlockReason(state.selected, capsOf(view)) || "没有可运行的设备");
+    return;
+  }
+  const skipped = all.filter((s) => !targets.includes(s));
+  if (skipped.length) {
+    const names = skipped.map((s) => labelOf(s)).join("、");
+    appendLine("detail", "· 跳过 " + names + "：设备前置条件不满足");
+  }
+
   try {
-    const r = await api.run(state.selected.id, { ...params, ...extra });
-    if (r.error) {
+    const body = { ...params, ...extra };
+    const { started, failed } = await multiRun(sid, body, targets);
+    if (!started.length) {
+      const why = failed[0]?.error ?? "本地服务无响应";
+      settleStartFail(sid, why);
+      return;
+    }
+    if (failed.length) {
+      /* 部分设备没起来：明确告诉用户是哪几台，别让浮层里凭空少一行 */
+      const names = failed.map((f) => labelOf(f.serial)).join("、");
+      toast(`${names} 启动失败：${failed[0].error}`, true);
+      appendLine("err", `!! ${names} 启动失败：${failed[0].error}`);
+    }
+    const more = started.length > 1 ? `（${started.length} 台设备）` : "";
+    toast(`已开始${more}，全程自动执行`);
+    /* 主界面的按钮态/时钟只跟「正在看的这台」走；其它设备由右下角浮层显示。
+       正在看的这台没被派活时（用户只勾了别的机器），主界面保持待机。 */
+    if (!view || started.includes(view)) {
+      state.runTone = "doing";
+      state.runStateText = "已启动，正在接管手机…";
+      startClock(estimateRunSeconds(state.selected, params as Record<string, string>));
+    } else {
       state.starting = false;
       state.runDisabled = false;
       state.runBusy = false;
       state.runLabel = "一键运行";
-      state.runTone = "fail";
-      state.runStateText = r.error;
-      rememberRun(state.selected?.id, { tone: "fail", text: r.error, progress: 1 });
-      appendLine("err", "!! " + r.error);
-      toast(r.error, true);
-    } else {
-      toast("已开始，全程自动执行");
-      state.runTone = "doing";
-      state.runStateText = "已启动，正在接管手机…";
-      startClock(estimateRunSeconds(state.selected, params as Record<string, string>));
+      state.runTone = "idle";
+      state.runStateText = `已派给 ${started.map((s) => labelOf(s)).join("、")}`;
     }
   } catch {
-    state.starting = false;
-    state.runDisabled = false;
-    state.runBusy = false;
-    state.runLabel = "一键运行";
-    state.runTone = "fail";
-    state.runStateText = "启动失败：本地服务无响应";
-    rememberRun(state.selected?.id, { tone: "fail", text: "启动失败：本地服务无响应", progress: 1 });
-    toast("启动失败：本地服务无响应", true);
+    settleStartFail(sid, "启动失败：本地服务无响应");
   }
+}
+
+/** 启动失败统一复位：按钮回「一键运行」，原因记到这张卡自己名下。 */
+function settleStartFail(sid: string, why: string): void {
+  state.starting = false;
+  state.runDisabled = false;
+  state.runBusy = false;
+  state.runLabel = "一键运行";
+  state.runTone = "fail";
+  state.runStateText = why;
+  rememberRun(sid, { tone: "fail", text: why, progress: 1 });
+  appendLine("err", "!! " + why);
+  toast(why, true);
 }
 
 /* ── 事件渲染 ─────────────────────────────────────────────────────── */
@@ -182,24 +302,62 @@ function scrollStepIntoView(no: number): void {
 
 /* ── 轮询 ─────────────────────────────────────────────────────────── */
 
+/** 连续 poll 失败计数，>2 时前端显示「服务断开」提示 */
+let pollFailCount = 0;
+
 export async function poll(): Promise<void> {
   let d;
   try {
     d = await api.events(lastId);
+    if (pollFailCount > 0) {
+      pollFailCount = 0;
+      state.apiError = "";
+    }
   } catch {
+    pollFailCount++;
+    if (pollFailCount >= 2) {
+      state.apiError = "本地服务连接失败，自动重试中…";
+    }
     return;
   }
   if (!d || !d.run) return;
-  const run = d.run;
-
-  /* 首次轮询时如果服务端没在跑任务，就把历史事件直接标记为已读，
-     避免一刷新页面就被上一轮的长日志刷屏。 */
-  const skipHistory = !eventsPrimed && !run.running;
-  eventsPrimed = true;
-  for (const e of Array.isArray(d.events) ? d.events : []) {
-    lastId = Math.max(lastId, e.id);
-    if (!skipHistory) renderEvent(e, run);
+  const view = state.selectedSerial;
+  /* 主视图换了一台：整台重放这一台的运行现场（switchView）。
+     这一批是切台之前拉回来的，新旧两台的现场会混在一起，直接丢弃：
+     不推游标、不渲染 —— 重放拉的是全量，这一批里的东西它全都有。 */
+  if (view !== lastView) {
+    lastView = view;
+    void switchView(view);
+    return;
   }
+  /* 重放还在进行中：同上丢弃。重放发出请求之后到的事件 id 都比它带回的
+     大（事件 id 全局递增），下次轮询会原样补上，一条不丢。 */
+  if (replaying) return;
+  /* 不带 serial 拉的是「所有设备合并后的事件流」，每条都带自己的 serial。
+     主界面只认正在看的那台；别的设备的事件全部静默跳过（但它们已经把
+     runs 快照刷新了，右下角浮层照常动）。 */
+  const mine = (e: RunEvent): boolean => {
+    if (!view) return true;
+    return !e.serial || e.serial === view;
+  };
+  let run = view ? (d.runs?.[view] ?? d.run) : d.run;
+  {
+    for (const e of Array.isArray(d.events) ? d.events : []) {
+      lastId = Math.max(lastId, e.id);
+      /* 出卡状态是跨设备记账：右下角每行都要知道「这台出没出卡」，
+         所以在滤掉别的设备之前先记账（只认这一轮的 card 事件） */
+      if (e.t === "card" && e.serial) {
+        const ra = d.runs?.[e.serial]?.started_at ?? 0;
+        if (!ra || (e.ts || 0) >= ra - 2) noteCard(e.serial, Boolean(e.ok), ra);
+      }
+      /* switchView 的整台重放已经渲染过这批了，防双写 */
+      if (e.id <= replayedUpTo) continue;
+      if (!mine(e)) continue;
+      renderEvent(e, run);
+    }
+  }
+  if (!run) return;
+  syncRuns(d.runs);
 
   if (run.running) {
     state.starting = false;
@@ -208,7 +366,7 @@ export async function poll(): Promise<void> {
       wasRunning = true;
       /* 页面刷新时后端正在跑，我们没有归属信息，就把它记到当前选中的场景名下 */
       if (!runOwnerIs(state.selected?.id)) setRunOwner(state.selected?.id);
-      startClock(estimateRunSeconds(state.selected, state.params));
+      startClock(estimateRunSeconds(state.selected, state.params), run.started_at);
       shotStateRefresh();
     }
     state.running = true;
@@ -293,7 +451,8 @@ export async function confirmAnswer(ok: boolean): Promise<void> {
   state.verifyOpen = false;
   state.pendingConfirm = false;
   try {
-    const r = await api.confirm(ok);
+    /* 带上串号：多机同时跑到「卡片是否已触发」时，后端靠它区分答给谁 */
+    const r = await api.confirm(ok, state.selectedSerial ?? undefined);
     if (r.error) {
       state.pendingConfirm = true;
       state.verifyOpen = true;
@@ -310,8 +469,9 @@ export async function confirmAnswer(ok: boolean): Promise<void> {
 
 export async function pauseOrResume(): Promise<void> {
   const pausing = !state.paused;
+  const serial = state.selectedSerial ?? undefined;
   try {
-    const r = pausing ? await api.pause() : await api.resume();
+    const r = pausing ? await api.pause(serial) : await api.resume(serial);
     if (r.error) toast(r.error, true);
   } catch {
     toast("操作失败：本地服务无响应", true);
@@ -321,7 +481,7 @@ export async function pauseOrResume(): Promise<void> {
 export async function stopRun(): Promise<void> {
   state.stopOpen = false;
   try {
-    const r = await api.stop();
+    const r = await api.stop(state.selectedSerial ?? undefined);
     if (r.error) toast(r.error, true);
     else toast("已请求结束当前场景");
   } catch {

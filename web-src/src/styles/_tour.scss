@@ -1,0 +1,127 @@
+/* ── 新手引导浮层 ─────────────────────────────────────────────
+   层级：压在 skip-link / theme-menu（200）之上，但没有到 toast 那么高——
+   引导过程中弹出的提示仍然看得见。 */
+.tour {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  pointer-events: none; /* 只有卡片本身拦点击，其余位置仍可操作 */
+}
+
+/* 压暗 + 开洞。ring 的描边让洞的边缘在浅色背景上也看得清 */
+.tour-hole {
+  position: fixed;
+  border-radius: 14px;
+  box-shadow: 0 0 0 9999px rgba(6, 3, 12, .68), 0 0 0 2px var(--amber),
+              0 0 22px 2px color-mix(in srgb, var(--amber) 46%, transparent);
+  transition: left .22s var(--ease-out), top .22s var(--ease-out),
+              width .22s var(--ease-out), height .22s var(--ease-out);
+}
+.tour-dim {
+  position: fixed;
+  inset: 0;
+  background: rgba(6, 3, 12, .68);
+}
+
+.tour-card {
+  position: fixed;
+  width: 344px;
+  max-width: calc(100vw - 24px);
+  padding: 16px 18px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--modal-bg);
+  backdrop-filter: var(--glass-blur-lg);
+  -webkit-backdrop-filter: var(--glass-blur-lg);
+  box-shadow: var(--shadow-pop);
+  pointer-events: auto;
+  transition: left .22s var(--ease-out), top .22s var(--ease-out);
+}
+.tour-card.centered { transform: translateY(0); }
+
+.tour-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.tour-tag {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  border: 1px solid var(--amber-line);
+  font: 10px/1 var(--mono);
+  letter-spacing: .04em;
+}
+.tour-idx { color: var(--ink-4); font: 10px/1 var(--mono); }
+.tour-x {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-4);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color .16s var(--ease-out), border-color .16s var(--ease-out);
+}
+.tour-x:hover { color: var(--ink); border-color: var(--line-strong); }
+
+.tour-title { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+.tour-body { margin: 0 0 8px; font-size: 12.5px; line-height: 1.72; color: var(--ink-2); }
+.tour-tip {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--line-strong);
+  font-size: 11.5px;
+  line-height: 1.66;
+  color: var(--ink-4);
+}
+
+.tour-dots { display: flex; gap: 5px; margin: 12px 0 10px; }
+.tour-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  transition: width .18s var(--ease-out), background .18s var(--ease-out);
+}
+.tour-dot.on { width: 16px; border-radius: 999px; background: var(--amber); }
+
+.tour-foot { display: flex; align-items: center; gap: 8px; }
+.tour-sp { flex: 1; }
+.tour-skip {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-4);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tour-skip:hover { color: var(--ink-2); }
+.tour-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color .16s var(--ease-out), color .16s var(--ease-out),
+              background .16s var(--ease-out), transform .14s var(--ease-out);
+}
+.tour-btn:hover:not(:disabled) { border-color: var(--amber-line); color: var(--ink); transform: translateY(-1px); }
+.tour-btn:disabled { opacity: .4; cursor: not-allowed; }
+.tour-btn.primary {
+  border-color: var(--amber);
+  background: var(--amber);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.tour-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
+
+@media (max-width: 620px) {
+  .tour-card { width: calc(100vw - 24px); left: 12px !important; right: 12px; }
+  .tour-body { font-size: 12px; }
+}

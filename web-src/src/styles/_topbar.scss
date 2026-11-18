@@ -131,14 +131,42 @@
   50%      { opacity: .25; }
 }
 
+/* 设备胶囊区：内部一条可横向滚动的带子。
+   以前这里整体 overflow:hidden，4 台以上后面的胶囊被直接裁掉、点都点不到；
+   现在装不下的往右滚，滚动条做得很细，鼠标拖或轨迹板横扫都能看到后面的。 */
 .devpick {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
 }
+.devpick-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  /* 两端淡出：让人一眼看出「右边还有」 */
+  mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+}
+.devpick-list::-webkit-scrollbar { height: 4px; }
+.devpick-list::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}
+.devpick-list::-webkit-scrollbar-track { background: transparent; }
+
 .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--line);
@@ -146,15 +174,36 @@
   background: var(--bg-elev);
   color: var(--ink-3);
   font: 10px/1 var(--mono);
-  cursor: pointer;
+  cursor: default;
   white-space: nowrap;
   transition: border-color .18s var(--ease-out),
               color .18s var(--ease-out),
               background .18s var(--ease-out),
               transform .14s var(--ease-out);
 }
-.chip:hover { border-color: var(--amber-line); color: var(--ink); transform: translateY(-1px); }
-.chip.on { background: var(--amber); border-color: var(--amber); color: var(--on-accent); }
+.chip:hover { border-color: var(--amber-line); color: var(--ink); }
+/* sel = 当前正在查看的机型。这排胶囊是纯显示的：高亮只回答「现在看的是哪台」，
+   点击不切换 —— 切换统一走右下角「多机运行」浮层里的行，「一起跑」名单的
+   开关也在那里。这样顶栏和浮层的高亮永远指同一台，不会再错位。 */
+.chip.sel {
+  background: var(--amber);
+  border-color: var(--amber);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--amber), 0 0 12px color-mix(in srgb, var(--amber) 42%, transparent);
+}
+
+/* 小圆点：「一起跑」名单的只读指示。实心=名单里，空心=不在
+   （名单的开关在右下角浮层的每一行上，这里只看不动）。 */
+.chip-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.4px solid currentColor;
+  background: transparent;
+  transition: background .18s var(--ease-out);
+}
+.chip-dot.on { background: currentColor; }
 
 .hdr-actions {
   display: flex;

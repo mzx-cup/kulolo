@@ -13,6 +13,8 @@ import {
   trySelect,
 } from "@/actions/catalog";
 import { artFor, openCardZoom } from "@/actions/cards";
+import { oobeBlockReason } from "@/actions/oobe";
+import { capsOf } from "@/actions/multi";
 import { iconBody } from "@/lib/icons";
 
 /**
@@ -96,6 +98,12 @@ export default defineComponent({
       return artFor(id);
     }
 
+    /** 这一条能不能在「正在看的这台」上跑（多机时判据逐台不同）。
+     *  返回原因字符串（模板里 Boolean 一下就是置灰）。 */
+    function blockOf(s: ScenarioView): string | null {
+      return oobeBlockReason(s, capsOf(state.selectedSerial));
+    }
+
     return {
       state,
       visible,
@@ -104,6 +112,7 @@ export default defineComponent({
       filtering,
       allClosed,
       totalText,
+      blockOf,
       onFilter,
       onSearch,
       clearSearch,
@@ -237,7 +246,7 @@ export default defineComponent({
               v-for="s in sec.items"
               :key="s.id"
               class="catnav-subitem glow-target"
-              :class="{ on: state.selected?.id === s.id }"
+              :class="{ on: state.selected?.id === s.id, 'is-blocked': Boolean(blockOf(s)) }"
               :style="{ '--g-tone': sec.group.tone }"
             >
               <!-- 缩略图：独立按钮，点它只放大预览，不切换场景 -->
