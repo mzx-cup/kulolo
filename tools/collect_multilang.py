@@ -55,6 +55,14 @@ LANGS = {
 SCENARIOS = {
     "alarm_early_prompt": {"wait_sec": 60, "method": "real"},
     "alarm_early_close": {"wait_sec": 60, "method": "real"},
+    # 起床闹钟延迟卡（时间管理第一张）：22:00 预热**至少 10 分钟**（warmup=10 是
+    # QA 原配方、唯一验证出卡的配置，别改小），建 04:01 闹钟，周三 23:33 起先
+    # **做一次息屏/亮屏/解锁转换**（规则按 [23:30,23:40) 窗口的 screen/screenLock
+    # 感知记录判定，窗口内必须发生过真实屏幕转换，全程亮屏零转换恒 duration=0
+    # 不出卡），再保持解锁亮屏活跃到 23:40:30（窗口末态必须 active）。
+    # 同一天只下发一次（rule 20002 BusinessDayCount maxCount=1 当日频控），
+    # 三语连采必须 --shift 7 顺延日期。
+    "wake_alarm_delay": {"warmup_min": 10, "wait_sec": 450, "method": "real"},
     "one_tap_taxi": {"wait_sec": 10},
     # 礼拜模式卡有硬频控（ability 15 总 3 次 / 43 三十天 2 次 / 21 间隔 7 天），
     # 采三语图必然要连出 3 次卡。**不要用 reset_freq=1**——实测 `pm clear
@@ -65,11 +73,22 @@ SCENARIOS = {
     # 一种语言再推 ≥8 天，既能满足间隔 7 天，又不会在 30 天内超过 2 次。
     "worship_mode": {"lead_min": 18, "off_sec": 6, "wait_sec": 10,
                      "reset_freq": 0},
+    # 重要日 8 张卡：birthday/exam 用 offset_days=4（前3天策划案），
+    # 其余用 hour=9:30（当天祝福/提醒）。wait_sec=60 是息屏时间。
+    "birthday":           {"offset_days": 4, "hour": 9, "minute": 30, "wait_sec": 60},
+    "greeting":           {"hour": 9, "minute": 30, "wait_sec": 60},
+    "anniversary":        {"offset_days": 4, "hour": 9, "minute": 30, "wait_sec": 60},
+    "anniversary_greeting": {"hour": 9, "minute": 30, "wait_sec": 60},
+    "exam":               {"offset_days": 4, "hour": 9, "minute": 30, "wait_sec": 60},
+    "exam_greeting":      {"hour": 9, "minute": 30, "wait_sec": 60},
+    "show_day":           {"hour": 9, "minute": 30, "wait_sec": 60},
+    "important_day":      {"hour": 9, "minute": 30, "wait_sec": 60},
 }
 
-# 单张最长等多久：切语言最多 240s + 闹钟卡息屏/亮屏各 60s + 90s 确认循环 +
-# 清缓存重试一轮，给到 20 分钟。
-RUN_TIMEOUT = 20 * 60
+# 单张最长等多久：切语言最多 240s + wake_alarm_delay 全程（22:00 预热 10 分钟
+# + 23:33 转换 + 活跃保持 450s + 探测/确认）实测约 1115s ≈ 18.6 分钟 + 90s 确认
+# 循环 + 清缓存重试一轮，给到 35 分钟。
+RUN_TIMEOUT = 35 * 60
 POLL_GAP = 3
 
 CARDS_SRC = Path.home() / "AppData" / "Roaming" / "phone-remote" / "cards"
@@ -193,8 +212,11 @@ def run_one(sid: str, lang: str, params: dict, *, dry: bool = False) -> dict:
                 src = CARDS_SRC / (entry.get("file") or f"{sid}.png")
                 if not src.is_file():
                     return {"ok": False, "reason": f"卡片库文件不存在：{src}"}
+                prefix = "important_" if sid in ("birthday", "greeting",
+                    "anniversary", "anniversary_greeting", "exam",
+                    "exam_greeting", "show_day", "important_day") else ""
                 CARD_DST.mkdir(parents=True, exist_ok=True)
-                dst = CARD_DST / f"{sid}_{lang}.png"
+                dst = CARD_DST / f"{prefix}{sid}_{lang}.png"
                 shutil.copyfile(src, dst)
                 return {"ok": True, "lang": lang, "lang_name": loc_name,
                         "file": str(dst), "bytes": dst.stat().st_size,

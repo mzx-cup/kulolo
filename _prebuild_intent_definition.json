@@ -1,0 +1,1393 @@
+{
+  "version": 20261112001101,
+  "intentList": [
+    {
+      "intentId": "transsion.intent.atomiccore.demo.template.live",
+      "initPriority": 10000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.atomiccore.demo.template.common",
+      "initPriority": 10000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.atomiccore.demo.template.base",
+      "initPriority": 10000.0,
+      "expireTime": -1,
+      "rateLimit": 5,
+      "limitUnit": "day"
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_DIANPING",
+      "initPriority": 280000.0,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TRANSSION",
+      "initPriority": 640000.0,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_COUNTRY_TRANSLATE",
+      "initPriority": 750000.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_COUNTRY_APPS",
+      "initPriority": 750100.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_COUNTRY_CITY_FOOD_INTRO",
+      "initPriority": 750200.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_COUNTRY_CITY_ATTRACTIONS",
+      "initPriority": 750300.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_COUNTRY_CITY_INTRO",
+      "initPriority": 750400.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_CITY_FOOD_INTRO",
+      "initPriority": 750200.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_CITY_ATTRACTIONS",
+      "initPriority": 750300.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_CITY_INTRO",
+      "initPriority": 750400.0,
+      "expireTime": 86400000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_PHONE_RECHARGE",
+      "initPriority": 400001.0,
+      "expireTime": 7200000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_DATA_RECHARGE",
+      "initPriority": 400000.0,
+      "expireTime": 7200000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TAKEOUT",
+      "initPriority": 660000.0,
+      "expireTime": 3600000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TAXI",
+      "initPriority": 650000.0,
+      "expireTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.WA_SUMMARY_RECOMMEND",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AM, AO, AR, AS, AW, AZ, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW, BY, BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY, KZ, LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, MG, MH, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RU, RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, YE, ZA, ZM, ZW"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.DOCUMENT_SUMMARY",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {}
+    },
+    {
+      "intentId": "transsion.intent.dynamic.YOUTUBE_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "model": "TECNO Lk7m, TECNO LM7, Infinix X6766, Infinix X6765, Infinix X6301, TECNO CO9m, Infinix X6895B, Infinix X6840, TECNO KN8, Infinix X6895, TECNO KN5, Infinix X6870, TECNO KN5n, TECNO CM5, Infinix X6856, TECNO KN4n, TECNO KN4, Infinix X1102C, TECNO CN5, TECNO CN7c, TECNO CN5c, TECNO CN6, TECNO CN6c, Infinix X6877, Infinix X6852, TECNO Lk6, Infinix X6879, Infinix X6878, Infinix X6887, Infinix X6851, Infinix X6851B, TECNO Lk7k, TECNO Lk7, Infinix X6891, Infinix X6890, Infinix X6857, Infinix X6855, Infinix X6858, Infinix X6876, Infinix X6873, Infinix X6857B",
+        "country": "DZ, AE, EG, ET, AO, PK, SD, BJ, BW, BF, BI, TG, GM, CG, CD, CO, GN, GH, GA, ZW, CM, CI, KE, LR, RW, MW, ML, MU, MR, MA, MZ, ZA, SS, NE, NG, SL, SN, SA, SO, TZ, TN, TR, UG, IR, ZM, TD, JO, GQ, DJ, GW, MG, MM, BD, NP, VN, AR, PY, PA, BR, EC, PH, CR, HT, LB, MY, PE, MX, TH, VE, ID, CF, KH, IN, OM, QA, LK, UA, IQ, LY, PS, IL, BO, CL, CN, JM, PG, AZ, GE, UZ, KI, FM, NR, LA, KW, HN, GT, SG, NA, RS, BN, BA, ME, YE, UY, KG, GB, CH, MK, AL, FJ, SV, NI, NO, IS, AF, BH, TL, DO, SB, MN, TJ, GY, TM, MD, BY, KZ, RU"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.YOUTUBE_NOTES",
+      "initPriority": 20000.0,
+      "expireTime": -1,
+      "filter": {
+        "model": "TECNO Lk7m, TECNO LM7, Infinix X6766, Infinix X6765, Infinix X6301, TECNO CO9m, Infinix X6895B, Infinix X6840, TECNO KN8, Infinix X6895, TECNO KN5, Infinix X6870, TECNO KN5n, TECNO CM5, Infinix X6856, TECNO KN4n, TECNO KN4, Infinix X1102C, TECNO CN5, TECNO CN7c, TECNO CN5c, TECNO CN6, TECNO CN6c, Infinix X6877, Infinix X6852, TECNO Lk6, Infinix X6879, Infinix X6878, Infinix X6887, Infinix X6851, Infinix X6851B, TECNO Lk7k, TECNO Lk7, Infinix X6891, Infinix X6890, Infinix X6857, Infinix X6855, Infinix X6858, Infinix X6876, Infinix X6873, Infinix X6857B",
+        "country": "DZ, AE, EG, ET, AO, PK, SD, BJ, BW, BF, BI, TG, GM, CG, CD, CO, GN, GH, GA, ZW, CM, CI, KE, LR, RW, MW, ML, MU, MR, MA, MZ, ZA, SS, NE, NG, SL, SN, SA, SO, TZ, TN, TR, UG, IR, ZM, TD, JO, GQ, DJ, GW, MG, MM, BD, NP, VN, AR, PY, PA, BR, EC, PH, CR, HT, LB, MY, PE, MX, TH, VE, ID, CF, KH, IN, OM, QA, LK, UA, IQ, LY, PS, IL, BO, CL, CN, JM, PG, AZ, GE, UZ, KI, FM, NR, LA, KW, HN, GT, SG, NA, RS, BN, BA, ME, YE, UY, KG, CZ, DE, FR, IT, ES, PL, GR, RO, HU, SK, GB, NL, BE, CH, DK, SE, BG, SI, CY, AT, HR, MK, AL, FJ, SV, NI, LU, LV, LT, EE, NO, FI, IS, AF, BH, TL, DO, SB, MN, TJ, GY, TM, MD"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AI_WRITING_INTENT",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.EMAIL_SCREENSHOT",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.EMAIL_AIBUTTON",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PAYMENT_METHOD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "NG",
+        "language": "en"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CURRENCY_CONVERSION",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AL, AM, AO, AR, AS, AW, AZ, BA, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW,  BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, EG, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY,  LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, ME, MG, MH, MK, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RS,  RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, XK, YE, ZA, ZM, ZW, BY, KZ, RU",
+        "language": "en, fr, zh, hi, id, ru",
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TRANSLATION",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AL, AM, AO, AR, AS, AW, AZ, BA, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW,  BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, EG, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY,  LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, ME, MG, MH, MK, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RS,  RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, XK, YE, ZA, ZM, ZW, BY, KZ, RU",
+        "language": "en, fr, zh, hi, id, ru"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALENDAR_EVENT_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AL, AM, AO, AR, AS, AW, AZ, BA, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW,  BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, EG, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY,  LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, ME, MG, MH, MK, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RS,  RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, XK, YE, ZA, ZM, ZW, BY, KZ, RU",
+        "language": "en, fr, zh, hi, id, ru"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALENDAR_CLOCK_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "KE, NG, PK"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALENDAR_EVENT_SCREENSHOT",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALENDAR_EVENT_AIBUTTON",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.NAVIGATION_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AL, AM, AO, AR, AS, AW, AZ, BA, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW,  BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, EG, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY,  LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, ME, MG, MH, MK, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RS,  RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, XK, YE, ZA, ZM, ZW",
+        "language": "en, fr, zh, hi, id"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.YANDEX_NAV_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "BY, KZ, RU",
+        "language": "ru"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.NAVIGATION_SCREENSHOT",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.NAVIGATION_AIBUTTON",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PHONE_NUMBER_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "PK, IN, ID, NG, KE, CN, BY, KZ, RU",
+        "language": "en, fr, zh, hi, id, ru"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PHONE_NUMBER_SCREENSHOT",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PHONE_NUMBER_AIBUTTON",
+      "initPriority": 80000.0,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.LIVE_UPDATE_COMMON",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AI_WALLPAPER_GENERATION",
+      "initPriority": 20000.0,
+      "expireTime": -1,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.LIVE_UPDATE_GGMAPS",
+      "initPriority": 50000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.LIVE_UPDATE_UBEREATS",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.LIVE_UPDATE_UBER",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.HI_TRANSLATE",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.SCREEN_RECORDER",
+      "initPriority": 60000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.STOPWATCH",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TIMER",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.RECORDER",
+      "initPriority": 40000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.RECORDER_NOTES",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.MEDIA_PLAYER",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_STORAGE",
+      "initPriority": 180000.0,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_APPS",
+      "initPriority": 990000.0,
+      "expireTime": -1,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_AI_FUNCTION",
+      "initPriority": 190000.0,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_UNUSUAL_WEATHER",
+      "initPriority": 900000.0,
+      "expireTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TOMORROW_WEATHER",
+      "initPriority": 690001.0,
+      "expireTime": 3600000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TODAY_WEATHER",
+      "initPriority": 690000.0,
+      "expireTime": 3600000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TODAY_TODO_SCHEDULE",
+      "initPriority": 610000.0,
+      "expireTime": 7200000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_SKILL",
+      "initPriority": 500.0,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PC_HULIAN_TRANSFER",
+      "initPriority": 45000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.WA_SUMMARY_SHOW",
+      "initPriority": 20000.0,
+      "expireTime": -1,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AM, AO, AR, AS, AW, AZ, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW, BY, BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY, KZ, LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, MG, MH, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RU, RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, YE, ZA, ZM, ZW"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PHONE_SUMMARY",
+      "initPriority": 20000.0,
+      "expireTime": -1,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AM, AO, AR, AS, AW, AZ, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW, BY, BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, EG, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY, KZ, LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, MG, MH, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RU, RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, YE, ZA, ZM, ZW"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.MOTION_SICKNESS",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.ELECTRIC_TORCH",
+      "initPriority": 55000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.NOISE_REDUCTION",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.WIRELESS_SPEAKER",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.FREELINK",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.HOTSPOT",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALL_DURING_GAME",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.FLASH_CALL",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.GAME_COUNTDOWN",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALL",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.NFC",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TIPS",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.SMS_CODE",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CHARGING",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.BATTERY_REMINDER",
+      "initPriority": 80000.0,
+      "expireTime": 10000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.ULTRA_POWER_SAVER",
+      "initPriority": 80000.0,
+      "expireTime": 5000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AIMATE_POWER_CONN",
+      "initPriority": 80000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AIMATE_RECORD",
+      "initPriority": 80000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AI_MEMORY_SCREENSHOT",
+      "initPriority": 80000,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AI_MEMORY_AIBUTTON",
+      "initPriority": 80000,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.INSTANT_TRANSFER",
+      "initPriority": 45000,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PC_CONNECT_TRANSFER",
+      "initPriority": 45000,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PC_CONNECT_WIFI",
+      "initPriority": 45000,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_MORNING",
+      "initPriority": 992000,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "com.afmobi.boomplayer.recommend.Local",
+      "initPriority": 200000,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "com.afmobi.boomplayer.recommend.Sleep",
+      "initPriority": 200000,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "com.afmobi.boomplayer.recommend.Recent",
+      "initPriority": 200000,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.SATELLITE_NETWORKS",
+      "initPriority": 80000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AI_IDENTIFY_SONGS",
+      "initPriority": 20000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PAY_CHECK",
+      "initPriority": 20000,
+      "expireTime": 60000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.ALARM_REMINDER",
+      "initPriority": 20000,
+      "expireTime": 60000
+    },
+    {
+      "intentId": "transsion.intent.aitips.MUSLIM_SINGLE_CLOCK",
+      "initPriority": 640000,
+      "expireTime": -1,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AI_VIDEO_GENERATION",
+      "initPriority": 20000,
+      "expireTime": -1,
+      "filter": {
+        "brand": "TECNO",
+        "model": "TECNO CN6c, TECNO CN6, TECNO LK8, TECNO LK6, TECNO LK7k, TECNO LK7, TECNO CN5, TECNO CN5c, TECNO CN7c"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.RANDOM_ELLA_TIPS",
+      "initPriority": 500,
+      "expireTime": -1,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.RANDOM_PLAY_TIPS",
+      "initPriority": 500,
+      "expireTime": -1,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PHOENIX_LIVE_SPORTS",
+      "initPriority": 20000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.PHOENIX_REMIND_SPORTS",
+      "initPriority": 620000,
+      "expireTime": 3000000,
+      "filter": {
+        "language": "en, fr, ar, es, pt"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.FLIGHT_NUMBER_CLIPBOARD",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "filter": {
+        "country": "AD, AE, AF, AG, AI, AL, AM, AO, AR, AS, AW, AZ, BA, BB, BD, BF, BH, BI, BJ, BM, BN, BO, BR, BS, BT, BW,  BZ, CA, CD, CF, CG, CI, CK, CL, CM, CN, CO, CR, CU, CV, CW, DJ, DM, DO, DZ, EC, EG, ER, ET, FJ, FK, FM, FO, GA, GB, GD, GE, GF, GH, GI, GL, GM, GN, GQ, GT, GU, GW, GY, HK, HN, HT, ID, IN, IQ, IR, JO, JP, KE, KG, KH, KI, KM, KN, KP, KR, KW, KY,  LA, LB, LC, LK, LR, LS, LY, MA, MC, MD, ME, MG, MH, MK, ML, MM, MN, MO, MP, MQ, MR, MS, MU, MV, MW, MX, MY, MZ, NA, NC, NE, NG, NI, NP, NR, NU, NZ, OM, PA, PE, PF, PG, PH, PK, PM, PR, PS, PW, PY, QA, RE, RS,  RW, SA, SB, SC, SD, SG, SL, SM, SN, SO, SR, SS, ST, SV, SY, SZ, TC, TD, TG, TH, TJ, TK, TL, TM, TN, TO, TR, TT, TV, TW, TZ, UA, UG, US, UY, UZ, VC, VE, VG, VI, VN, VU, WF, WS, XK, YE, ZA, ZM, ZW, BY, KZ, RU",
+        "language": "en, fr, hi, id, ru"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.MOVIEBOX_POINTS_SPORTS",
+      "initPriority": 650000,
+      "expireTime": 86400000,
+      "filter": {
+        "language": "en, fr, ar, pt",
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.MB_LIVE_SPORTS",
+      "initPriority": 20000,
+      "expireTime": 7200000
+    },
+    {
+      "intentId": "transsion.intent.aitips.MOVIEBOX_REMIND_SPORTS",
+      "initPriority": 620000,
+      "expireTime": 3000000,
+      "filter": {
+        "language": "en, fr, ar, pt"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.CALENDAR_CLASS_SCHEDULE",
+      "initPriority": 500,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.MOUSE_MULTI_SCREEN",
+      "initPriority": 45000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "com.lazada.android.logistics",
+      "initPriority": 60000,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TIKTOK_LITE",
+      "initPriority": 600000,
+      "effectiveExposureTime": 2400000,
+      "expireTime": 7200000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TIKTOK_MAIN_M",
+      "initPriority": 600000,
+      "effectiveExposureTime": 2400000,
+      "expireTime": 7200000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_TIKTOK_MAIN_T",
+      "initPriority": 600000,
+      "effectiveExposureTime": 2400000,
+      "expireTime": 7200000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CLOUD_WIFI_CONNECT",
+      "initPriority": 45000,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.aitips.Spotify_Recent",
+      "initPriority": 210000,
+      "expireTime": 3600000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.DATA_SAVER",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.atomiccore.demo.template.render",
+      "initPriority": 20000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.atomiccore.demo.template.buddy.island",
+      "initPriority": 600000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.CHARGING",
+      "initPriority": 660015.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.BATTERY_REMINDER",
+      "initPriority": 660010.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.INSTANT_TRANSFER",
+      "initPriority": 660005.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.MEDIA_PLAYER",
+      "initPriority": 700000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.STAY_UP_LATE",
+      "initPriority": 156000.0,
+      "exposureTime": 600000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.WEATHER_SYNC",
+      "initPriority": 190900.0,
+      "exposureTime": 0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.ALARM_REMINDER",
+      "initPriority": 660025.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.ALARM_SNOOZE",
+      "initPriority": 900000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.COMMUTING",
+      "initPriority": 250200.0,
+      "exposureTime": 600000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.SLEEPING",
+      "initPriority": 206006.0,
+      "exposureTime": 600000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.GETTING_UP",
+      "initPriority": 250015.0,
+      "exposureTime": 0,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.buddy.EXERCISE_SYNC",
+      "initPriority": 210200.0,
+      "exposureTime": 600000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.FESTIVAL_CELEBRATION",
+      "initPriority": 170200.0,
+      "exposureTime": 0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.DAILY_LIFE",
+      "initPriority": 19000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.DAILY_QUOTES",
+      "initPriority": 170070.0,
+      "exposureTime": 600000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.TIPS_GUIDE",
+      "initPriority": 500.0,
+      "exposureTime": 900000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.ART_01",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.SPORT_01",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.COLLECT_01",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.OUTDOOR_01",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.ART_02",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.SPORT_02",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.COLLECT_02",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.OUTDOOR_02",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.ART_03",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.COLLECT_03",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.SPORT_03",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.OUTDOOR_03",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.PHOTOGRAPHY_ALL",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.MUSIC_ALL",
+      "initPriority": 409000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.buddy.GAMING_ALL",
+      "initPriority": 1000.0,
+      "exposureTime": 300000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Love_Marriage",
+      "initPriority": 852001.0,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Wakeup_alarm_delay",
+      "initPriority": 560002.0,
+      "effectiveExposureTime": 1800000,
+      "expireTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Early_alarm_dismissal",
+      "initPriority": 560003.0,
+      "effectiveExposureTime": 1800000,
+      "expireTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Early_alarm_open",
+      "initPriority": 560004.0,
+      "effectiveExposureTime": 1800000,
+      "expireTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Express_Pickup",
+      "initPriority": 320000.0,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.ONETAP_BTN",
+      "initPriority": 80000,
+      "expireTime": 60000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Birthday",
+      "initPriority": 852000,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_ExamRepair",
+      "initPriority": 852002,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_PursueStars",
+      "initPriority": 852003,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.globalsearch.result.IMAGE",
+      "initPriority": 20000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.globalsearch.result.TEXT_IMAGE",
+      "initPriority": 20000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.BLUETOOTH_TRANSFER",
+      "initPriority": 45000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_User_Experience_Report",
+      "initPriority": 830000,
+      "expireTime": 259200000,
+      "effectiveExposureTime": 86400000,
+      "exposureTime": 7200000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Missed_call_callback",
+      "initPriority": 450000,
+      "expireTime": 1800000,
+      "effectiveExposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.ELEC_TOKEN",
+      "initPriority": 20000,
+      "expireTime": 1800000,
+      "filter": {
+        "country": "KE"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.MPESA_CONFIRMED",
+      "initPriority": 20000,
+      "expireTime": 1800000,
+      "filter": {
+        "country": "KE"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.OTP_GoogleMsg",
+      "initPriority": 80000,
+      "expireTime": 10000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.OTP_TRUECALLER",
+      "initPriority": 80000,
+      "expireTime": 10000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Flight_Reminder",
+      "initPriority": 590000,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_HOLIDAY_WISHES_V2",
+      "initPriority": 993000.0,
+      "expireTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Hotspot_Traffic",
+      "initPriority": 560007,
+      "expireTime": 21600000,
+      "effectiveExposureTime": 7200000,
+      "exposureTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Train_Reminder",
+      "initPriority": 590001,
+      "expireTime": 10800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.EARBUDS",
+      "initPriority": 80000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Road_conditions",
+      "initPriority": 809000,
+      "expireTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_AnnualSummary",
+      "initPriority": 830000,
+      "expireTime": 432000000,
+      "effectiveExposureTime": 86400000,
+      "exposureTime": 7200000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TIPS_SCREENSHOT",
+      "initPriority": 80000.0,
+      "expireTime": 180000,
+      "exposureTime": 10000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Application_Lock",
+      "initPriority": 500,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_DUAL_SYSTEM",
+      "initPriority": 500,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Anti_Peeping_notice",
+      "initPriority": 500,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Music_Recent",
+      "initPriority": 19500.0,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Power_outage",
+      "initPriority": 820005.0,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TIPS_DUAL_CHANNEL",
+      "initPriority": 80000,
+      "expireTime": 180000,
+      "exposureTime": 10000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Voiceprint_noise_reduction",
+      "initPriority": 500.0,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Add_traffic_widget",
+      "initPriority": 500.0,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_IOT_Battery",
+      "initPriority": 560001.0,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_AI_Mori",
+      "initPriority": 170090,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.IMPDAY_CALENDAR",
+      "initPriority": 20000,
+      "expireTime": 60000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.WA_NUM_SEC",
+      "initPriority": 80000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CALL_SEC",
+      "initPriority": 60000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_ImportantDay",
+      "initPriority": 852004,
+      "expireTime": 7200000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.PHOTO_EDITING_ELLA",
+      "initPriority": 20000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Knowledge_Authorization",
+      "initPriority": 120000.0,
+      "expireTime": 5400000,
+      "effectiveExposureTime": 3600000,
+      "exposureTime": 1800000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TIPS_FLOATING_WINDOWS",
+      "initPriority": 80000,
+      "expireTime": 180000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.SUMMARY_NOTES",
+      "initPriority": 20000.0,
+      "expireTime": -1,
+      "filter": {
+        "model": "TECNO CN5, TECNO CN7c, TECNO CN5c, TECNO CN6, TECNO CN6c, Infinix X6877, Infinix X6879, Infinix X6878, Infinix X6887, Infinix X6852, Infinix X6851, Infinix X6851B, TECNO Lk7k, TECNO Lk6, TECNO Lk7, Infinix X6891, Infinix X6890",
+        "country": "DZ, AE, EG, ET, AO, PK, SD, BJ, BW, BF, BI, TG, GM, CG, CD, CO, GN, GH, GA, ZW, CM, CI, KE, LR, RW, MW, ML, MU, MR, MA, MZ, ZA, SS, NE, NG, SL, SN, SA, SO, TZ, TN, TR, UG, IR, ZM, TD, JO, GQ, DJ, GW, MG, MM, BD, NP, VN, AR, PY, PA, BR, EC, PH, CR, HT, LB, MY, PE, MX, TH, VE, ID, CF, KH, IN, OM, QA, LK, UA, IQ, LY, PS, IL, BO, CL, CN, JM, PG, AZ, GE, UZ, KI, FM, NR, LA, KW, HN, GT, SG, NA, RS, BN, BA, ME, YE, UY, KG, CZ, DE, FR, IT, ES, PL, GR, RO, HU, SK, GB, NL, BE, CH, DK, SE, BG, SI, CY, AT, HR, MK, AL, FJ, SV, NI, LU, LV, LT, EE, NO, FI, IS, AF, BH, TL, DO, SB, MN, TJ, GY, TM, MD"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.CLOCK_TAQWA",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.FULL_RECORDER",
+      "initPriority": 45000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.SALAT_MODE",
+      "initPriority": 30000.0,
+      "expireTime": -1,
+      "filter": {
+        "country": "BD"
+      }
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.LIVE_UPDATE_COMMON",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.LIVE_UPDATE_GGMAPS",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.ALARM_REMINDER",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.TIMER",
+      "initPriority": 30000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Worship_Mode",
+      "initPriority": 500,
+      "exposureTime": 1800000,
+      "effectiveExposureTime": 1800000,
+      "expireTime": 3600000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.BATTERY_REMINDER",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TIPS_MINI_MODE",
+      "initPriority": 80000,
+      "expireTime": -1,
+      "exposureTime": 10000
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.CALL",
+      "initPriority": 80000.0,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AIOT_GESTURE",
+      "initPriority": 20000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.CHARGING",
+      "initPriority": 80000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.PRI_NOTIFICATION",
+      "initPriority": 30000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.secondaryhome.MEDIA_PLAYER",
+      "initPriority": 30000,
+      "expireTime": -1
+    },
+    {
+      "intentId": "transsion.intent.dynamic.AON_ANTI_PEEK",
+      "initPriority": 80000,
+      "expireTime": 60000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Transfer_Ride",
+      "initPriority": 580200,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Baggage_Carousel",
+      "initPriority": 580090,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Airport_Security",
+      "initPriority": 590300,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.FLIGHT_VARIFLIGHT",
+      "initPriority": 20000,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Train_Reminder_China",
+      "initPriority": 590001,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.TRAIN_VARIFLIGHT",
+      "initPriority": 20000,
+      "expireTime": 1800000,
+      "filter": {
+        "deviceType": "full"
+      }
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_video_Recent",
+      "initPriority": 19300,
+      "expireTime": 3600000,
+      "effectiveExposureTime": 1800000,
+      "exposureTime": 900000
+    },
+    {
+      "intentId": "transsion.intent.aitips.AITIPS_Unsent_Message_Continue",
+      "initPriority": 461000,
+      "expireTime": 1800000,
+      "effectiveExposureTime": 900000,
+      "exposureTime": 900000
+    },
+    {
+      "intentId": "transsion.intent.dynamic.QRIS_PAYMENT",
+      "initPriority": 20000.0,
+      "expireTime": -1,
+      "filter": {
+        "country": "ID"
+      }
+    },
+    {
+      "intentId": "transsion.intent.dynamic.BOOKING_BOOST",
+      "initPriority": 80000,
+      "expireTime": 60000
+    }
+  ]
+}

@@ -499,8 +499,11 @@ export default defineComponent({
      *  一律是正常的上下滚动，绝不劫持。这样「滚轮切卡片」和
      *  「滚轮滚动页面」的边界清晰，不会互相干扰。 */
     function onWheel(e: WheelEvent): void {
-      /* 运行中卡片不能切，滚轮就别劫持了 —— 让它正常滚动页面 */
-      if (isBusy()) return;
+      /* 运行中卡片不能切，但滚轮在舞台（卡片区）上时仍要吞掉默认滚动：
+       * 否则滚轮落到页面默认滚动，把正在运行的卡片/标题整块卷走（实测窜 215px），
+       * 观感就是「正在运行的东西不动了（被滚出视野）」。步骤/日志面板不在
+       * .stage-viewport 上，走不到这里，仍可正常滚动。 */
+      if (isBusy()) { e.preventDefault(); return; }
       const t = e.target as HTMLElement | null;
       /* 状态行一直 overflow-y:auto，内容超出时让它自己滚；不阻止默认行为，
          用户还能靠滚轮把整页挪下去看右侧日志。 */

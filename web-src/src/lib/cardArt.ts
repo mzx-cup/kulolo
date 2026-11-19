@@ -146,31 +146,43 @@ const LANG_ART: Record<string, CardLangArt[]> = {
    *  由 `collect_id.py` 从卡片库按语言拷出后放进 public/cards/。 */
   birthday: [
     { lang: "zh", label: "中文", src: "./cards/important_birthday_zh.png", alt: "生日策划案卡片（中文）：嗨，距离BdayNNNNNN还有" },
+    { lang: "en", label: "English", src: "./cards/important_birthday_en.png", alt: "Birthday plan card (English): Hi, Your BdayNNNNNN is in / Generate Plan" },
+    { lang: "ar", label: "العربية", src: "./cards/important_birthday_ar.png", alt: "بطاقة خطة عيد الميلاد (العربية)" },
   ],
   greeting: [
     { lang: "zh", label: "中文", src: "./cards/important_greeting_zh.png", alt: "生日祝福卡片（中文）：嗨，BdayNNNNNN快乐！" },
     { lang: "en", label: "English", src: "./cards/important_greeting_en.png", alt: "生日祝福卡片（英文）：Happy BdayNNNNNN！/ Generate Video" },
+    { lang: "ar", label: "العربية", src: "./cards/important_greeting_ar.png", alt: "بطاقة تهنئة عيد الميلاد (العربية)" },
   ],
   exam: [
     { lang: "zh", label: "中文", src: "./cards/important_exam_zh.png", alt: "考试策划案卡片（中文）：距离考试还有 3 天，愿幸运四叶草保佑你" },
+    { lang: "en", label: "English", src: "./cards/important_exam_en.png", alt: "Exam plan card (English): In 3 days, lucky clover blesses you" },
+    { lang: "ar", label: "العربية", src: "./cards/important_exam_ar.png", alt: "بطاقة خطة الامتحان (العربية)" },
   ],
   exam_greeting: [
     { lang: "zh", label: "中文", src: "./cards/important_exam_greeting_zh.png", alt: "考试祝福卡片（中文）：今天是BdayNNNNNN，抽取你的幸运四叶草" },
+    { lang: "en", label: "English", src: "./cards/important_exam_greeting_en.png", alt: "Exam greeting card (English): It's BdayNNNNNN today, draw your lucky clover" },
+    { lang: "ar", label: "العربية", src: "./cards/important_exam_greeting_ar.png", alt: "بطاقة تهنئة الامتحان (العربية)" },
   ],
   show_day: [
     { lang: "zh", label: "中文", src: "./cards/important_show_day_zh.png", alt: "观演日提醒卡片（中文）：今天是BdayNNNNNN" },
+    { lang: "en", label: "English", src: "./cards/important_show_day_en.png", alt: "Show day card (English): It's BdayNNNNNN today" },
+    { lang: "ar", label: "العربية", src: "./cards/important_show_day_ar.png", alt: "بطاقة يوم العرض (العربية)" },
   ],
   important_day: [
     { lang: "zh", label: "中文", src: "./cards/important_important_day_zh.png", alt: "重要日提醒卡片（中文）：嗨，今天是BdayNNNNNN" },
     { lang: "en", label: "English", src: "./cards/important_important_day_en.png", alt: "重要日提醒卡片（英文）：It's BdayNNNNNN today" },
+    { lang: "ar", label: "العربية", src: "./cards/important_important_day_ar.png", alt: "بطاقة اليوم المهم (العربية)" },
   ],
   anniversary: [
     { lang: "zh", label: "中文", src: "./cards/important_anniversary_zh.png", alt: "纪念日策划案卡片（中文）：嗨，距离BdayNNNNNN还有 3 天" },
     { lang: "en", label: "English", src: "./cards/important_anniversary_en.png", alt: "纪念日策划案卡片（英文）：Hi, Your BdayNNNNNN is in / Generate Plan" },
+    { lang: "ar", label: "العربية", src: "./cards/important_anniversary_ar.png", alt: "بطاقة خطة الذكرى السنوية (العربية)" },
   ],
   anniversary_greeting: [
     { lang: "zh", label: "中文", src: "./cards/important_anniversary_greeting_zh.png", alt: "纪念日祝福卡片（中文）：嗨，今天是BdayNNNNNN" },
     { lang: "en", label: "English", src: "./cards/important_anniversary_greeting_en.png", alt: "纪念日祝福卡片（英文）：It's BdayNNNNNN today" },
+    { lang: "ar", label: "العربية", src: "./cards/important_anniversary_greeting_ar.png", alt: "بطاقة تهنئة الذكرى السنوية (العربية)" },
   ],
 
   /* 快递服务卡片（出行&快递服务组）：桌面智慧建议里的「快递到站/快递提醒 ·
@@ -224,15 +236,22 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   /* 智能路况卡片（路况天气组 / TPK 90819 / AITIPS_Road_conditions）。
    *
    *  渲染字段是 TPK pages/index.json 里的 tvTitle / tvTemp / tvWeather /
-   *  tvMessage，走同一套 mock 直投。这张卡自带下雨的 lottie 动态背景，
-   *  所以三张截图底色都比较暗，裁切与圆角流程同上。 */
+   *  tvMessage。这张卡自带下雨的 lottie 动态背景，所以三张截图底色都比较暗，
+   *  裁切与圆角流程同上。（截图当年是 mock 直投截的；直投/调试页 MOCK 触发
+   *  方式已删除，现在只走真实链路。） */
   smart_traffic: [
     { lang: "zh", label: "中文", src: "./cards/smart_traffic_zh.png", alt: "智能路况卡片（中文）：智能路况「暴雨可能影响路况，请谨慎出行 / 暴雨 24°」" },
     { lang: "en", label: "English", src: "./cards/smart_traffic_en.png", alt: "智能路况卡片（英文）：Smart Traffic「Heavy rain may affect the fare, keep enough balance. / Heavy rain 24°」" },
     { lang: "ar", label: "العربية", src: "./cards/smart_traffic_ar.png", alt: "智能路况卡片（阿拉伯语）：حركة المرور الذكية「قد تؤثر الأمطار الغزيرة على الأجرة / أمطار غزيرة ٢٤°」" },
   ],
 
-  /* 时间管理两张卡（提前打开 / 提前关闭提示）：文案同样跟着系统语言变 ——
+  /* 时间管理三张卡（起床闹钟延迟 / 提前打开 / 提前关闭提示）：文案同样跟着
+   *  系统语言变 ——
+   *
+   *  起床闹钟延迟（wake_alarm_delay，真实链路触发）：
+   *    中 睡得有点晚。/ 要将 04:01 的闹钟延后吗？ / 延后
+   *    英 Stayed up late. / Delay the 04:01 alarm? / Delay
+   *    阿 تأخر الوقت. / تأجيل منبه ٠٤:٠١؟ / تأخير
    *
    *  提前打开（alarm_early_prompt）：
    *    中 明天是工作日 / 要开启明天的闹钟吗？ / 开启
@@ -248,6 +267,11 @@ const LANG_ART: Record<string, CardLangArt[]> = {
    *  `tools/collect_multilang.py <sid> --langs zh en ar` 采出。
    *  注意阿拉伯语「إيقاف تشغيل」是「关闭+启用」两个词连写，
    *  少写一个词识别就命中不了（实测踩过）。 */
+  wake_alarm_delay: [
+    { lang: "zh", label: "中文", src: "./cards/wake_alarm_delay_zh.png", alt: "起床闹钟延迟卡片（中文）：睡得有点晚「要将 04:01 的闹钟延后吗？」" },
+    { lang: "en", label: "English", src: "./cards/wake_alarm_delay_en.png", alt: "起床闹钟延迟卡片（英文）：Stayed up late「Delay the 04:01 alarm?」" },
+    { lang: "ar", label: "العربية", src: "./cards/wake_alarm_delay_ar.png", alt: "起床闹钟延迟卡片（阿拉伯语）：تأخر الوقت「تأجيل منبه ٠٤:٠١؟」" },
+  ],
   alarm_early_prompt: [
     { lang: "zh", label: "中文", src: "./cards/alarm_early_prompt_zh.png", alt: "提前打开提示卡片（中文）：明天是工作日「要开启明天的闹钟吗？」" },
     { lang: "en", label: "English", src: "./cards/alarm_early_prompt_en.png", alt: "提前打开提示卡片（英文）：Workday ahead.「Turn on tomorrow's alarm?」" },
@@ -277,6 +301,17 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "zh", label: "中文", src: "./cards/worship_mode_zh.png", alt: "开启礼拜模式卡片（中文）：青绿渐变清真寺底图「启用礼拜模式 / 立即启用」" },
     { lang: "en", label: "English", src: "./cards/worship_mode_en.png", alt: "开启礼拜模式卡片（英文）：青绿渐变清真寺底图「Turn On Prayer Mode / Turn On」" },
     { lang: "ar", label: "العربية", src: "./cards/worship_mode_ar.png", alt: "开启礼拜模式卡片（阿拉伯语）：青绿渐变清真寺底图「تشغيل وضع الصلاة / تشغيل」" },
+  ],
+
+  /* 电量提醒卡（buddy.BATTERY_REMINDER / serviceId 82263）：通过 ADB 把电量
+   * 从 >10% 改到 ≤10%（`dumpsys battery set level 8` + `set status 1` 非充电），
+   * 且未进入省电模式时，智慧建议轮播里出现。文字模式渲染，rid 有
+   * `estimated_time_desc`（预计还可使用）/ `standby_time`（X小时Y分钟）/
+   * `save_mode_button`（省电模式）。白底圆角卡 + 中央橙色圆环 + 橙色胶囊按钮。 */
+  battery: [
+    { lang: "zh", label: "中文", src: "./cards/battery_zh.png", alt: "电量提醒卡片（中文）：预计还可使用 X 小时 Y 分钟，橙色「省电模式」胶囊按钮" },
+    { lang: "en", label: "English", src: "./cards/battery_en.png", alt: "电量提醒卡片（英文）：Estimated time remaining, orange Battery Saver button" },
+    { lang: "ar", label: "العربية", src: "./cards/battery_ar.png", alt: "电量提醒卡片（阿拉伯语）：الوقت المتبقي المقدر + زر توفير الطاقة البرتقالي" },
   ],
 };
 

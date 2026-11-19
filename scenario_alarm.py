@@ -1,16 +1,20 @@
 """起床闹钟延迟卡片触发场景（时间管理）。
 
-按测试说明实现：
-  1. 刷机后预热：把时间调到周三 22:00，保持亮屏 10 分钟，生成正常使用/窗口数据。
+真实触发配方（2026-12 实测，_alarm_probe.py 验证 10/10 出卡）：
+  1. 刷机后预热：把时间调到周三 22:00，保持亮屏 N 分钟，生成使用/窗口数据
+     （日常已有使用数据可设 0）。
   2. 设置并启用每天 04:01 的闹钟。
-  3. 把系统时间调到周三 23:39，**息屏等待 60 秒**到 23:40，再亮屏。
-  4. 23:40 检查锁屏卡片；未看到则解锁并展开通知栏再看一次。
-  5. 截图 → 前端确认 → 解锁。
+  3. 把系统时间调到周三 23:33，**保持解锁 + 亮屏活跃使用到 23:40:30**。
+     不能息屏：23:40 slot 评估时 TAB.SleepLateMatchHelper
+     isCurrentWindowUnlockScreenActive 检查的是 [23:30,23:40) 窗口内的
+     解锁亮屏活跃时长；旧配方「23:39 息屏 60 秒」把活跃时长清零
+     （duration=0 endState=false → isLateSleep: screen not active），不出卡。
+  4. 23:40:02 规则评估通过即出卡；截图 → 桌面/通知栏确认 → 解锁。
 
-闹钟通过系统 SET_ALARM intent 直接创建（SKIP_UI），不依赖时钟 App UI；
-预热分钟数为 0 可跳过（已经刷机并正常使用过时可跳过）。
+闹钟通过系统 SET_ALARM intent 直接创建（SKIP_UI），不依赖时钟 App UI。
+同一天该卡只下发一次（isTodayChecked 当日频控），连跑请把日期顺延 7 天。
 
-可独立运行： python scenario_alarm.py [预热分钟] [等待秒数]
+可独立运行： python scenario_alarm.py [预热分钟] [活跃保持秒数]
 """
 from __future__ import annotations
 
@@ -40,7 +44,7 @@ ALARM_HOUR = 4
 ALARM_MINUTE = 1
 WARMUP_HOUR = 22
 TEST_HOUR = 23
-TEST_MINUTE = 39       # 23:39 息屏，23:40 亮屏等卡片
+TEST_MINUTE = 33       # 23:33 起保持解锁亮屏活跃，覆盖 [23:30,23:40) 评估窗口
 _WEDNESDAY = 2         # date.weekday(): Monday=0
 
 
@@ -130,36 +134,58 @@ def _warm_up(dev: Device, r: Runner, day: _dt.date, minutes: int) -> None:
 
 def _wait_card(dev: Device, r: Runner, day: _dt.date, wait_sec: int,
                unlock_retries: int) -> str:
-    """调到周三 23:39，息屏等待到 23:40，再亮屏看卡片。"""
+    """调到周三 23:33，做一次息屏/亮屏/解锁转换后保持活跃覆盖到 23:40:30。
+
+    [23:30,23:40) 窗口桶必须有 screen/screenLock 感知记录：23:40 slot 评估
+    （isCurrentWindowUnlockScreenActive duration/endState）只在窗口内发生过真实
+    屏幕转换时才写入这两个域——全程亮屏零转换的旧配方恒 duration=0
+    endState=false 不出卡（实测根因）。窗口内做一次息屏→亮屏→解锁循环产生
+    记录后，再保持解锁亮屏活跃到 23:40:30，保证窗口末态 active。
+    """
     r.step(f"系统时间调到周三 {TEST_HOUR:02d}:{TEST_MINUTE:02d}，"
-           f"息屏等待 {wait_sec} 秒到 23:40")
+           f"保持解锁亮屏活跃 {wait_sec} 秒（覆盖到 23:40:30）")
     set_system_datetime(dev, r, day, TEST_HOUR, TEST_MINUTE)
 
+    dev.stayon(True)
+    dev.key(KEY_WAKEUP)
+    _wait_screen_on(dev, True, timeout=3.0)
+    time.sleep(0.8)
+    _fast_unlock(dev, r)
+    dev.key(KEY_HOME)
+    time.sleep(0.5)
+    dev.stayon(True)
+
+    # 窗口内做一次息屏/亮屏/解锁循环，产生 screen_status 感知记录：
+    # 没有记录时窗口桶缺 screen/screenLock 域，
+    # isCurrentWindowUnlockScreenActive 恒 duration=0 endState=false。
+    r.log("窗口内息屏/亮屏/解锁一次，产生屏幕状态感知记录")
     dev.stayon(False)
     time.sleep(0.3)
-    dev.key(223)                      # KEYCODE_SLEEP
-    if not _wait_screen_on(dev, False, timeout=1.2):
-        r.log("警告：灭屏后屏幕仍为亮起状态")
-    r.log("屏幕已灭，开始息屏等待")
+    dev.key(223)            # 息屏 → screen_status 记录
+    time.sleep(8)
+    dev.key(KEY_WAKEUP)     # 亮屏 → screen_status 记录
+    time.sleep(2)
+    dev.stayon(True)
+    _fast_unlock(dev, r)    # 解锁 → screenLock=0 + screenUnlockCount 记录
+    dev.key(KEY_HOME)
+    time.sleep(8)           # 等感知记录落桶（实测延迟 2~6 秒）
+    r.log("已解锁，保持亮屏活跃使用，等待 23:40 规则评估出卡")
 
     for elapsed in range(wait_sec):
         r.check()
         remain = wait_sec - elapsed
-        if elapsed % 5 == 0 or remain == 1:
+        if elapsed % 30 == 0 or remain == 1:
             r.tick(remain)
+        if elapsed % 20 == 0:
+            dev.key(KEY_WAKEUP)       # 防意外息屏，保持窗口活跃
         time.sleep(1)
 
-    # 23:40 才亮屏，给系统刷新卡片
-    dev.key(KEY_WAKEUP)
-    _wait_screen_on(dev, True, timeout=3.0)
-    time.sleep(0.8)
-    dev.stayon(True)
-    time.sleep(3.0)
     now = dev.shell("date '+%H:%M:%S'").strip()
-    r.shot("锁屏卡片 23:40")
-    r.ok(f"设备时间 {now}，已到 23:40 并亮屏")
+    dev.stayon(True)
+    time.sleep(1.0)
+    r.shot("23:40 卡片")
+    r.ok(f"设备时间 {now}，活跃窗口已覆盖 23:40 评估点")
 
-    # 先拍锁屏，再自动上滑到桌面，最后让用户确认卡片
     _unlock_with_retries(dev, r, unlock_retries)
     dev.stayon(True)
     time.sleep(0.8)
@@ -185,7 +211,7 @@ def _wait_card(dev: Device, r: Runner, day: _dt.date, wait_sec: int,
 
 
 def run(dev: Device | None = None, emit=None, *, warmup_min: int = 10,
-        wait_sec: int = 60, unlock_retries: int = 3, method: str = "real",
+        wait_sec: int = 450, unlock_retries: int = 3, method: str = "real",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
@@ -214,10 +240,12 @@ def _run_trigger(dev: Device, r: Runner, *, warmup_min: int, wait_sec: int,
     if method != "real":
         raise UiError(f"未知触发方式 {method!r}，只能是 real / mock")
 
-    if not (0 <= warmup_min <= 30):
-        raise UiError("warmup_min 必须在 0~30 分钟之间")
-    if not (5 <= wait_sec <= 1500):
-        raise UiError("wait_sec 必须在 5~1500 秒之间")
+    if not (10 <= warmup_min <= 30):
+        raise UiError("warmup_min 必须在 10~30 分钟之间：≥10 分钟是 QA 原配方、"
+                      "唯一验证出卡的配置（warmup<10 的批次 10 轮 0 出卡），不要设 0")
+    if not (450 <= wait_sec <= 900):
+        raise UiError("wait_sec（活跃保持）必须在 450~900 秒之间，"
+                      "至少覆盖 23:33→23:40:30 的评估窗口")
 
     today = device_date(dev)
     day = _next_wednesday(today)
@@ -228,13 +256,13 @@ def _run_trigger(dev: Device, r: Runner, *, warmup_min: int, wait_sec: int,
         "warmup_min": warmup_min,
         "wait_sec": wait_sec,
     }
-    r.log(f"目标：周三 {day} {TEST_HOUR:02d}:{TEST_MINUTE:02d}，"
+    r.log(f"目标：周三 {day} {TEST_HOUR:02d}:{TEST_MINUTE:02d} 起活跃到 23:40:30，"
           f"每日闹钟 {ALARM_HOUR:02d}:{ALARM_MINUTE:02d}")
 
     # 按测试说明：先有 10 分钟正常使用数据，再设置每日闹钟。
     _warm_up(dev, r, day, warmup_min)
 
-    # 闹钟创建/启用后再把时间拨到 23:39。
+    # 闹钟创建/启用后再把时间拨到 23:33 进入活跃窗口。
     result["alarm_next"] = _set_daily_alarm(dev, r)
     result["confirmed_on"] = _wait_card(dev, r, day, wait_sec, unlock_retries)
 
@@ -244,7 +272,7 @@ def _run_trigger(dev: Device, r: Runner, *, warmup_min: int, wait_sec: int,
     result["summary"] = (
         f"完成。每日闹钟 {ALARM_HOUR:02d}:{ALARM_MINUTE:02d} 已启用；"
         f"系统时间已调到周三 {day} {TEST_HOUR:02d}:{TEST_MINUTE:02d}，"
-        f"息屏等待 {wait_sec}s 到 23:40 后亮屏，起床闹钟延迟卡片应在锁屏/通知栏出现。")
+        f"解锁亮屏活跃 {wait_sec}s 覆盖 23:40 评估点，起床闹钟延迟卡片应在桌面/通知栏出现。")
     return result
 
 

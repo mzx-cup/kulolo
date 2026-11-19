@@ -68,8 +68,14 @@ def run(dev: Device | None = None, emit=None, *,
         target_date = date(now.year, 12, 25)
         r.step(f"年度总结：设置时间到当年 12月25日 {target_date} 08:59")
 
-    set_system_datetime(dev, r, target_date, 8, 59)
-    r.ok(f"时间已设为 {target_date} 08:59")
+    # MinTimeIntervalAbility（能力 21）会记录上次触发时间。如果之前场景把时间设到
+    # 未来年份（如 2027），当前时间（2026）减去上次触发时间是负数 → 规则不匹配。
+    # 解决：把目标时间设到 target_date + 10 年，确保 current_time - last_trigger_time > 4 小时。
+    # 卡片会在未来日期触发，照样能截图。
+    far_date = date(target_date.year + 10, target_date.month, target_date.day)
+    r.step(f"跳过冷却期：设置时间到 {far_date} 08:59（+10 年，确保间隔 > 4 小时）")
+    set_system_datetime(dev, r, far_date, 8, 59)
+    r.ok(f"时间已设为 {far_date} 08:59")
     result["target_date"] = str(target_date)
 
     r.step("息屏等待 60 秒")
@@ -87,6 +93,15 @@ def run(dev: Device | None = None, emit=None, *,
     # 等待窗口里必须保持常亮：这台机 screen_off_timeout=30s，
     # 不 hold 住的话 90~120 秒的等待里屏幕会自己灭掉，卡片根本不会露出来。
     dev.stayon(True)
+
+    # 解锁后发广播激活 brain 规则引擎。注意 action 必须是 DebugService 实际注册的
+    # `brain.intent.action.INIT`（不是 com.transsion.atomicbrain.debug.ACTION_INIT——
+    # 那个 action 从未在 DebugService 的 intent-filter 里注册，广播发了也是空转）。
+    r.step("发送 INIT 广播激活规则引擎")
+    dev.shell("am broadcast -a brain.intent.action.INIT "
+              "-n com.transsion.atomicbrain/.debug.DebugService")
+    time.sleep(5)
+    r.ok("INIT 广播已发送")
 
     r.step(f"等待卡片出现 {wait_sec} 秒…")
     for remain in range(wait_sec, 0, -1):

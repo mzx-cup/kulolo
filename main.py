@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import shutil
@@ -49,6 +50,7 @@ import scenario_smart_traffic
 import scenario_summary_report
 import scenario_personal_knowledge
 import scenario_worship_mode
+import scenario_battery
 from phone_ctl import Device, UiError
 
 HOST = "127.0.0.1"
@@ -395,9 +397,13 @@ SCENARIOS = [
         "id": "wake_alarm_delay",
         "title": "起床闹钟延迟卡片",
         "tag": "wake alarm · delay",
-        "desc": "刷机后先在 22:00 保持 10 分钟亮屏使用数据（日常已有数据可设 0）；"
-                "设每天 04:01 的闹钟，把系统时间调到周三 23:39，息屏 60 秒到 23:40 "
-                "再亮屏，看锁屏/通知栏是否出现「起床闹钟延迟」卡片。",
+        "desc": "先在 22:00 保持至少 10 分钟亮屏使用数据（保持 ≥10 分钟——QA 原配方，"
+                "唯一验证出卡的配置，不要设 0）；"
+                "设每天 04:01 的闹钟，把系统时间调到周三 23:33，做一次息屏/亮屏/解锁"
+                "转换产生屏幕状态感知记录后保持解锁亮屏活跃到 23:40:30（规则按 "
+                "[23:30,23:40) 窗口的 screen/screenLock 感知记录判定，窗口内必须发生过"
+                "真实屏幕转换，全程亮屏零转换不会出卡），"
+                "看桌面/通知栏是否出现「起床闹钟延迟」卡片。",
         "module": scenario_alarm,
         "group": "时间管理",
         "icon": "clock",
@@ -408,13 +414,13 @@ SCENARIOS = [
             {"key": "method", "type": "select", "label": "触发方式",
              "value": "real", "options": METHOD_OPTIONS},
             {"key": "warmup_min", "type": "number", "label": "刷机预热",
-             "value": 10, "min": 0, "max": 30, "unit": "分钟"},
-            {"key": "wait_sec", "type": "number", "label": "息屏等待",
-             "value": 60, "min": 5, "max": 300, "unit": "秒"},
+             "value": 10, "min": 10, "max": 30, "unit": "分钟"},
+            {"key": "wait_sec", "type": "number", "label": "活跃保持",
+             "value": 450, "min": 450, "max": 900, "unit": "秒"},
         ],
         "specs": [
             {"k": "闹钟", "v": "每天 04:01"},
-            {"k": "测试", "v": "周三 23:39 → 23:40"},
+            {"k": "测试", "v": "周三 23:33 转换一次 → 23:40:30 活跃"},
             {"k": "预热", "from": "warmup_min", "suffix": "min"},
         ],
     },
@@ -1013,11 +1019,10 @@ SCENARIOS = [
         "id": "smart_traffic",
         "title": "智能路况卡片",
         "tag": "smart · traffic · weather",
-        "desc": "对应 atomicbrain 规则 10058。默认走直投：把 AITIPS_Road_conditions 的 "
-                "intent 连同 TPK 渲染字段（tvTitle / tvTemp / tvWeather / tvMessage）交给 "
-                "atomicbrain 的调试服务，绕开规则引擎、天气记忆和闹钟，几秒出卡。"
-                "备路仍是老的两条：①Mock 页点「清理智能路况当日计数」+「MOCK 智能路况卡」；"
-                "②真实链路刷天气、时间调到 12 点前、写异常天气进记忆、设闹钟等响再解锁。",
+        "desc": "对应 atomicbrain 规则 10058。只走真实链路：打开天气 App 刷天气快照、"
+                "系统时间调到当天 12 点前、把异常天气写进天气记忆、设闹钟等响再解锁，"
+                "全程不打开 test brain。直投卡片与调试页 MOCK 两种触发方式已删除"
+                "（用户要求只保留真实链路；老安装包触发的卡片没有动效）。",
         "module": scenario_smart_traffic,
         "group": "路况天气",
         "icon": "road",
@@ -1028,12 +1033,6 @@ SCENARIOS = [
         ),
         "retryable": False,
         "params": [
-            {"key": "method", "type": "select", "label": "触发方式",
-             "value": "direct", "options": [
-                 {"v": "direct", "t": "直投卡片（快，推荐）"},
-                 {"v": "mock", "t": "调试页 MOCK（需要调试页按钮）"},
-                 {"v": "real", "t": "只走真实链路（天气记忆 + 闹钟）"},
-             ]},
             {"key": "abnormal_type", "type": "select", "label": "异常天气",
              "value": 7, "options": [
                  {"v": 7, "t": "暴雨（7）"},
@@ -1052,7 +1051,7 @@ SCENARIOS = [
         ],
         "specs": [
             {"k": "规则", "v": "10058 · 智能路况"},
-            {"k": "主路", "v": "MockIntentEvent 直投 90819"},
+            {"k": "触发", "v": "真实链路（天气记忆 + 末闹 dismiss + 评规则）"},
             {"k": "异常天气", "v": "7 暴雨 / 10 大雨 / 12 中雨 / 15 雷雨"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
@@ -1061,18 +1060,19 @@ SCENARIOS = [
         "id": "festival_xinnian",
         "title": "节日祝福卡片 · 新年",
         "tag": "festival · New Year",
-        "desc": "把系统日期调到新年当天（2026-01-01）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到新年当天（2027-01-01，云端 HOLIDAY 卡表里新年在 2027 年）、"
+                "时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后上滑解锁，"
+                "检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("新年", "元旦", "新年快乐", "元旦快乐", "New Year", "Happy New Year"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
         "hidden": {"festival": "xinnian"},
         "specs": [
-            {"k": "日期", "v": "2026-01-01"},
+            {"k": "日期", "v": "2027-01-01"},
             {"k": "等待", "from": "wait_sec", "suffix": "s"},
         ],
     },
@@ -1080,12 +1080,12 @@ SCENARIOS = [
         "id": "festival_duanwu",
         "title": "节日祝福卡片 · 端午节",
         "tag": "festival · Dragon Boat",
-        "desc": "把系统日期调到端午节当天（2026-06-19）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到端午节当天（2026-06-19）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("端午", "龙舟", "端午安康", "Dragon Boat"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1099,12 +1099,12 @@ SCENARIOS = [
         "id": "festival_zhongqiu",
         "title": "节日祝福卡片 · 中秋节",
         "tag": "festival · Mid-Autumn",
-        "desc": "把系统日期调到中秋节当天（2026-09-25）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到中秋节当天（2026-09-25）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("中秋", "月饼", "团圆", "月圆", "Mid-Autumn", "Moon Festival"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1118,12 +1118,12 @@ SCENARIOS = [
         "id": "festival_guoqing",
         "title": "节日祝福卡片 · 国庆节",
         "tag": "festival · National Day",
-        "desc": "把系统日期调到国庆节当天（2026-10-01）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到国庆节当天（2026-10-01）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("国庆", "National Day"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1137,12 +1137,12 @@ SCENARIOS = [
         "id": "festival_dongzhi",
         "title": "节日祝福卡片 · 冬至",
         "tag": "festival · Winter Solstice",
-        "desc": "把系统日期调到冬至当天（2026-12-21）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到冬至当天（2026-12-21）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("冬至", "Winter Solstice"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1156,12 +1156,12 @@ SCENARIOS = [
         "id": "festival_shengdanye",
         "title": "节日祝福卡片 · 圣诞夜",
         "tag": "festival · Christmas Eve",
-        "desc": "把系统日期调到圣诞夜当天（2026-12-24）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到圣诞夜当天（2026-12-24）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("圣诞", "平安夜", "Christmas", "Christmas Eve"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1175,12 +1175,12 @@ SCENARIOS = [
         "id": "festival_shengdan",
         "title": "节日祝福卡片 · 圣诞节",
         "tag": "festival · Christmas",
-        "desc": "把系统日期调到圣诞节当天（2026-12-25）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到圣诞节当天（2026-12-25）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("圣诞", "Christmas"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1194,12 +1194,12 @@ SCENARIOS = [
         "id": "festival_chunjie",
         "title": "节日祝福卡片 · 春节",
         "tag": "festival · Spring Festival",
-        "desc": "把系统日期调到春节当天（2027-02-06，明年）、时间调到 9:00~22:00"
-                "之间，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+        "desc": "把系统日期调到春节当天（2027-02-06，明年）、时间调到 13:00 之后"
+                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("春节", "春节快乐", "Spring Festival", "Chinese New Year"),
         "params": [
-            {"key": "hour", "type": "time", "label": "系统时间", "h": 9, "m": 30},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 13, "m": 0},
             {"key": "wait_sec", "type": "number", "label": "常亮等待",
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
@@ -1247,7 +1247,13 @@ SCENARIOS = [
                 "（ability 29）；②设置/声音与振动/礼拜模式必须关闭"
                 "（ability 59）；③时钟 App 里打开穆斯林时钟并授予定位权限；"
                 "④把系统时间拨到某个礼拜前 15~30 分钟，息屏亮屏解锁出卡。"
-                "频控：总共 3 次 / 30 天 2 次 / 间隔 7 天，只有恢复出厂才重置。",
+                "频控：总共 3 次 / 30 天 2 次 / 间隔 7 天（同一天重触发必被"
+                "间隔 7 天拦下，用「日期顺延」≥8 天绕开；第 3 次要等首秀 30 "
+                "天后，顺延≈38 天），只有恢复出厂才重置。"
+                "TACS 意图定义缺行（云端清单整表替换删掉）时意图被"
+                " filter by intentDefinition 丢弃、永不出卡——场景已内置"
+                "自愈（触发前查 atomicCheckIntentId，缺行就翻语言重启 TACS"
+                " 从 assets 重建），无需手动处理。",
         "module": scenario_worship_mode,
         "group": "礼拜模式",
         "icon": "moon",
@@ -1263,6 +1269,8 @@ SCENARIOS = [
              "value": 6, "min": 3, "max": 60, "unit": "秒"},
             {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
              "value": 10, "min": 3, "max": 90, "unit": "秒"},
+            {"key": "day_shift", "type": "number", "label": "日期顺延",
+             "value": 8, "min": 0, "max": 180, "unit": "天（≥8 绕开 7 天间隔）"},
             {"key": "reset_freq", "type": "number", "label": "重置频控",
              "value": 0, "min": 0, "max": 1, "unit": "（1=清计数）"},
         ],
@@ -1270,6 +1278,31 @@ SCENARIOS = [
             {"k": "规则", "v": "10098 · 孟加拉礼拜模式"},
             {"k": "国家", "v": "OOBE 必须选孟加拉（BD）"},
             {"k": "额度", "v": "总共 3 次 · 30 天 2 次 · 间隔 7 天"},
+        ],
+    },
+    {
+        "id": "battery",
+        "title": "电量提醒卡片",
+        "tag": "battery · low power · card",
+        "desc": "白色圆角电量卡（intent transsion.intent.buddy.BATTERY_REMINDER）。"
+                "①电量从 >10% 掉到 ≤10%（adb dumpsys battery set level 模拟）；"
+                "②手机未进入省电模式（low_power=0）→ AI Suggestions 轮播出现电量卡"
+                "（剩余时间 + 省电模式按钮）。每次都派发（syncBatteryReminder），可靠，"
+                "常排在轮播后面需竖滑找白卡。",
+        "module": scenario_battery,
+        "group": "电量管理",
+        "icon": "battery",
+        "retryable": False,
+        # 电量卡以图像渲染（无文字 rid），触发成功靠「派发 + 白卡可见」判定；
+        # 不设 card_keywords 避免 _confirm_fn 走 90 秒文字重扫（图像卡扫不到）。
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 20, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "触发", "v": "电量 >10% → ≤10% 且未进省电模式"},
+            {"k": "意图", "v": "buddy.BATTERY_REMINDER"},
+            {"k": "可靠性", "v": "每次都派发 · 滑轮播找白卡"},
         ],
     },
 ]
@@ -1294,6 +1327,7 @@ MIME = {
 }
 
 _lock = threading.Lock()
+_emit_lock = threading.Lock()   # 事件写入专用锁：识别循环里频繁 emit 不应阻塞 /api/status
 
 # ── 多设备并发：每台设备一个 Session ──────────────────────────────────
 #
@@ -1348,7 +1382,7 @@ class Session:
     # 所有设备；而单台的事件 id 也必然递增，所以 ?serial= 的按台游标照样能用。
     def emit(self, e: dict) -> None:
         global _ev_seq
-        with _lock:
+        with _emit_lock:
             e = dict(e)
             _ev_seq += 1
             self.seq = _ev_seq
@@ -1363,7 +1397,7 @@ class Session:
         self.emit({"t": "log", "no": no, "msg": msg})
 
     def events_after(self, after_id: int) -> list[dict]:
-        with _lock:
+        with _emit_lock:
             return [dict(e) for e in self.events if e["id"] > after_id]
 
     def snapshot(self) -> dict:
@@ -1372,23 +1406,25 @@ class Session:
         必须带 result：多机时前端「正在看的那台」用的就是这份快照（d.runs[serial]），
         不带 result 的话成功跑完的机器前端拿不到 confirmed_ok / summary，
         进度会永远停在 95%、结算动效也不会触发 —— 出卡的机器显示「未出卡」，
-        没出卡的反而因为 error 字段有值能正常结算（木桶效应）。"""
-        with _lock:
-            return {"serial": self.serial,
-                    "running": bool(self.run["running"]),
-                    "paused": bool(self.ctrl["paused"]),
-                    "result": self.run["result"],
-                    "scenario": self.run["scenario"],
-                    "started_at": self.run["started_at"],
-                    "finished_at": self.run["finished_at"],
-                    "error": self.run["error"]}
+        没出卡的反而因为 error 字段有值能正常结算（木桶效应）。
+
+        不用 _lock：snapshot 是纯读操作（Python dict 读在 GIL 下原子），
+        用 _lock 会被场景执行线程长期持有导致 HTTP API 阻塞超时。"""
+        return {"serial": self.serial,
+                "running": bool(self.run["running"]),
+                "paused": bool(self.ctrl["paused"]),
+                "result": self.run["result"],
+                "scenario": self.run["scenario"],
+                "started_at": self.run["started_at"],
+                "finished_at": self.run["finished_at"],
+                "error": self.run["error"]}
 
     def full_run(self) -> dict:
-        with _lock:
-            return {k: self.run[k] for k in
-                    ("running", "result", "error", "scenario",
-                     "started_at", "finished_at")} | {"paused": self.ctrl["paused"],
-                                                     "serial": self.serial}
+        """不用 _lock（同 snapshot，纯读操作）。"""
+        return {k: self.run[k] for k in
+                ("running", "result", "error", "scenario",
+                 "started_at", "finished_at")} | {"paused": self.ctrl["paused"],
+                                                 "serial": self.serial}
 
 
 _SESSIONS: dict[str, Session] = {}
@@ -1398,33 +1434,32 @@ _ev_seq = 0   # 全局事件序号：合并多台事件流时保证 id 唯一且
 def _session(serial: str) -> Session:
     """按串号拿 Session（没有就建一个）。串号允许为空串（当前没有设备）。"""
     key = str(serial or "")
-    with _lock:
-        sess = _SESSIONS.get(key)
-        if sess is None:
-            sess = _SESSIONS[key] = Session(key)
-        return sess
+    # 纯读 + dict get/set 在 GIL 下原子，不用 _lock
+    sess = _SESSIONS.get(key)
+    if sess is None:
+        sess = _SESSIONS[key] = Session(key)
+    return sess
 
 
 def _peek_session(serial: str) -> "Session | None":
     """只查不建：给「只想读状态」的地方用，避免凭空造出一条空会话。"""
-    with _lock:
-        return _SESSIONS.get(str(serial or ""))
+    return _SESSIONS.get(str(serial or ""))
 
 
 def _all_sessions() -> list["Session"]:
-    with _lock:
-        return list(_SESSIONS.values())
+    # 纯读操作，不用 _lock（Python dict 读在 GIL 下原子）
+    return list(_SESSIONS.values())
 
 
 def _any_running() -> bool:
     """任意一台设备是否有场景在跑 —— adb 自愈敢不敢动手就看它。"""
-    with _lock:
-        return any(s.run["running"] for s in _SESSIONS.values())
+    # 纯读操作，不用 _lock
+    return any(s.run["running"] for s in _SESSIONS.values())
 
 
 def _running_serials() -> list[str]:
-    with _lock:
-        return [s.serial for s in _SESSIONS.values() if s.run["running"]]
+    # 纯读操作，不用 _lock
+    return [s.serial for s in _SESSIONS.values() if s.run["running"]]
 
 
 def _resolve_serial(raw: object = None) -> str:
@@ -1914,6 +1949,7 @@ def _allowed_params(sce: dict, params: dict) -> dict:
 
 
 def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
+    import io  # 确保 io 在整个函数作用域可用（下面多个分支都用到）
     """场景线程的确认回调：**自动**识别卡片是否出来了，不再问人。
 
     以前这里会发一个 confirm 事件、阻塞等前端点「已触发 / 未触发」。
@@ -2079,6 +2115,55 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
             time.sleep(3)
 
     if not hit:
+        # ── 锁屏兜底 ──────────────────────────────────────────────
+        # 重要日卡片（生日/纪念日/考试/观演/重要日提醒）是**锁屏卡片**，
+        # 桌面智慧建议小部件可能不展示（被 buddy 晨报卡占位、轮播未转到等）。
+        # 之前这里直接 return False 导致卡片「出现了但采集不到」。
+        # 现在：若锁屏截图存在且含关键词，用锁屏图入库，不再死等桌面。
+        lockshot = _last_lockscreen_shot(_session(getattr(dev, "serial", "") or "").events)
+        if lockshot:
+            try:
+                from io import BytesIO as _BIO
+                from PIL import Image as _Im
+                _im = _Im.open(_BIO(lockshot))
+                _txt = ""
+                # 从事件流里取本轮锁屏卡片文案做关键词校验
+                _sess = _session(getattr(dev, "serial", "") or "")
+                for _e in reversed(_sess.events):
+                    if _e.get("t") == "log" and "锁屏卡片文案" in (_e.get("msg") or ""):
+                        _txt = _e["msg"]
+                        break
+                if any(k in _txt for k in keywords):
+                    log(f"桌面小部件没找到卡片，但锁屏卡片文案命中关键词，用锁屏图入库")
+                    png = lockshot
+                    try:
+                        import numpy as _np
+                        rgb = _np.asarray(_im.convert("RGB")).astype(_np.float32)
+                        h, w, _ = rgb.shape
+                        art = _art._render_boxed(
+                            rgb, (0, 0, w, h), min(w, h) * 0.14, 0, _art.OUT_SIZE)
+                        buf = _BIO()
+                        art.save(buf, format="PNG", optimize=True)
+                        png = buf.getvalue()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    entry = card_gallery.record(
+                        sid, title=sce.get("title") or sid, png=png,
+                        text=_txt[:200], keyword="lockscreen",
+                        where="锁屏卡片",
+                        serial=getattr(dev, "serial", "") or None)
+                    log(f"锁屏卡片已入库（{entry.get('file')}）")
+                    emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
+                          "text": _txt[:200], "keyword": "lockscreen",
+                          "where": "锁屏卡片", "has_shot": bool(entry)})
+                    with _lock:
+                        sess = _session(getattr(dev, "serial", "") or "")
+                        sess.confirm_state["ok"] = True
+                    return True
+            except Exception as exc:  # noqa: BLE001
+                import traceback as _tb
+                log(f"锁屏兜底失败（继续走桌面识别失败路径）：{exc}\n{_tb.format_exc()}")
+        # ── 锁屏兜底结束 ──────────────────────────────────────────
         log(f"等了 {int(time.time() - started)}s（{round_no} 轮）仍未找到智慧建议卡片"
             f"（关键词 {tuple(keywords)}）")
         # 节日卡失败后**只清 launcher3，绝不清 atomicbrain / atomiccore**：
@@ -2127,10 +2212,10 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
         except Exception as exc:  # noqa: BLE001 —— 抠图失败不能让识别白跑
             log(f"抠图失败，改用原始裁切：{exc}")
             try:
-                import io
+                from io import BytesIO as _BIO2
                 from PIL import Image
                 from tools import make_card_art as _art
-                im = Image.open(io.BytesIO(png))
+                im = Image.open(_BIO2(png))
                 x1, y1, x2, y2 = hit.box
                 im = im.crop((max(0, x1), max(0, y1),
                               min(im.width, x2), min(im.height, y2)))
@@ -2141,7 +2226,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
                 h, w, _ = rgb.shape
                 art = _art._render_boxed(
                     rgb, (0, 0, w, h), min(w, h) * 0.14, 0, _art.OUT_SIZE)
-                buf = io.BytesIO()
+                buf = _BIO2()
                 art.save(buf, format="PNG", optimize=True)
                 png = buf.getvalue()
             except Exception:  # noqa: BLE001

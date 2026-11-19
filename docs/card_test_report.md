@@ -63,7 +63,7 @@
 | power_outage_warning | mock 直投需 brain debug service，当前设备无此服务 |
 | power_outage_saving | 需 root 设备 ✅ 已在 X6878 (root) 上测试通过 |
 | power_outage_restore | 需 root 设备 ✅ 已在 X6878 (root) 上测试通过 |
-| festival_xinnian / duanwu / zhongqiu | "每张卡只能出一次"已消耗 |
+| festival_xinnian / duanwu / zhongqiu | ~~"每张卡只能出一次"已消耗~~ → **已解决**：`pm clear com.transsion.atomicbrain` 可重置，见 [festival_card_repro.md](festival_card_repro.md) |
 
 ---
 
@@ -253,4 +253,4 @@ python tools/collect_multilang.py --langs ar --dry     # 只看计划不执行
 | boomplay_recent_music | 不可测 —— app 未安装 |
 | satellite_call | 不可测 —— 无卫星硬件 |
 | power_outage × 3 | 不可测 —— 需 root |
-| festival_xinnian / duanwu / zhongqiu | 不可测 —— 出卡机会已消耗 |
+| festival_xinnian / duanwu / zhongqiu | ✅ 已可复现触发 —— 见 [festival_card_repro.md](festival_card_repro.md)（v8 实测 3 轮 9/9 = 100%） |

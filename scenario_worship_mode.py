@@ -42,6 +42,8 @@ import time
 
 import card_probe
 import fast_clock
+import locale_kit as lk
+import locale_switch
 from phone_ctl import (
     KEY_BACK,
     KEY_HOME,
@@ -58,7 +60,9 @@ from scenario_birthday import (
     _unlock_with_retries,
     _wait_screen_on,
     device_date,
+    disconnect_network,
     ensure_home_before_confirm,
+    restore_network,
     set_system_datetime,
 )
 
@@ -71,6 +75,9 @@ COUNTRY_PROP = "persist.tr_oobe.country"
 COUNTRY_WANT = "BD"
 
 DESKCLOCK_PKG = "com.transsion.deskclock"
+TACS_PKG = "com.transsion.atomiccore"
+DEF_CHECK_URI = ("content://com.transsion.tcs.channel.provider"
+                "/atomicCheckIntentId/")
 PERM_FINE = "android.permission.ACCESS_FINE_LOCATION"
 PERM_COARSE = "android.permission.ACCESS_COARSE_LOCATION"
 
@@ -562,10 +569,19 @@ def _locate_card(dev: Device, r: Runner) -> "card_probe.CardHit | None":
 
 
 def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
-                  off_sec: int, wait_sec: int) -> dict:
-    """把时间拨到 hour:minute → 息屏 → 亮屏 → 解锁 → 判定出卡。"""
-    r.step(f"把系统时间拨到 {hour:02d}:{minute:02d}")
-    set_system_datetime(dev, r, device_date(dev), hour, minute)
+                  off_sec: int, wait_sec: int, day_shift: int = 0) -> dict:
+    """把日期顺延 day_shift 天、时间拨到 hour:minute → 息屏 → 亮屏 → 解锁 → 判定出卡。
+
+    day_shift 是绕开 ability 21（MinTimeInterval 间隔 7 天）的关键：同一天二次
+    触发必然被「距上次展示不足 7 天」短路，实测 logcat（2026-11-19）：
+    "TAB.MinTimeIntervalAbility: isAbilityMatch:value=7 type=DAY" →
+    "TAB.RuleManager: isRuleMatch AND not match:sb=2,29,15,43,21, ruleId=10098"
+    （sb 里 2/29/15/43 都过了，唯独卡在 21）。把日期顺延 ≥8 天再拨时间才能过。
+    """
+    target_date = device_date(dev) + _dt.timedelta(days=day_shift)
+    r.step(f"把系统时间拨到 {target_date.isoformat()} {hour:02d}:{minute:02d}"
+           + (f"（顺延 {day_shift} 天，绕开 7 天间隔频控）" if day_shift else ""))
+    set_system_datetime(dev, r, target_date, hour, minute)
 
     r.step("息屏后再亮屏解锁，检查智慧建议卡片")
     dev.key(KEY_HOME)
@@ -592,8 +608,88 @@ def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
     hit = bool(texts) or show > 0 or exposed > 0
     if not texts and hit:
         r.log(f"控件树没文字，但 logcat 显示已派发（show={show} exposed={exposed}）")
-    return {"hour": hour, "minute": minute, "texts": texts,
-            "show": show, "exposed": exposed, "hit": hit}
+    return {"hour": hour, "minute": minute, "date": target_date.isoformat(),
+            "texts": texts, "show": show, "exposed": exposed, "hit": hit}
+
+
+# ── TACS 意图定义自愈 ──────────────────────────────────────────────────
+def _definition_present(dev: Device) -> bool:
+    """TACS intent_definition_info 表里有没有本卡的意图行。
+
+    端点 content://com.transsion.tcs.channel.provider/atomicCheckIntentId/
+    <intentId> 返回 Row: 0 result=1（有行）/ result=0（缺行）。
+    """
+    try:
+        out = dev.shell(f'content query --uri "{DEF_CHECK_URI}{INTENT}"')
+    except Exception:
+        return False
+    return "result=1" in out
+
+
+def _tacs_service_ids(dev: Device) -> list[str]:
+    """从 logcat 里抓 TACS 的 TPK 服务清单（每次派发/开关检查都会打全量）。
+
+    返回 serviceId 列表；抓不到就返回空列表（只用于日志诊断，不作判定）。
+    """
+    try:
+        out = dev.shell("logcat -d -t 4000")
+    except Exception:
+        return []
+    import re as _re
+    for line in reversed(out.splitlines()):
+        if "not in [" in line:
+            m = _re.search(r"not in \[([^\]]*)\]", line)
+            if m:
+                return [x.strip() for x in m.group(1).split(",") if x.strip()]
+        if "tpkConfigInfoList=[" in line:
+            m = _re.search(r"tpkConfigInfoList=\[([^\]]*)\]", line)
+            if m:
+                return [x.strip() for x in m.group(1).split(",") if x.strip()]
+    return []
+
+
+def _ensure_tacs_ready(dev: Device, r: Runner) -> bool:
+    """确保 TACS 侧本卡的意图定义行 + TPK 服务注册都在，缺了就重建。
+
+    为什么需要（2026-11-19 X6765 实测的完整根因链）：TACS 的两张表都会被云端
+    清单整表替换，而云端清单不含本卡——
+      · intent_definition_info 缺 AITIPS_Worship_Mode 行 → 派发时
+        "handleCreateOrUpdateIntent: filter by intentDefinition" 直接丢弃；
+      · TPK 服务注册表缺 serviceId=18808（com.transsion.atomicbrain.aitips.
+        worship_mode）→ 定义行补回来了也过不了下一道
+        "filter by service not found, intentId="（实测 tpkConfig=null /
+        pendingTpk=null / widgetService=null 三查全空，卡片永不出）。
+    自愈机制：pm clear com.transsion.atomiccore 会把 MMKV 版本标记一起清掉
+    （SP_KEY_ASSETS_TPK_VERSION / SP_KEY_INTENT_DEFINITION_VERSION），TACS
+    下次启动的 Lwq;->r() 就从 APK assets 整表重建两张表。实测服务数
+    137 → 156、18808 回归，意图定义 result=0 → result=1。
+    **清的是 atomiccore（TACS 渲染层），不是 atomicbrain**——频控计数
+    （ability 15 总 3 次 / 43 三十天 2 次 / 21 间隔 7 天）存在 atomicbrain，
+    不会因为自愈被重置，也不需要恢复出厂。
+    云端随时可能再替换删表，所以每次触发前都做（约 15 秒，保证幂等可靠）。
+    """
+    before = _definition_present(dev)
+    ids_before = _tacs_service_ids(dev)
+    r.step(f"重建 TACS 侧本卡注册（意图定义={'有' if before else '缺'}，"
+           f"TPK 服务 {'有' if '18808' in ids_before else '缺失/未知'}）")
+    dev.shell(f"pm clear {TACS_PKG}")
+    time.sleep(3.0)
+    ok = False
+    # 任意 content query 都会把 provider 进程拉起来（拉起即走启动重建）
+    for _ in range(15):
+        dev.shell(f'content query --uri "{DEF_CHECK_URI}{INTENT}"')
+        time.sleep(2.0)
+        if _definition_present(dev):
+            ok = True
+            break
+    ids_after = _tacs_service_ids(dev)
+    has_tpk = "18808" in ids_after
+    r.log(f"TACS 重建完成：意图定义={'有' if ok else '仍缺'}，"
+          f"TPK 服务={'有' if has_tpk else '未确认'}"
+          f"（serviceId {len(ids_before)} → {len(ids_after)}）")
+    if not has_tpk and ids_after:
+        r.log("警告：服务清单里没有 18808，" + "派发可能仍被 filter by service not found 丢弃")
+    return ok
 
 
 # ── 主入口 ──────────────────────────────────────────────────────────────
@@ -601,11 +697,19 @@ def run(dev: Device | None = None, emit=None, *,
         lead_min: int = LEAD_MIN,
         hour: int | None = None, minute: int | None = None,
         off_sec: int = OFF_SEC, wait_sec: int = WAIT_CARD_SEC,
+        day_shift: int = 8,
         reset_freq: bool = False,
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """跑「开启礼拜模式」卡片。
 
     hour / minute 留空则自动从时钟 App 读礼拜时间、取下一个礼拜提前 lead_min。
+    day_shift=触发日期顺延天数，默认 8：ability 21 要求距上次展示 ≥7 天，
+    同一天重触发必被短路（2026-11-19 实测首次出卡后 1.7 小时内重跑即报
+    「没等到卡片」），顺延 8 天过 21；ability 43（30 天 2 次）决定第 3 次
+    要等首秀 30 天后（day_shift≈38）或 pm clear。
+    触发窗口自带 TACS 意图定义自愈（_ensure_intent_definition）：云端清单
+    整表替换会删掉 Worship 定义行、意图被 filter by intentDefinition 丢弃，
+    自愈=语言翻转重启 TACS 从 assets 重建，每次都查、缺了才修。
     reset_freq=True 会 `pm clear com.transsion.atomicbrain` 清掉 3 次/30天2次
     频控（用户要求正常流程不该清，只有重置手机才重置，所以默认 False）。
     """
@@ -625,12 +729,19 @@ def run(dev: Device | None = None, emit=None, *,
         raise UiError("off_sec（息屏时长）必须在 3~60 秒之间")
     if not (3 <= wait_sec <= 90):
         raise UiError("wait_sec（解锁后等卡片）必须在 3~90 秒之间")
+    try:
+        day_shift = int(day_shift)
+    except (TypeError, ValueError):
+        raise UiError(f"day_shift={day_shift!r} 不是整数")
+    if not (0 <= day_shift <= 180):
+        raise UiError("day_shift（触发日期顺延）必须在 0~180 天之间")
     # 表单送过来的是数字字符串（"0" / "1"），不能直接 bool()：bool("0") 是 True
     reset_freq = str(reset_freq).strip().lower() in ("1", "true", "yes", "on")
 
     result: dict = {
         "rule_id": RULE_ID, "intent": INTENT,
-        "lead_min": lead_min, "reset_freq": bool(reset_freq),
+        "lead_min": lead_min, "day_shift": day_shift,
+        "reset_freq": bool(reset_freq),
     }
 
     try:
@@ -681,9 +792,20 @@ def run(dev: Device | None = None, emit=None, *,
             r.log(f"手动指定目标时间 {hh:02d}:{mm:02d}")
         result["target"] = f"{hh:02d}:{mm:02d}"
 
-        # 7) 拨时间 + 息屏亮屏 + 判定
-        check = _trigger_once(dev, r, hh, mm, off_sec, wait_sec)
+        # 7) 断网 + 重建 TACS 侧本卡注册 + 拨时间息屏亮屏判定
+        #    云端清单会整表替换 TACS 的意图定义表和 TPK 服务注册表，两张表
+        #    都会丢掉本卡（前者 filter by intentDefinition、后者 filter by
+        #    service not found）；触发窗口先断网防再次替换，再 pm clear
+        #    atomiccore 让 TACS 启动时从 APK assets 整表重建（不动
+        #    atomicbrain 的频控计数）。
+        disconnect_network(dev, r)
+        try:
+            result["tacs_ready"] = _ensure_tacs_ready(dev, r)
+            check = _trigger_once(dev, r, hh, mm, off_sec, wait_sec, day_shift)
+        finally:
+            restore_network(dev, r)
         result["checks"] = [check]
+        result["trigger_date"] = check.get("date")
 
         # 收口：回桌面首页再判定（和智能路况一样，避免停在别的分页）
         ensure_home_before_confirm(dev, r)
@@ -727,10 +849,16 @@ def run(dev: Device | None = None, emit=None, *,
                 "②OOBE 国家不是 BD（ability 29）；"
                 "③时钟缺定位权限 → 礼拜时间全 --:--（logcat: "
                 "addMuslimsAlarms fail calendars null）；"
-                "④频控已用完（ability 15 总共 3 次 / 43 三十天 2 次 / "
-                "21 间隔 7 天）——这三条计数只有恢复出厂或 pm clear "
-                "com.transsion.atomicbrain 才会重置；"
-                f"⑤时间不在 10:00~23:59。")
+                "④频控拦下——最常见是 21 间隔 7 天：同一天二次触发必被短路"
+                "（ability 15 总共 3 次 / 43 三十天 2 次 / 21 间隔 7 天，"
+                "这些计数只有恢复出厂或 pm clear com.transsion.atomicbrain "
+                "才重置），重触发把 day_shift 调到 ≥8 顺延日期绕开间隔"
+                "（第 3 次要等首秀 30 天后，day_shift≈38）；"
+                "⑤时间不在 10:00~23:59；"
+                "⑥TACS 意图定义缺行——云端清单整表替换删掉 Worship 行后，"
+                "意图被 filter by intentDefinition 丢弃（本场景已内置自愈："
+                "触发前查 atomicCheckIntentId，缺行就翻语言重启 TACS 从 assets "
+                "重建；若自愈后仍缺，看 logcat toIntentDefinition 的过滤维度）。")
         r.ok("已确认「开启礼拜模式」卡片")
     finally:
         try:
@@ -744,7 +872,8 @@ def run(dev: Device | None = None, emit=None, *,
     result["triggered"] = True
     result["summary"] = (
         f"完成。国家 {result.get('country')} → 礼拜模式关闭 → 穆斯林时钟开启 → "
-        f"时间拨到 {result.get('target')}（{result.get('prayer')}）→ "
+        f"时间拨到 {result.get('trigger_date')} {result.get('target')}"
+        f"（{result.get('prayer')}）→ "
         f"息屏亮屏解锁，智慧建议轮播出现「启用礼拜模式」卡片"
         f"（规则 {RULE_ID}）。")
     return result

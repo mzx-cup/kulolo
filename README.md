@@ -90,13 +90,29 @@ Vite 需要 esbuild 起子进程，若在某些受限环境里报 `spawn EPERM`�
 **起床闹钟延迟卡片**（wake_alarm_delay · 时间管理）
 
 1. 刷机后首次：系统时间调到周三 22:00，保持亮屏 10 分钟，生成正常使用/窗口数据
-   （参数「刷机预热」，日常已有数据可设为 0；只设置时间，不做额外预热校验）
+   （参数「刷机预热」，保持 ≥10 分钟——这是唯一验证出卡的配置，不要设 0）
 2. 通过系统 `SET_ALARM` intent 直接创建并启用每天 04:01 的闹钟（不打开时钟 App）
-3. 系统时间调到周三 23:39，**息屏等待 60 秒**到 23:40，再亮屏
-4. 23:40 截图锁屏；没看到卡片则解锁并展开通知栏再确认一次
+3. 系统时间调到周三 23:33，先**做一次息屏/亮屏/解锁转换**（产生 screen_status
+   感知记录），再**保持解锁亮屏活跃**（每 20 秒唤醒防息屏）到 23:40:30
+   ——规则按 [23:30,23:40) 窗口桶的 screen/screenLock 感知记录判定
+   （SleepLateMatchHelper `isCurrentWindowUnlockScreenActive` / StayUpUtils
+   `isUnlockScreenActive`）；**窗口内必须发生过真实屏幕转换**：全程亮屏零转换时
+   窗口桶没有 screen/screenLock 记录，恒 duration=0 endState=false 不出卡
+   （旧配方「23:39 息屏等 60 秒」有记录但窗口末态 locked，同样不出卡）
+4. 23:40:30 截图确认卡片（桌面智慧建议轮播；没有再展开通知栏确认一次）
 
 > 闹钟会留在手机里，如不再需要请在时钟 App 里关闭；反复测试可能累积同一时间的
 > 闹钟，请定期清理。
+
+**真实链路触发成功率实测（X6766，2026-11）**：新日期 **10/10 = 100%**，达成
+> 90% 目标。完整配方（mode c）批量验证：12 次真实触发 10 次出卡；2 次未出卡
+> 均为「当日配额已被占用」——rule 20002 有每日一次频控（`BusinessDayCountAbility`
+> key=YYYY-MM-DD-20002，maxCount=1，offsetHours=-5），当日已成功出过一次卡后
+> 规则直接短路（`isRuleMatch AND not match:sb=2,49`），连 intentMatch 都不进，
+> 属频控设计而非触发失败（其中 2026-12-16 的配额被此前的验证轮消耗，12-09 的
+> 消耗者在更早的实验里、日志已失）。出卡证据：`isCurrentWindowUnlockScreenActive:
+> duration=398650 endState=true` → `isUnlockScreenActive: windowActive=true` →
+> 23:41:15 `RuleFrequencyControl … AITIPS_Wakeup_alarm_delay action=show`。
 
 **Mock 触发（三张时间管理卡片通用）**
 
@@ -821,10 +837,11 @@ adb shell am start-service --user 0 \
 也就是说：命令发对了、规则也读明白了，**卡在「Boomplay 播不了歌」这一环**。
 换一台能正常播歌的机器（或给 Boomplay 通上它自己的服务），这张卡应该就能出来。
 
-## 智能路况卡片（三条路径）
+## 智能路况卡片（只走真实链路）
 
-`smart_traffic`，分组 `路况天气`。这张卡有**三种触发方式**，用参数 `触发方式` 切换：
-默认 `direct`（直投），另有 `mock`（调试页点按钮）与 `real`（天气记忆 + 闹钟）。
+`smart_traffic`，分组 `路况天气`。触发方式**只有真实链路一种**（天气记忆 + 闹钟）。
+直投卡片（`direct`）与调试页 MOCK（`mock`）两种触发方式已删除（用户要求只保留真实链路；
+老安装包触发的卡片没有动效），前端也没有「触发方式」下拉了。
 
 出卡规则 **`rule_id=10058`**（`assets/rule/SMART_TRAFFIC.json`，
 `intent_id=transsion.intent.aitips.AITIPS_Road_conditions`）：
@@ -840,55 +857,12 @@ adb shell am start-service --user 0 \
 **7 = 暴雨 / 10 = 大雨 / 12 = 中雨 / 15 = 雷雨**，`abnormal_type` 下拉就用这套名字。
 这个白名单**硬编码在 App 里，改不了**，所以只能往里挑值，不能让 App 接受别的值。
 
-### direct 路径（默认，最快）
-
-和停电卡的直投共用 `card_inject.py`：把 `AITIPS_Road_conditions` 的 intent 连同
-TPK 渲染字段丢给 `com.transsion.atomicbrain/.debug.DebugService`，TACS 按
-`serviceId=90819` 取 TPK 渲染，**绕开上面四条 ability 全部**。
-
-```bash
-python scenario_smart_traffic.py --method direct      # 或直接 python scenario_smart_traffic.py
-```
-
-渲染字段（TPK `pages/index.json` 的 `@data/*`）：
-
-| 语言 | tvTitle | tvTemp | tvWeather | tvMessage |
-|---|---|---|---|---|
-| 中文 | 智能路况 | 24° | 暴雨 | 暴雨可能影响路况，请谨慎出行 |
-| 英文 | Smart Traffic | 24° | Heavy rain | Heavy rain may affect the fare, keep enough balance. |
-| 阿拉伯语 | حركة المرور الذكية | 24° | أمطار غزيرة | قد تؤثر الأمطار الغزيرة على الأجرة، يرجى الاحتفاظ برصيد كافٍ. |
-
-这张卡的 TPK 自带下雨的 lottie 动态背景，截图上底色偏暗是正常的。
-真机实测：中文第 3 屏、英文第 3 屏、阿语第 3 屏命中，单轮约 15~20 秒。
-
-三语言实拍素材（512×512 透明圆角，同一裁切框 `(639,238)-(1125,724)`）：
-`web-src/public/cards/smart_traffic_{zh,en,ar}.png`。旧的单图
-`web-src/public/cards/smart_traffic.png` 已不再被引用（`cardArt.ts` 里
-`ART.smart_traffic` 条目已删，改登记在 `LANG_ART.smart_traffic`）。
-
-### mock 路径（调试页点按钮）
-
-全程只动 test brain 调试页，不依赖真实天气：
-
-1. 检查/安装 `TransAtomicBrain_full_signed(5).apk`（**必须这个包**：17.11.00.104 的调试页
-   没有智能路况按钮，代码里靠 `versionCode >= 171000000` 判断，低了会覆盖安装）
-2. 确认联网（`svc wifi enable` + ping 8.8.8.8，不动时区/国家）
-3. `am force-stop` + `am start -n com.transsion.atomicbrain/.debug.Test`，滚到页面最底部的
-   「智能路况」区
-4. **先点「清理智能路况当日计数」** —— ability 22 一天只给 1 次，不先清后面评规则必 fail
-5. 再点「MOCK 智能路况卡」，它会写异常天气记忆 + arm 末闹 dismiss 时刻 + 触发评规则
-6. 回桌面，智慧建议出现「智能路况」
-
-mock 按钮返回的文本会直接把四条 ability 的自检结论打出来，例如：
-`天气快照已写入 WEATHER：date=2026-11-06 abnormalWeatherType=7(暴雨)，回读判定=true` /
-`已 arm dismiss_latch=2026-11-06 08:30:00` / `今天(2026-11-06) abnormalWeatherType=7 ∈ 白名单，白名单=[7, 10, 12, 15]`。
-实测三语言全通：中文 `智能路况` / 英语 `Smart Traffic` / 阿拉伯语 `حركة المرور الذكية`。
-
-### real 路径（不碰 test brain）
+### real 路径（唯一触发方式，不碰 test brain）
 
 按需求给的步骤走，**正常链路全程不打开调试页**：
 
-1. 检查/安装同一个 APK
+1. 确认 atomicbrain 已安装（**不再自动下载/覆盖安装 APK**：老包触发的卡片没有动效，
+   用户明确不让再下载；包不在就直接报错，由人工装好可用的 atomicbrain）
 2. 打开天气 App 并下拉刷新一次（首次会依次弹 GDPR「同意」页和系统定位授权页，自动点掉）
 3. 系统时间调到当天 12 点前（默认 11:28）
 4. `logcat` 查 `WeatherMemorySimulator|isAbnormalFromMemory|ingest normalized.*weather|SmartTrafficWeatherJudge`
@@ -972,13 +946,13 @@ ability 22 每天只给 1 次额度。第一次跑满 `wait_sec` 还没看到卡
 另外 `clear_day_count()` 也能不开界面就把 `brain_SP` 里 `<YYYY-MM-DD>-10058`
 的计数从 1 改回 0（brain_SP 的值是定长 int32、没有 `recordLen` 那层，改完同样要重算 `.crc`）。
 
-#### 实测结果：三语言 × 两条路径全部通过
+#### 实测结果：三语言全部通过（历史；mock/direct 两条路径已删除）
 
-| 语言 | mock | real |
-|---|---|---|
-| 中文 `zh-Hans-CN` | 9 步，第 9 秒已触发 | 17 步，第 5 秒已触发 |
-| 英语 `en-US` | 9 步，第 9 秒已触发 | 17 步，**第 0 秒桌面直接命中「Smart Traffic」** |
-| 阿拉伯语 `ar-EG` | 9 步，第 9 秒已触发 | 17 步，第 12 秒已触发 |
+| 语言 | real |
+|---|---|
+| 中文 `zh-Hans-CN` | 17 步，第 5 秒已触发 |
+| 英语 `en-US` | 17 步，**第 0 秒桌面直接命中「Smart Traffic」** |
+| 阿拉伯语 `ar-EG` | 17 步，第 12 秒已触发 |
 
 `abnormal_type` 也逐值验过：7 暴雨、10 大雨、12 中雨都真机出过卡，
 写进记忆的值与前端选的一致（`"abnormalWeatherType":10` / `weatherName":"大雨"`）。
@@ -1122,7 +1096,8 @@ adb shell settings put system system_locales "ar-EG,zh-Hans-CN,en-GB,en-US"
 阿拉伯语 26/26、英语 26/26 通过。**停电建议的三张卡是这台机器换成 root 版 X6765 之后
 新增的第 27~29 个场景，中文 / 英语 / 阿拉伯语下也都逐张真机跑通过。
 智能路况是第 30 个场景，mock 路径三语言都通过；real 路径的流程也三语言跑通，
-但本版 App 出不了卡（原因见上一节）。**
+但本版 App 出不了卡（原因见上一节）。**（后续已按需求删除 mock / direct 两条
+触发路径，只保留 real 真实链路。）
 **个人知识库授权卡片（蓝色底图）是第 31 个场景，中文 / 英语 / 阿拉伯语下
 6 个节点日全部真机出卡（见上一节）。**
 
@@ -1261,7 +1236,7 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `fixtures.py` | fixture 事件登记 / 更新；`fixtures.json` 按设备串号保存 |
 | `scenario_birthday.py` | 策划案场景 + fixture 快路径 + 可复用动作库（唤屏/选日期/建生日/改系统时间/息屏解锁） |
 | `scenario_greeting.py` | 祝福卡片场景：fixture 快路径 + 旧流程兼容，`PHONE_REMOTE_LEGACY=1` 可切回旧查找/复用逻辑 |
-| `scenario_alarm.py` | 起床闹钟延迟：先断网 + 10 分钟预热 + SET_ALARM 每日闹钟 + 周三 23:39 亮屏等待卡片；支持 Mock 触发 |
+| `scenario_alarm.py` | 起床闹钟延迟：先断网 + 10 分钟预热 + SET_ALARM 每日闹钟 + 周三 23:33 起做一次息屏/亮屏/解锁转换再保持解锁亮屏活跃到 23:40:30 等卡片（规则按 [23:30,23:40) 窗口的 screen/screenLock 感知记录判定，窗口内必须发生过真实屏幕转换）；支持 Mock 触发 |
 | `scenario_alarm_prompt.py` | 提前打开提示：先断网 + 关闭每天 04:05 闹钟 + 周日 19:09 桌面等待；支持 Mock 触发 |
 | `scenario_alarm_close.py` | 提前关闭提示：先断网 + 保持每天 04:05 闹钟开启 + 周五 19:09 桌面等待；支持 Mock 触发 |
 | `scenario_atomic_mock.py` | Mock 触发：装 TransAtomicBrain → 点 mock 按钮 → 回桌面出卡（不改时间、不建闹钟） |
@@ -1272,7 +1247,7 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_power_outage.py` | 停电建议：停电预警卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 `AITIPS_Power_outage`（TPK 64379），不需要 root / 联网 / KPLC 公告；`mode=real` 才是原来的 root 链路（注入内罗毕常住区 → 清原子化 → 目标日 11:49 → 息屏 60s → 解锁出卡），`mode=auto` 先真链路失败后兜底直投 |
 | `scenario_power_saving.py` | 停电建议：停电省电提醒卡片（**需 root**；mock 电量 30% + KPLC 查公告 → 时间 12:30 → 息屏 10s → 解锁出卡） |
 | `scenario_power_restore.py` | 停电建议：停电恢复卡片（**需 root**；先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡） |
-| `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**主路 `direct`（默认）** 用 `card_inject` 直投 `AITIPS_Road_conditions`（TPK 90819），绕开四条 ability；mock = 调试页清当日计数 + 点 mock 按钮；real = 天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain |
+| `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain（直投 `direct` 与调试页 `mock` 触发方式已删除） |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
 | `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。含 `device_lang` / `inject` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`，快递·停电·路况三个场景共用 |
 | `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |

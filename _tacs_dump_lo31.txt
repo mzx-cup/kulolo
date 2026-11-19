@@ -1,0 +1,655 @@
+======================================================================
+METHOD: Lij0;-><clinit>()V
+      0 const-string               v0, "content://com.transsion.atomic.client.channel.provider"
+      1 invoke-static              v0, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+      2 move-result-object         v0
+      3 sput-object                v0, Lij0;->a Landroid/net/Uri;
+      4 return-void                
+======================================================================
+METHOD: Lij0;->a(Landroid/content/Context; Ljava/lang/String;)Ljava/lang/String;
+      0 move-object/from16         v1, v17
+      1 sget-object                v0, Lij0;->b Ljava/util/LinkedHashMap;
+      2 const/4                    v2, 4
+      3 const/4                    v3, 0
+      4 if-nez                     v0, +1f2h
+      5 const-string               v4, "initMockData error: "
+      6 const-string               v5, "initMockData error: "
+      7 const-string               v6, "initMockData mockCountryCode="
+      8 const-string               v7, "METHOD_GET_MOCK_DATA"
+      9 monitor-enter              v7
+     10 sget-object                v0, Lij0;->b Ljava/util/LinkedHashMap;
+     11 if-eqz                     v0, +005h
+     12 monitor-exit               v7
+     13 goto/16                    +1e2h
+     14 new-instance               v0, Ljava/util/LinkedHashMap;
+     15 invoke-direct              v0, Ljava/util/LinkedHashMap;-><init>()V
+     16 sput-object                v0, Lij0;->b Ljava/util/LinkedHashMap;
+     17 const/4                    v8, 0
+     18 invoke-virtual/range       v16, Landroid/content/Context;->getPackageManager()Landroid/content/pm/PackageManager;
+     19 move-result-object         v0
+     20 const-string               v9, "com.transsion.atomic.client.channel.provider"
+     21 invoke-virtual             v0, v9, v8, Landroid/content/pm/PackageManager;->resolveContentProvider(Ljava/lang/String; I)Landroid/content/pm/ProviderInfo;
+     22 move-result-object         v0
+     23 if-eqz                     v0, +00fh
+     24 iget-object                v0, v0, Landroid/content/pm/ProviderInfo;->packageName Ljava/lang/String;
+     25 if-eqz                     v0, +00bh
+     26 move-object/from16         v9, v16
+     27 invoke-static              v9, v0, Lg80;->b(Landroid/content/Context; Ljava/lang/String;)Z
+     28 move-result                v8
+     29 goto                       +20h
+     30 move-exception             v0
+     31 goto                       +7h
+     32 move-object/from16         v9, v16
+     33 goto                       +1bh
+     34 move-exception             v0
+     35 move-object/from16         v9, v16
+     36 const-string               v10, "MockUtils"
+     37 invoke-virtual             v0, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+     38 move-result-object         v0
+     39 new-instance               v11, Ljava/lang/StringBuilder;
+     40 const-string               v12, "isProviderValid error: "
+     41 invoke-direct              v11, v12, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+     42 invoke-virtual             v11, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     43 invoke-virtual             v11, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     44 move-result-object         v0
+     45 invoke-static              v10, v0, v3, v2, v3, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     46 if-nez                     v8, +00dh
+     47 const-string               v0, "MockUtils"
+     48 const-string               v5, "initMockData isProviderValid=false"
+     49 invoke-static              v0, v5, v3, v2, v3, Lcom/transsion/atomiccore/common/log/LogUtils;->w$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     50 goto                       -4ah
+     51 move-exception             v0
+     52 goto/16                    +171h
+     53 invoke-virtual             v9, Landroid/content/Context;->getContentResolver()Landroid/content/ContentResolver;
+     54 move-result-object         v0
+     55 if-eqz                     v0, +00ah
+     56 sget-object                v8, Lij0;->a Landroid/net/Uri;
+     57 invoke-virtual             v0, v8, Landroid/content/ContentResolver;->acquireUnstableContentProviderClient(Landroid/net/Uri;)Landroid/content/ContentProviderClient;
+     58 move-result-object         v0
+     59 move-object                v8, v0
+     60 goto                       +2h
+     61 move-object                v8, v3
+     62 if-eqz                     v8, +15eh
+     63 const-string               v0, "METHOD_GET_MOCK_DATA"
+     64 invoke-virtual             v8, v0, v3, v3, Landroid/content/ContentProviderClient;->call(Ljava/lang/String; Ljava/lang/String; Landroid/os/Bundle;)Landroid/os/Bundle;
+     65 move-result-object         v0
+     66 if-eqz                     v0, +010h
+     67 const-string               v9, "KEY_MOCK_COUNTRY_CODE"
+     68 const-string               v10, ""
+     69 invoke-virtual             v0, v9, v10, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     70 move-result-object         v9
+     71 if-nez                     v9, +008h
+     72 goto                       +4h
+     73 move-exception             v0
+     74 goto/16                    +114h
+     75 const-string               v9, ""
+     76 if-eqz                     v0, +00ch
+     77 const-string               v10, "KEY_MOCK_BRAND"
+     78 const-string               v11, ""
+     79 invoke-virtual             v0, v10, v11, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     80 move-result-object         v10
+     81 if-nez                     v10, +004h
+     82 const-string               v10, ""
+     83 if-eqz                     v0, +00ch
+     84 const-string               v11, "KEY_MOCK_MODEL"
+     85 const-string               v12, ""
+     86 invoke-virtual             v0, v11, v12, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     87 move-result-object         v11
+     88 if-nez                     v11, +004h
+     89 const-string               v11, ""
+     90 if-eqz                     v0, +00ch
+     91 const-string               v12, "KEY_MOCK_PRODUCT"
+     92 const-string               v13, ""
+     93 invoke-virtual             v0, v12, v13, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     94 move-result-object         v12
+     95 if-nez                     v12, +004h
+     96 const-string               v12, ""
+     97 if-eqz                     v0, +00ch
+     98 const-string               v13, "KEY_MOCK_DISPLAY"
+     99 const-string               v14, ""
+    100 invoke-virtual             v0, v13, v14, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    101 move-result-object         v13
+    102 if-nez                     v13, +004h
+    103 const-string               v13, ""
+    104 if-eqz                     v0, +00ch
+    105 const-string               v14, "KEY_MOCK_OS_VERSION"
+    106 const-string               v15, ""
+    107 invoke-virtual             v0, v14, v15, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    108 move-result-object         v14
+    109 if-nez                     v14, +004h
+    110 const-string               v14, ""
+    111 if-eqz                     v0, +00ch
+    112 const-string               v15, "KEY_MOCK_ANDROID_VERSION"
+    113 const-string               v2, ""
+    114 invoke-virtual             v0, v15, v2, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    115 move-result-object         v2
+    116 if-nez                     v2, +004h
+    117 const-string               v2, ""
+    118 if-eqz                     v0, +00ch
+    119 const-string               v15, "KEY_MOCK_DEVICE_TYPE"
+    120 const-string               v3, ""
+    121 invoke-virtual             v0, v15, v3, Landroid/os/BaseBundle;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    122 move-result-object         v0
+    123 if-nez                     v0, +004h
+    124 const-string               v0, ""
+    125 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    126 if-eqz                     v3, +00ah
+    127 const-string               v15, "KEY_MOCK_COUNTRY_CODE"
+    128 invoke-interface           v3, v15, v9, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    129 move-result-object         v3
+    130 check-cast                 v3, Ljava/lang/String;
+    131 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    132 if-eqz                     v3, +00ah
+    133 const-string               v15, "KEY_MOCK_BRAND"
+    134 invoke-interface           v3, v15, v10, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    135 move-result-object         v3
+    136 check-cast                 v3, Ljava/lang/String;
+    137 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    138 if-eqz                     v3, +00ah
+    139 const-string               v15, "KEY_MOCK_MODEL"
+    140 invoke-interface           v3, v15, v11, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    141 move-result-object         v3
+    142 check-cast                 v3, Ljava/lang/String;
+    143 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    144 if-eqz                     v3, +00ah
+    145 const-string               v15, "KEY_MOCK_PRODUCT"
+    146 invoke-interface           v3, v15, v12, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    147 move-result-object         v3
+    148 check-cast                 v3, Ljava/lang/String;
+    149 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    150 if-eqz                     v3, +00ah
+    151 const-string               v15, "KEY_MOCK_DISPLAY"
+    152 invoke-interface           v3, v15, v13, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    153 move-result-object         v3
+    154 check-cast                 v3, Ljava/lang/String;
+    155 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    156 if-eqz                     v3, +00ah
+    157 const-string               v15, "KEY_MOCK_OS_VERSION"
+    158 invoke-interface           v3, v15, v14, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    159 move-result-object         v3
+    160 check-cast                 v3, Ljava/lang/String;
+    161 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    162 if-eqz                     v3, +00ah
+    163 const-string               v15, "KEY_MOCK_ANDROID_VERSION"
+    164 invoke-interface           v3, v15, v2, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    165 move-result-object         v3
+    166 check-cast                 v3, Ljava/lang/String;
+    167 sget-object                v3, Lij0;->b Ljava/util/LinkedHashMap;
+    168 if-eqz                     v3, +00ah
+    169 const-string               v15, "KEY_MOCK_DEVICE_TYPE"
+    170 invoke-interface           v3, v15, v0, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    171 move-result-object         v3
+    172 check-cast                 v3, Ljava/lang/String;
+    173 const-string               v3, "MockUtils"
+    174 new-instance               v15, Ljava/lang/StringBuilder;
+    175 invoke-direct              v15, v6, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    176 invoke-virtual             v15, v9, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    177 const-string               v6, ", mockBrand="
+    178 invoke-virtual             v15, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    179 invoke-virtual             v15, v10, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    180 const-string               v6, ", mockModel="
+    181 invoke-virtual             v15, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    182 invoke-virtual             v15, v11, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    183 const-string               v6, ", mockProduct="
+    184 invoke-virtual             v15, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    185 invoke-virtual             v15, v12, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    186 const-string               v6, ", mockDisplay="
+    187 invoke-virtual             v15, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    188 invoke-virtual             v15, v13, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    189 const-string               v6, ", mockOsVersion="
+    190 invoke-virtual             v15, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    191 invoke-virtual             v15, v14, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    192 const-string               v6, ", mockAndroidVersion="
+    193 invoke-virtual             v15, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    194 invoke-virtual             v15, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    195 const-string               v2, ", mockDeviceType="
+    196 invoke-virtual             v15, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    197 invoke-virtual             v15, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    198 invoke-virtual             v15, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    199 move-result-object         v0
+    200 const/4                    v2, 4
+    201 const/4                    v6, 0
+    202 invoke-static              v3, v0, v6, v2, v6, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    203 sget-object                v0, Lkl1;->a Lkl1;
+    204 goto                       +5h
+    205 invoke-static              v0, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    206 move-result-object         v0
+    207 invoke-static              v0, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    208 move-result-object         v2
+    209 if-eqz                     v2, +01dh
+    210 const-string               v3, "MockUtils"
+    211 invoke-virtual             v2, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+    212 move-result-object         v2
+    213 new-instance               v6, Ljava/lang/StringBuilder;
+    214 invoke-direct              v6, v5, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    215 invoke-virtual             v6, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    216 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    217 move-result-object         v2
+    218 const/4                    v5, 4
+    219 const/4                    v6, 0
+    220 invoke-static              v3, v2, v6, v5, v6, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    221 goto                       +4h
+    222 move-exception             v0
+    223 move-object                v2, v0
+    224 goto                       +ah
+    225 invoke-static              v0, Ld11;->a(Ljava/lang/Object;)Ld11;
+    226 move-result-object         v0
+    227 const/4                    v6, 0
+    228 invoke-static              v8, v6, Lzq1;->r(Ljava/lang/AutoCloseable; Ljava/lang/Throwable;)V
+    229 goto                       +dh
+    230 throw                      v2
+    231 move-exception             v0
+    232 invoke-static              v8, v2, Lzq1;->r(Ljava/lang/AutoCloseable; Ljava/lang/Throwable;)V
+    233 throw                      v0
+    234 const/4                    v0, 0
+    235 goto                       +5h
+    236 invoke-static              v0, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    237 move-result-object         v0
+    238 invoke-static              v0, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    239 move-result-object         v0
+    240 if-eqz                     v0, -1c5h
+    241 const-string               v2, "MockUtils"
+    242 invoke-virtual             v0, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+    243 move-result-object         v0
+    244 new-instance               v3, Ljava/lang/StringBuilder;
+    245 invoke-direct              v3, v4, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    246 invoke-virtual             v3, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    247 invoke-virtual             v3, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    248 move-result-object         v0
+    249 const/4                    v5, 4
+    250 const/4                    v6, 0
+    251 invoke-static              v2, v0, v6, v5, v6, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    252 goto/16                    -1deh
+    253 move-exception             v0
+    254 monitor-exit               v7
+    255 throw                      v0
+    256 sget-object                v0, Lij0;->b Ljava/util/LinkedHashMap;
+    257 if-eqz                     v0, +00ah
+    258 invoke-virtual             v0, v1, Ljava/util/LinkedHashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    259 move-result-object         v0
+    260 check-cast                 v0, Ljava/lang/String;
+    261 if-nez                     v0, +004h
+    262 const-string               v0, ""
+    263 invoke-static              v0, Lw91;->I0(Ljava/lang/CharSequence;)Z
+    264 move-result                v2
+    265 if-nez                     v2, +011h
+    266 const-string               v2, "MockUtils"
+    267 const-string               v3, "getMockData "
+    268 const-string               v4, "="
+    269 invoke-static              v3, v1, v4, v0, Lw71;->j(Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    270 move-result-object         v1
+    271 const/4                    v5, 4
+    272 const/4                    v6, 0
+    273 invoke-static              v2, v1, v6, v5, v6, Lcom/transsion/atomiccore/common/log/LogUtils;->w$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    274 return-object              v0
+======================================================================
+METHOD: Lo31;->a(Ljava/lang/String;)Lfr0;
+      0 const-string               v0, "getDataAndActionsObject pkgPath="
+      1 invoke-virtual             v0, v5, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+      2 move-result-object         v0
+      3 const-string               v1, "SdCardTpkDownloader"
+      4 const/4                    v2, 0
+      5 const/4                    v3, 4
+      6 invoke-static              v1, v0, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+      7 const-string               v0, "pages/index.json"
+      8 invoke-static              v5, v0, Lo31;->b(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+      9 move-result-object         v5
+     10 if-nez                     v5, +004h
+     11 const-string               v5, ""
+     12 const-string               v0, "getDataAndActionsObject index.json="
+     13 invoke-virtual             v0, v5, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+     14 move-result-object         v0
+     15 invoke-static              v1, v0, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     16 new-instance               v0, Lorg/json/JSONObject;
+     17 invoke-direct              v0, v5, Lorg/json/JSONObject;-><init>(Ljava/lang/String;)V
+     18 const-string               v4, "data"
+     19 invoke-virtual             v0, v4, Lorg/json/JSONObject;->optJSONObject(Ljava/lang/String;)Lorg/json/JSONObject;
+     20 move-result-object         v0
+     21 new-instance               v4, Lorg/json/JSONObject;
+     22 invoke-direct              v4, v5, Lorg/json/JSONObject;-><init>(Ljava/lang/String;)V
+     23 const-string               v5, "actions"
+     24 invoke-virtual             v4, v5, Lorg/json/JSONObject;->optJSONObject(Ljava/lang/String;)Lorg/json/JSONObject;
+     25 move-result-object         v5
+     26 new-instance               v4, Lfr0;
+     27 invoke-direct              v4, v0, v5, Lfr0;-><init>(Ljava/lang/Object; Ljava/lang/Object;)V
+     28 goto                       +6h
+     29 move-exception             v5
+     30 invoke-static              v5, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+     31 move-result-object         v4
+     32 invoke-static              v4, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+     33 move-result-object         v5
+     34 if-eqz                     v5, +00fh
+     35 invoke-virtual             v5, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+     36 move-result-object         v5
+     37 const-string               v0, "getDataAndActionsObject error: "
+     38 invoke-static              v0, v5, Lw71;->h(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     39 move-result-object         v5
+     40 invoke-static              v1, v5, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     41 instance-of                v5, v4, Lc11;
+     42 if-eqz                     v5, +003h
+     43 move-object                v4, v2
+     44 check-cast                 v4, Lfr0;
+     45 new-instance               v5, Ljava/lang/StringBuilder;
+     46 const-string               v0, "getDataAndActionsObject "
+     47 invoke-direct              v5, v0, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+     48 invoke-virtual             v5, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+     49 invoke-virtual             v5, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     50 move-result-object         v5
+     51 invoke-static              v1, v5, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     52 return-object              v4
+======================================================================
+METHOD: Lo31;->b(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+      0 new-instance               v0, Ljava/lang/StringBuilder;
+      1 const-string               v1, "getJsonStringFromTpk pkgPath="
+      2 invoke-direct              v0, v1, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+      3 invoke-virtual             v0, v8, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      4 const-string               v1, ", targetFileName="
+      5 invoke-virtual             v0, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      6 invoke-virtual             v0, v9, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      7 const-string               v1, "}"
+      8 invoke-virtual             v0, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      9 invoke-virtual             v0, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     10 move-result-object         v0
+     11 const-string               v1, "SdCardTpkDownloader"
+     12 const/4                    v2, 0
+     13 const/4                    v3, 4
+     14 invoke-static              v1, v0, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     15 new-instance               v0, Ljava/io/FileInputStream;
+     16 new-instance               v4, Ljava/io/File;
+     17 invoke-direct              v4, v8, Ljava/io/File;-><init>(Ljava/lang/String;)V
+     18 invoke-direct              v0, v4, Ljava/io/FileInputStream;-><init>(Ljava/io/File;)V
+     19 new-instance               v8, Ljava/util/zip/ZipInputStream;
+     20 new-instance               v4, Ljava/io/BufferedInputStream;
+     21 invoke-direct              v4, v0, Ljava/io/BufferedInputStream;-><init>(Ljava/io/InputStream;)V
+     22 invoke-direct              v8, v4, Ljava/util/zip/ZipInputStream;-><init>(Ljava/io/InputStream;)V
+     23 invoke-virtual             v8, Ljava/util/zip/ZipInputStream;->getNextEntry()Ljava/util/zip/ZipEntry;
+     24 move-result-object         v4
+     25 if-eqz                     v4, +04dh
+     26 invoke-virtual             v4, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;
+     27 move-result-object         v5
+     28 new-instance               v6, Ljava/lang/StringBuilder;
+     29 invoke-direct              v6, Ljava/lang/StringBuilder;-><init>()V
+     30 const-string               v7, "getJsonStringFromTpk entry: "
+     31 invoke-virtual             v6, v7, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     32 invoke-virtual             v6, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     33 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     34 move-result-object         v5
+     35 invoke-static              v1, v5, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     36 invoke-virtual             v4, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;
+     37 move-result-object         v4
+     38 invoke-static              v4, v9, Lh80;->k(Ljava/lang/Object; Ljava/lang/Object;)Z
+     39 move-result                v4
+     40 if-eqz                     v4, +027h
+     41 const/16                   v9, 1024
+     42 new-array                  v9, v9, [B
+     43 new-instance               v4, Ljava/io/ByteArrayOutputStream;
+     44 invoke-direct              v4, Ljava/io/ByteArrayOutputStream;-><init>()V
+     45 invoke-virtual             v8, v9, Ljava/io/InputStream;->read([B)I
+     46 move-result                v5
+     47 if-lez                     v5, +009h
+     48 const/4                    v6, 0
+     49 invoke-virtual             v4, v9, v6, v5, Ljava/io/ByteArrayOutputStream;->write([B I I)V
+     50 goto                       -ah
+     51 move-exception             v9
+     52 goto                       +1dh
+     53 invoke-virtual             v4, Ljava/io/ByteArrayOutputStream;->toString()Ljava/lang/String;
+     54 move-result-object         v9
+     55 invoke-virtual             v8, Ljava/util/zip/ZipInputStream;->close()V
+     56 invoke-virtual             v0, Ljava/io/FileInputStream;->close()V
+     57 return-object              v9
+     58 move-exception             v8
+     59 goto                       +1ch
+     60 move-exception             v8
+     61 goto                       +14h
+     62 invoke-virtual             v8, Ljava/util/zip/ZipInputStream;->closeEntry()V
+     63 goto                       -50h
+     64 invoke-virtual             v8, Ljava/util/zip/ZipInputStream;->close()V
+     65 invoke-virtual             v0, Ljava/io/FileInputStream;->close()V
+     66 sget-object                v8, Lkl1;->a Lkl1;
+     67 goto                       +11h
+     68 throw                      v9
+     69 move-exception             v4
+     70 invoke-static              v8, v9, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+     71 throw                      v4
+     72 throw                      v8
+     73 move-exception             v9
+     74 invoke-static              v0, v8, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+     75 throw                      v9
+     76 invoke-static              v8, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+     77 move-result-object         v8
+     78 invoke-static              v8, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+     79 move-result-object         v8
+     80 if-eqz                     v8, +00fh
+     81 invoke-virtual             v8, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+     82 move-result-object         v8
+     83 const-string               v9, "getJsonStringFromTpk error: "
+     84 invoke-static              v9, v8, Lw71;->h(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     85 move-result-object         v8
+     86 invoke-static              v1, v8, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     87 return-object              v2
+======================================================================
+METHOD: Lo31;->c(Ljava/lang/String;)Lde1;
+      0 const-string               v0, "config.json"
+      1 invoke-static              v4, v0, Lo31;->b(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+      2 move-result-object         v4
+      3 const-string               v0, "getParseTpkConfig config.json="
+      4 invoke-static              v0, v4, Lw71;->h(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+      5 move-result-object         v0
+      6 const/4                    v1, 4
+      7 const-string               v2, "SdCardTpkDownloader"
+      8 const/4                    v3, 0
+      9 invoke-static              v2, v0, v3, v1, v3, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     10 if-eqz                     v4, +007h
+     11 invoke-static              v4, Lfe1;->a(Ljava/lang/String;)Lde1;
+     12 move-result-object         v4
+     13 return-object              v4
+     14 return-object              v3
+======================================================================
+METHOD: Lo31;->d(Landroid/content/Context; D J Ljava/lang/String; Lde1;)Ljava/lang/String;
+      0 move-object/from16         v0, v31
+      1 new-instance               v1, Ljava/lang/StringBuilder;
+      2 const-string               v2, "updatePackageAndIntentDefinitionInfo config="
+      3 invoke-direct              v1, v2, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+      4 move-object/from16         v2, v37
+      5 invoke-virtual             v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+      6 invoke-virtual             v1, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+      7 move-result-object         v1
+      8 const-string               v3, "SdCardTpkDownloader"
+      9 const/4                    v4, 0
+     10 const/4                    v5, 4
+     11 invoke-static              v3, v1, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     12 new-instance               v6, Lpe1;
+     13 invoke-virtual             v2, Lde1;->c()Lde1$b;
+     14 move-result-object         v1
+     15 const-string               v7, ""
+     16 if-eqz                     v1, +00ch
+     17 invoke-virtual             v1, Lde1$b;->d()Ljava/lang/String;
+     18 move-result-object         v1
+     19 if-nez                     v1, +003h
+     20 goto                       +4h
+     21 move-object/from16         v16, v1
+     22 goto                       +3h
+     23 move-object/from16         v16, v7
+     24 invoke-virtual             v2, Lde1;->a()Lde1$a;
+     25 move-result-object         v1
+     26 const-wide/16              v8, 0
+     27 if-eqz                     v1, +00dh
+     28 invoke-virtual             v1, Lde1$a;->b()Ljava/lang/Long;
+     29 move-result-object         v1
+     30 if-eqz                     v1, +007h
+     31 invoke-virtual             v1, Ljava/lang/Long;->longValue()J
+     32 move-result-wide           v10
+     33 goto                       +2h
+     34 move-wide                  v10, v8
+     35 invoke-virtual             v2, Lde1;->c()Lde1$b;
+     36 move-result-object         v1
+     37 if-eqz                     v1, +00ch
+     38 invoke-virtual             v1, Lde1$b;->c()Ljava/lang/String;
+     39 move-result-object         v1
+     40 if-nez                     v1, +003h
+     41 goto                       +4h
+     42 move-object/from16         v17, v1
+     43 goto                       +3h
+     44 move-object/from16         v17, v7
+     45 invoke-virtual             v2, Lde1;->c()Lde1$b;
+     46 move-result-object         v1
+     47 if-eqz                     v1, +00ch
+     48 invoke-virtual             v1, Lde1$b;->f()Ljava/lang/Long;
+     49 move-result-object         v1
+     50 if-eqz                     v1, +006h
+     51 invoke-virtual             v1, Ljava/lang/Long;->longValue()J
+     52 move-result-wide           v8
+     53 move-wide                  v12, v8
+     54 invoke-virtual             v2, Lde1;->d()Lde1$c;
+     55 move-result-object         v1
+     56 if-eqz                     v1, +011h
+     57 invoke-virtual             v1, Lde1$c;->a()Ljava/util/List;
+     58 move-result-object         v1
+     59 if-eqz                     v1, +00bh
+     60 check-cast                 v1, Ljava/lang/Iterable;
+     61 invoke-static              v1, Lbh;->n0(Ljava/lang/Iterable;)Ljava/util/ArrayList;
+     62 move-result-object         v1
+     63 move-object/from16         v24, v1
+     64 goto                       +4h
+     65 sget-object                v1, Lmu;->b Lmu;
+     66 goto                       -5h
+     67 invoke-virtual             v2, Lde1;->a()Lde1$a;
+     68 move-result-object         v1
+     69 if-eqz                     v1, +012h
+     70 invoke-virtual             v1, Lde1$a;->d()Lde1$a$a;
+     71 move-result-object         v1
+     72 if-eqz                     v1, +00ch
+     73 invoke-virtual             v1, Lde1$a$a;->c()Ljava/lang/String;
+     74 move-result-object         v1
+     75 if-nez                     v1, +003h
+     76 goto                       +4h
+     77 move-object/from16         v20, v1
+     78 goto                       +3h
+     79 move-object/from16         v20, v7
+     80 const-string               v23, ""
+     81 const/4                    v9, -1
+     82 const/4                    v7, 1
+     83 const/4                    v8, -1
+     84 const-wide/16              v14, -1
+     85 const-string               v18, ""
+     86 const-string               v19, ""
+     87 const-string               v22, ""
+     88 move-object/from16         v21, v36
+     89 invoke-direct/range        v6 ... v24, Lpe1;-><init>(I I I J J J Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/util/List;)V
+     90 move-object/from16         v1, v16
+     91 move-object/from16         v2, v24
+     92 invoke-static/range        v36, Lo31;->a(Ljava/lang/String;)Lfr0;
+     93 move-result-object         v7
+     94 if-eqz                     v7, +007h
+     95 iget-object                v8, v7, Lfr0;->b Ljava/lang/Object;
+     96 check-cast                 v8, Lorg/json/JSONObject;
+     97 goto                       +2h
+     98 move-object                v8, v4
+     99 if-eqz                     v7, +007h
+    100 iget-object                v7, v7, Lfr0;->c Ljava/lang/Object;
+    101 check-cast                 v7, Lorg/json/JSONObject;
+    102 goto                       +2h
+    103 move-object                v7, v4
+    104 const/4                    v9, 3
+    105 if-eqz                     v8, +0bdh
+    106 if-eqz                     v7, +0bbh
+    107 const/4                    v12, 0
+    108 invoke-interface           v2, v12, Ljava/util/List;->get(I)Ljava/lang/Object;
+    109 move-result-object         v13
+    110 check-cast                 v13, Ljava/lang/String;
+    111 invoke-static              v13, v8, v7, v10, v11, Lu11;->k(Ljava/lang/String; Lorg/json/JSONObject; Lorg/json/JSONObject; J)Ljava/lang/String;
+    112 move-result-object         v7
+    113 const-string               v8, "updatePackageAndIntentDefinitionInfo intentData="
+    114 invoke-virtual             v8, v7, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    115 move-result-object         v8
+    116 invoke-static              v3, v8, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    117 invoke-virtual             v0, v3, v12, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String; I)Landroid/content/SharedPreferences;
+    118 move-result-object         v8
+    119 invoke-virtual             v8, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    120 invoke-interface           v8, Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+    121 move-result-object         v8
+    122 const-string               v10, "SP_KEY_INTENT_DATA"
+    123 invoke-interface           v8, v10, v7, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String; Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+    124 invoke-interface           v8, Landroid/content/SharedPreferences$Editor;->commit()Z
+    125 new-instance               v8, Ljava/lang/StringBuilder;
+    126 const-string               v10, "updatePackageAndIntentDefinitionInfo tpkPackageInfo="
+    127 invoke-direct              v8, v10, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    128 invoke-virtual             v8, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    129 invoke-virtual             v8, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    130 move-result-object         v8
+    131 invoke-static              v3, v8, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    132 sget-object                v8, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->k Lws;
+    133 invoke-virtual             v8, v0, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    134 move-result-object         v10
+    135 invoke-virtual             v10, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->s()Lte1;
+    136 move-result-object         v10
+    137 invoke-virtual             v10, v6, Lte1;->a(Lpe1;)V
+    138 new-instance               v13, Ll70;
+    139 invoke-interface           v2, v12, Ljava/util/List;->get(I)Ljava/lang/Object;
+    140 move-result-object         v6
+    141 move-object                v14, v6
+    142 check-cast                 v14, Ljava/lang/String;
+    143 const-wide/16              v27, 0
+    144 const-wide/16              v29, -1
+    145 const/16                   v19, -1
+    146 const-wide/16              v20, -1
+    147 const/16                   v22, 0
+    148 const/16                   v23, 0
+    149 const/16                   v24, 0
+    150 const/16                   v25, 0
+    151 const-string               v26, ""
+    152 move-wide/from16           v15, v32
+    153 move-wide/from16           v17, v34
+    154 invoke-direct/range        v13 ... v30, Ll70;-><init>(Ljava/lang/String; D J I J Ljava/lang/String; Ljava/lang/String; I I Ljava/lang/String; J J)V
+    155 new-instance               v6, Ljava/lang/StringBuilder;
+    156 const-string               v10, "updatePackageAndIntentDefinitionInfo intentDefinitionInfo="
+    157 invoke-direct              v6, v10, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    158 invoke-virtual             v6, v13, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    159 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    160 move-result-object         v6
+    161 invoke-static              v3, v6, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    162 invoke-virtual             v8, v0, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    163 move-result-object         v6
+    164 invoke-virtual             v6, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->q()Lm70;
+    165 move-result-object         v6
+    166 invoke-static              v13, Lel1;->O(Ljava/lang/Object;)Ljava/util/List;
+    167 move-result-object         v8
+    168 invoke-virtual             v6, v8, Lm70;->a(Ljava/util/List;)V
+    169 new-instance               v6, Ljava/lang/StringBuilder;
+    170 const-string               v8, "添加调试TPK完成,即将重启应用, "
+    171 invoke-direct              v6, v8, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    172 invoke-virtual             v6, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    173 const-string               v1, ", "
+    174 invoke-virtual             v6, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    175 invoke-virtual             v6, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    176 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    177 move-result-object         v1
+    178 const-string               v2, "updatePackageAndIntentDefinitionInfo "
+    179 invoke-virtual             v2, v1, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    180 move-result-object         v2
+    181 invoke-static              v3, v2, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    182 sget-object                v2, Lxp;->a Lgo;
+    183 sget-object                v2, Lqg0;->a Lb50;
+    184 invoke-static              v2, Lsm;->d(Lok;)Ldk;
+    185 move-result-object         v2
+    186 new-instance               v3, Lj9;
+    187 const/16                   v5, 10
+    188 invoke-direct              v3, v0, v1, v4, v5, Lj9;-><init>(Ljava/lang/Object; Ljava/io/Serializable; Lgk; B)V
+    189 invoke-static              v2, v4, v3, v9, Lm30;->A(Lxk; Lok; Lg20; I)Le91;
+    190 return-object              v7
+    191 sget-object                v1, Lxp;->a Lgo;
+    192 sget-object                v1, Lqg0;->a Lb50;
+    193 invoke-static              v1, Lsm;->d(Lok;)Ldk;
+    194 move-result-object         v1
+    195 new-instance               v2, Lm31;
+    196 const/4                    v3, 1
+    197 invoke-direct              v2, v0, v4, v3, Lm31;-><init>(Landroid/content/Context; Lgk; B)V
+    198 invoke-static              v1, v4, v2, v9, Lm30;->A(Lxk; Lok; Lg20; I)Le91;
+    199 return-object              v4
+##### CALLERS #####
+CALLER Lcom/transsion/atomiccore/external/ExternalProvider;->r(Landroid/os/Bundle;)Landroid/os/Bundle;
+    v1 ... v7, Lo31;->d(Landroid/content/Context; D J Ljava/lang/String; Lde1;)Ljava/lang/String;
+CALLER Lk30;->n(Landroid/content/Context;)Ljava/lang/String;
+    v7, v0, Lij0;->a(Landroid/content/Context; Ljava/lang/String;)Ljava/lang/String;
+CALLER Lel;->invoke()Ljava/lang/Object;
+    v2, v0, Lij0;->a(Landroid/content/Context; Ljava/lang/String;)Ljava/lang/String;

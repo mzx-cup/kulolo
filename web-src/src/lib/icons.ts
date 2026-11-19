@@ -45,12 +45,15 @@ export const ICONS = {
     '<path d="M4.6 16.2v-3.6a7.4 7.4 0 0 1 14.8 0v3.6"/><path d="M4.6 15.4h2.4a1.4 1.4 0 0 1 1.4 1.4v2.6a1.4 1.4 0 0 1-1.4 1.4H4.6zM19.4 15.4h-2.4a1.4 1.4 0 0 0-1.4 1.4v2.6a1.4 1.4 0 0 0 1.4 1.4h2.4z"/>',
   train:
     '<rect x="6" y="3.2" width="12" height="13.2" rx="3.4"/><path d="M6 9.6h12"/><path d="M9.4 6.8h.01M14.6 6.8h.01"/><path d="m8.4 16.4-2 4.4M15.6 16.4l2 4.4"/><path d="M8 20.8h8"/>',
+  battery:
+    '<rect x="2.8" y="7.2" width="15.2" height="9.6" rx="2.4"/><path d="M21.2 10.6v2.8"/><path d="M6.2 10.4v3.2M9.8 10.4v3.2"/>',
 } as const;
 
 export type IconKey = keyof typeof ICONS;
 
 /** 关键词 → 图标。顺序有意义：先匹配到的赢，所以更具体的规则要放前面。 */
 const RULES: ReadonlyArray<readonly [RegExp, IconKey]> = [
+  [/battery|电量|省电|低电|power_save|low_power/, "battery"],
   [/traffic|路况/, "road"],
   [/train|火车|高铁|12306/, "train"],
   [/courier|parcel|快递|取件/, "parcel"],

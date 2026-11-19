@@ -5,7 +5,8 @@
      圣诞节 / 圣诞夜不走中国 OOBE 逻辑，不询问，直接触发。
   1. 遍历已配置节日，对每个节日：
      a. 进入日期与时间设置，关闭自动设置时间，日期设为节日当天、
-        时间设为 9:00~22:00 之间（默认 09:30）。
+        时间设为 9:00~22:00 之间（默认 13:00，理由见 run() 的 docstring：
+        09:30 落在防窥卡 08:00~12:00 的窗口内，会被它抢走首曝光）。
      b. 校验系统日期正是节日当天。
      c. 回桌面屏幕常亮等待约 1 分钟 → 锁屏 → 亮屏上滑解锁，
         查看锁屏上的节日祝福卡片。
@@ -42,13 +43,15 @@ from scenario_birthday import (
     set_system_datetime,
 )
 
-# 已配置节日：春节是明年（2027），其余为今年（2026）
+# 已配置节日：日期必须与云端下发的 HOLIDAY 卡表一致（version=20261117103805, cardsCount=8）。
+# 实测（LK7k 逐日扫日期）：新年=2027-01-01、春节 2027-02-06 无卡、端午=2026-06-19、
+# 中秋=2026-09-25、国庆=2026-10-01、冬至=2026-12-21、圣诞=2026-12-25。
 FESTIVALS = [
     {"id": "chunjie",    "name": "春节",   "date": _dt.date(2027, 2, 6)},
     {"id": "duanwu",     "name": "端午节", "date": _dt.date(2026, 6, 19)},
     {"id": "zhongqiu",   "name": "中秋节", "date": _dt.date(2026, 9, 25)},
     {"id": "guoqing",    "name": "国庆节", "date": _dt.date(2026, 10, 1)},
-    {"id": "xinnian",    "name": "新年",   "date": _dt.date(2026, 1, 1)},
+    {"id": "xinnian",    "name": "新年",   "date": _dt.date(2027, 1, 1)},
     {"id": "dongzhi",    "name": "冬至",   "date": _dt.date(2026, 12, 21)},
     {"id": "shengdan",   "name": "圣诞节", "date": _dt.date(2026, 12, 25)},
     {"id": "shengdanye", "name": "圣诞夜", "date": _dt.date(2026, 12, 24)},
@@ -61,7 +64,11 @@ _TIME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})")
 
 
 def _check_time_range(hour: int, minute: int) -> None:
-    """系统时间必须在 9:00~22:00 之间，否则节日卡片不触发。"""
+    """系统时间必须在 9:00~22:00 之间，否则节日卡片不触发。
+
+    注意：这个范围只是「能出卡」的下限约束，实际推荐值见 run() 的 docstring
+    —— 09:30 虽然合规，但会被防窥卡抢走首曝光，默认给 13:00。
+    """
     hour, minute = int(hour), int(minute)
     ok = 9 <= hour <= 21 or (hour == 22 and minute == 0)
     if not ok:
@@ -135,9 +142,18 @@ def _run_one_festival(dev: Device, r: Runner, f: dict, hour: int, minute: int,
     return {"festival": f["name"], "date": f["date"].isoformat()}
 
 
-def run(dev: Device | None = None, emit=None, *, hour: int = 9, minute: int = 30,
+def run(dev: Device | None = None, emit=None, *, hour: int = 13, minute: int = 0,
         wait_sec: int = 60, unlock_retries: int = 3, festival: str | None = None,
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
+    """跑节日祝福卡片场景。
+
+    默认时刻是 **13:00 而不是 09:30**，这不是随便挑的：防窥通知提醒卡（规则
+    28774 / AITIPS_Anti_Peeping_notice）的 ability2 时间窗硬编码为
+    08:00~12:00，09:30 正好落在窗内，它会和节日卡同一秒被派发、并在 launcher
+    的 nonRadomCard 列表里排在前面，把节日卡的首曝光位抢走（实测 v6 的三张卡
+    里新年卡必被抢）。13:00 在窗外，防窥卡根本不发，新年卡就能稳定拿到首曝光。
+    详见 docs/festival_card_repro.md。
+    """
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log

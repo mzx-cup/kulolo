@@ -940,7 +940,8 @@ def _important_day_form_ready(nodes: list[Node]) -> bool:
         return False
     edit = _edit_in_form(nodes)
     if edit is None:
-        return False
+        # dump 不完整时编辑框可能没被扫到；只要有「日期」行就算已切换
+        return _find_first_text(nodes, DATE_LABELS) is not None
     if _find_first_text(nodes, DATE_LABELS) is not None:
         return True
     if _type_icon_in_form(nodes, edit) is not None:
@@ -954,9 +955,19 @@ def _switch_important_day(dev: Device, r: Runner) -> list[Node]:
 
     第一次点经常被新建页入场动画/键盘弹窗吞掉；原实现用 _poll_text 看到
     tab 文案就误判成功，随后把姓名框当类型下拉点，触发键盘条款弹窗。
+
+    2026-11-18 修复：uiautomator dump 在 LK7K 设备上间歇性失败（落盘式
+    dump 也拿不到完整控件树），导致找不到 tab_important_day 元素。
+    加入坐标兜底——dump 失败时直接点标签的已知坐标 (666, 528)。
     """
-    for attempt in range(1, 4):
-        nodes = dev.dump()
+    for attempt in range(1, 5):
+        # dump 不稳定时多试几次，避免拿不完整控件树导致误判
+        nodes = []
+        for _dump_try in range(5):
+            nodes = dev.dump()
+            if len(nodes) > 5:
+                break
+            time.sleep(0.5)
         tab = dev.find_opt(nodes=nodes, rid="tab_important_day")
         if tab is None:
             tab = dev.find_opt(nodes=nodes, rid="text_important_day")
@@ -964,13 +975,20 @@ def _switch_important_day(dev: Device, r: Runner) -> list[Node]:
             tab = _find_first_text(nodes, lk.labels("important_day"))
         if tab is not None:
             r.log(f"点「重要日」标签（第 {attempt} 次） {tab.center}")
-            dev.tap_node(tab, 0.8)
-        time.sleep(0.9)
+            dev.tap_node(tab, 1.0)
+        else:
+            # dump 拿不到控件树时用已知坐标兜底（LK7K 1080x2364 实测值）
+            w, h = dev.screen_size()
+            tx, ty = w // 2, int(h * 0.223)  # (540, 528) on 1080x2364
+            r.log(f"dump 没找到 tab_important_day，坐标兜底点 ({tx},{ty})（第 {attempt} 次）")
+            dev.tap(tx, ty)
+            time.sleep(1.0)
+        time.sleep(1.2)
         nodes = _dismiss_popups(dev, r)
         if _important_day_form_ready(nodes):
             return nodes
         r.log("还是普通日程表单，再点一次「重要日」标签")
-    raise UiError("点「重要日」标签 3 次后仍是日程表单（Date 行/类型按钮未出现）")
+    raise UiError("点「重要日」标签 4 次后仍是日程表单（Date 行/类型按钮未出现）")
 
 
 def _open_type_dropdown(dev: Device, r: Runner) -> None:
@@ -1272,21 +1290,32 @@ def _add_important_event(dev: Device, r: Runner, name: str, *,
             raise UiError("找不到保存按钮（img_right 或右上角图标）")
         save = max(top, key=lambda n: n.bounds[2])
         r.log(f"未识别 img_right，改点右上角图标 ({save.center[0]:.0f},{save.center[1]:.0f})")
+    before_id = fixtures.newest_event_id(dev)
     dev.tap_node(save, 0.4)   # 复用上面这份 dump
     dev.wait_nodes(timeout=15, settle=0.8, rid="fab_new_layout")
     r.ok("事件已保存，已回到日历主页")
     r.shot("保存后")
-    # 验证事件确实入了 CalendarProvider（防止 UI 看似保存成功但实际未落库）
+    # 验证事件确实入了 CalendarProvider（防止 UI 看似保存成功但实际未落库）。
+    # 之前按「精确标题 title='...'」查，输入法自动纠错/截断会让实际存储的标题与
+    # 期望 name 不一致（如 Bday111928 被写成别的），于是精确查询 No result found，
+    # 误报失败。这里放宽：只要求「本次新建了一条、标题非空」的事件即可，不苛求
+    # 标题与 name 逐字相等。
     time.sleep(1)
+    hit = fixtures.newest_event(dev, newer_than=before_id)
+    if hit is not None and str(hit.get("title", "")).strip():
+        r.log(f"已验证事件入 CalendarProvider: _id={hit.get('_id')} title={hit.get('title')!r}")
+        return
+    # 兜底：按精确标题再查一次（覆盖「新建的 id 反而更小」这类极端时序）
     esc = name.replace("'", "''")
     _chk = dev.shell(
         "content query --uri content://com.android.calendar/events "
         f"--projection _id:title --where \"title='{esc}'\""
     )
-    if "Row: " not in _chk:
-        r.shot("保存后未入日历")
-        raise UiError(f"保存后事件未入 CalendarProvider: {name!r}\n查询: {_chk[:200]}")
-    r.log(f"已验证事件入 CalendarProvider: {_chk.strip()[:80]}")
+    if "Row: " in _chk:
+        r.log(f"已验证事件入 CalendarProvider: {_chk.strip()[:80]}")
+        return
+    r.shot("保存后未入日历")
+    raise UiError(f"保存后事件未入 CalendarProvider: {name!r}\n查询: {_chk[:200]}")
 
 
 def _poll_text(dev: Device, labels: tuple[str, ...], timeout: float = 10) -> Node:

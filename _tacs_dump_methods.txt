@@ -1,0 +1,1384 @@
+======================================================================
+METHOD: Lo31;->d(Landroid/content/Context; D J Ljava/lang/String; Lde1;)Ljava/lang/String;
+      0 move-object/from16         v0, v31
+      1 new-instance               v1, Ljava/lang/StringBuilder;
+      2 const-string               v2, "updatePackageAndIntentDefinitionInfo config="
+      3 invoke-direct              v1, v2, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+      4 move-object/from16         v2, v37
+      5 invoke-virtual             v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+      6 invoke-virtual             v1, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+      7 move-result-object         v1
+      8 const-string               v3, "SdCardTpkDownloader"
+      9 const/4                    v4, 0
+     10 const/4                    v5, 4
+     11 invoke-static              v3, v1, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     12 new-instance               v6, Lpe1;
+     13 invoke-virtual             v2, Lde1;->c()Lde1$b;
+     14 move-result-object         v1
+     15 const-string               v7, ""
+     16 if-eqz                     v1, +00ch
+     17 invoke-virtual             v1, Lde1$b;->d()Ljava/lang/String;
+     18 move-result-object         v1
+     19 if-nez                     v1, +003h
+     20 goto                       +4h
+     21 move-object/from16         v16, v1
+     22 goto                       +3h
+     23 move-object/from16         v16, v7
+     24 invoke-virtual             v2, Lde1;->a()Lde1$a;
+     25 move-result-object         v1
+     26 const-wide/16              v8, 0
+     27 if-eqz                     v1, +00dh
+     28 invoke-virtual             v1, Lde1$a;->b()Ljava/lang/Long;
+     29 move-result-object         v1
+     30 if-eqz                     v1, +007h
+     31 invoke-virtual             v1, Ljava/lang/Long;->longValue()J
+     32 move-result-wide           v10
+     33 goto                       +2h
+     34 move-wide                  v10, v8
+     35 invoke-virtual             v2, Lde1;->c()Lde1$b;
+     36 move-result-object         v1
+     37 if-eqz                     v1, +00ch
+     38 invoke-virtual             v1, Lde1$b;->c()Ljava/lang/String;
+     39 move-result-object         v1
+     40 if-nez                     v1, +003h
+     41 goto                       +4h
+     42 move-object/from16         v17, v1
+     43 goto                       +3h
+     44 move-object/from16         v17, v7
+     45 invoke-virtual             v2, Lde1;->c()Lde1$b;
+     46 move-result-object         v1
+     47 if-eqz                     v1, +00ch
+     48 invoke-virtual             v1, Lde1$b;->f()Ljava/lang/Long;
+     49 move-result-object         v1
+     50 if-eqz                     v1, +006h
+     51 invoke-virtual             v1, Ljava/lang/Long;->longValue()J
+     52 move-result-wide           v8
+     53 move-wide                  v12, v8
+     54 invoke-virtual             v2, Lde1;->d()Lde1$c;
+     55 move-result-object         v1
+     56 if-eqz                     v1, +011h
+     57 invoke-virtual             v1, Lde1$c;->a()Ljava/util/List;
+     58 move-result-object         v1
+     59 if-eqz                     v1, +00bh
+     60 check-cast                 v1, Ljava/lang/Iterable;
+     61 invoke-static              v1, Lbh;->n0(Ljava/lang/Iterable;)Ljava/util/ArrayList;
+     62 move-result-object         v1
+     63 move-object/from16         v24, v1
+     64 goto                       +4h
+     65 sget-object                v1, Lmu;->b Lmu;
+     66 goto                       -5h
+     67 invoke-virtual             v2, Lde1;->a()Lde1$a;
+     68 move-result-object         v1
+     69 if-eqz                     v1, +012h
+     70 invoke-virtual             v1, Lde1$a;->d()Lde1$a$a;
+     71 move-result-object         v1
+     72 if-eqz                     v1, +00ch
+     73 invoke-virtual             v1, Lde1$a$a;->c()Ljava/lang/String;
+     74 move-result-object         v1
+     75 if-nez                     v1, +003h
+     76 goto                       +4h
+     77 move-object/from16         v20, v1
+     78 goto                       +3h
+     79 move-object/from16         v20, v7
+     80 const-string               v23, ""
+     81 const/4                    v9, -1
+     82 const/4                    v7, 1
+     83 const/4                    v8, -1
+     84 const-wide/16              v14, -1
+     85 const-string               v18, ""
+     86 const-string               v19, ""
+     87 const-string               v22, ""
+     88 move-object/from16         v21, v36
+     89 invoke-direct/range        v6 ... v24, Lpe1;-><init>(I I I J J J Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/lang/String; Ljava/util/List;)V
+     90 move-object/from16         v1, v16
+     91 move-object/from16         v2, v24
+     92 invoke-static/range        v36, Lo31;->a(Ljava/lang/String;)Lfr0;
+     93 move-result-object         v7
+     94 if-eqz                     v7, +007h
+     95 iget-object                v8, v7, Lfr0;->b Ljava/lang/Object;
+     96 check-cast                 v8, Lorg/json/JSONObject;
+     97 goto                       +2h
+     98 move-object                v8, v4
+     99 if-eqz                     v7, +007h
+    100 iget-object                v7, v7, Lfr0;->c Ljava/lang/Object;
+    101 check-cast                 v7, Lorg/json/JSONObject;
+    102 goto                       +2h
+    103 move-object                v7, v4
+    104 const/4                    v9, 3
+    105 if-eqz                     v8, +0bdh
+    106 if-eqz                     v7, +0bbh
+    107 const/4                    v12, 0
+    108 invoke-interface           v2, v12, Ljava/util/List;->get(I)Ljava/lang/Object;
+    109 move-result-object         v13
+    110 check-cast                 v13, Ljava/lang/String;
+    111 invoke-static              v13, v8, v7, v10, v11, Lu11;->k(Ljava/lang/String; Lorg/json/JSONObject; Lorg/json/JSONObject; J)Ljava/lang/String;
+    112 move-result-object         v7
+    113 const-string               v8, "updatePackageAndIntentDefinitionInfo intentData="
+    114 invoke-virtual             v8, v7, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    115 move-result-object         v8
+    116 invoke-static              v3, v8, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    117 invoke-virtual             v0, v3, v12, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String; I)Landroid/content/SharedPreferences;
+    118 move-result-object         v8
+    119 invoke-virtual             v8, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    120 invoke-interface           v8, Landroid/content/SharedPreferences;->edit()Landroid/content/SharedPreferences$Editor;
+    121 move-result-object         v8
+    122 const-string               v10, "SP_KEY_INTENT_DATA"
+    123 invoke-interface           v8, v10, v7, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String; Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+    124 invoke-interface           v8, Landroid/content/SharedPreferences$Editor;->commit()Z
+    125 new-instance               v8, Ljava/lang/StringBuilder;
+    126 const-string               v10, "updatePackageAndIntentDefinitionInfo tpkPackageInfo="
+    127 invoke-direct              v8, v10, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    128 invoke-virtual             v8, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    129 invoke-virtual             v8, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    130 move-result-object         v8
+    131 invoke-static              v3, v8, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    132 sget-object                v8, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->k Lws;
+    133 invoke-virtual             v8, v0, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    134 move-result-object         v10
+    135 invoke-virtual             v10, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->s()Lte1;
+    136 move-result-object         v10
+    137 invoke-virtual             v10, v6, Lte1;->a(Lpe1;)V
+    138 new-instance               v13, Ll70;
+    139 invoke-interface           v2, v12, Ljava/util/List;->get(I)Ljava/lang/Object;
+    140 move-result-object         v6
+    141 move-object                v14, v6
+    142 check-cast                 v14, Ljava/lang/String;
+    143 const-wide/16              v27, 0
+    144 const-wide/16              v29, -1
+    145 const/16                   v19, -1
+    146 const-wide/16              v20, -1
+    147 const/16                   v22, 0
+    148 const/16                   v23, 0
+    149 const/16                   v24, 0
+    150 const/16                   v25, 0
+    151 const-string               v26, ""
+    152 move-wide/from16           v15, v32
+    153 move-wide/from16           v17, v34
+    154 invoke-direct/range        v13 ... v30, Ll70;-><init>(Ljava/lang/String; D J I J Ljava/lang/String; Ljava/lang/String; I I Ljava/lang/String; J J)V
+    155 new-instance               v6, Ljava/lang/StringBuilder;
+    156 const-string               v10, "updatePackageAndIntentDefinitionInfo intentDefinitionInfo="
+    157 invoke-direct              v6, v10, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    158 invoke-virtual             v6, v13, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    159 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    160 move-result-object         v6
+    161 invoke-static              v3, v6, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    162 invoke-virtual             v8, v0, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    163 move-result-object         v6
+    164 invoke-virtual             v6, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->q()Lm70;
+    165 move-result-object         v6
+    166 invoke-static              v13, Lel1;->O(Ljava/lang/Object;)Ljava/util/List;
+    167 move-result-object         v8
+    168 invoke-virtual             v6, v8, Lm70;->a(Ljava/util/List;)V
+    169 new-instance               v6, Ljava/lang/StringBuilder;
+    170 const-string               v8, "添加调试TPK完成,即将重启应用, "
+    171 invoke-direct              v6, v8, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    172 invoke-virtual             v6, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    173 const-string               v1, ", "
+    174 invoke-virtual             v6, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    175 invoke-virtual             v6, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    176 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    177 move-result-object         v1
+    178 const-string               v2, "updatePackageAndIntentDefinitionInfo "
+    179 invoke-virtual             v2, v1, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+    180 move-result-object         v2
+    181 invoke-static              v3, v2, v4, v5, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    182 sget-object                v2, Lxp;->a Lgo;
+    183 sget-object                v2, Lqg0;->a Lb50;
+    184 invoke-static              v2, Lsm;->d(Lok;)Ldk;
+    185 move-result-object         v2
+    186 new-instance               v3, Lj9;
+    187 const/16                   v5, 10
+    188 invoke-direct              v3, v0, v1, v4, v5, Lj9;-><init>(Ljava/lang/Object; Ljava/io/Serializable; Lgk; B)V
+    189 invoke-static              v2, v4, v3, v9, Lm30;->A(Lxk; Lok; Lg20; I)Le91;
+    190 return-object              v7
+    191 sget-object                v1, Lxp;->a Lgo;
+    192 sget-object                v1, Lqg0;->a Lb50;
+    193 invoke-static              v1, Lsm;->d(Lok;)Ldk;
+    194 move-result-object         v1
+    195 new-instance               v2, Lm31;
+    196 const/4                    v3, 1
+    197 invoke-direct              v2, v0, v4, v3, Lm31;-><init>(Landroid/content/Context; Lgk; B)V
+    198 invoke-static              v1, v4, v2, v9, Lm30;->A(Lxk; Lok; Lg20; I)Le91;
+    199 return-object              v4
+======================================================================
+METHOD: Lr8;->a(Landroid/content/Context; Z)Ln70;
+      0 const-string               v0, " "
+      1 const-string               v1, "getIntentDefinition: "
+      2 const-string               v2, "AssetsIntentDefinitionDownloader"
+      3 const-string               v3, "getIntentDefinition oldVersion="
+      4 invoke-virtual             v13, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+      5 const/4                    v4, 4
+      6 const/4                    v5, 0
+      7 invoke-static              v13, Lpa0;->a(Landroid/content/Context;)Lpa0;
+      8 move-result-object         v6
+      9 const-string               v7, "SP_KEY_INTENT_DEFINITION_VERSION"
+     10 iget-object                v6, v6, Lpa0;->a Lcom/tencent/mmkv/MMKV;
+     11 const-wide/16              v8, -1
+     12 invoke-virtual             v6, v7, v8, v9, Lcom/tencent/mmkv/MMKV;->getLong(Ljava/lang/String; J)J
+     13 move-result-wide           v6
+     14 new-instance               v8, Ljava/lang/StringBuilder;
+     15 invoke-direct              v8, v3, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+     16 invoke-virtual             v8, v6, v7, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+     17 const-string               v3, " newVersion=20261112001101 force="
+     18 invoke-virtual             v8, v3, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     19 invoke-virtual             v8, v14, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+     20 invoke-virtual             v8, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     21 move-result-object         v3
+     22 invoke-static              v2, v3, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     23 const-string               v3, "getIntentDefinition: return null."
+     24 const-wide/16              v8, 0
+     25 if-nez                     v14, +016h
+     26 cmp-long                   v10, v6, v8
+     27 if-lez                     v10, +012h
+     28 const-wide                 v10, 20261112001101
+     29 cmp-long                   v10, v6, v10
+     30 if-ltz                     v10, +009h
+     31 invoke-static              v2, v3, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     32 return-object              v5
+     33 move-exception             v12
+     34 goto/16                    +0cdh
+     35 invoke-virtual             v12, v13, Lr8;->b(Landroid/content/Context;)Lq8;
+     36 move-result-object         v12
+     37 if-nez                     v12, +008h
+     38 const-string               v12, "getIntentDefinition: return null. prebuild intent definition is null."
+     39 invoke-static              v2, v12, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     40 return-object              v5
+     41 invoke-virtual             v12, Lq8;->b()J
+     42 move-result-wide           v10
+     43 if-nez                     v14, +00eh
+     44 cmp-long                   v14, v6, v8
+     45 if-lez                     v14, +00ah
+     46 cmp-long                   v14, v6, v10
+     47 if-ltz                     v14, +006h
+     48 invoke-static              v2, v3, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     49 return-object              v5
+     50 invoke-virtual             v12, Lq8;->a()Ljava/util/List;
+     51 move-result-object         v14
+     52 invoke-interface           v14, Ljava/util/List;->size()I
+     53 move-result                v14
+     54 invoke-virtual             v12, Lq8;->a()Ljava/util/List;
+     55 move-result-object         v3
+     56 check-cast                 v3, Ljava/lang/Iterable;
+     57 new-instance               v6, Ljava/util/ArrayList;
+     58 const/16                   v7, 10
+     59 invoke-static              v3, v7, Ldh;->g0(Ljava/lang/Iterable; I)I
+     60 move-result                v8
+     61 invoke-direct              v6, v8, Ljava/util/ArrayList;-><init>(I)V
+     62 invoke-interface           v3, Ljava/lang/Iterable;->iterator()Ljava/util/Iterator;
+     63 move-result-object         v3
+     64 invoke-interface           v3, Ljava/util/Iterator;->hasNext()Z
+     65 move-result                v8
+     66 if-eqz                     v8, +014h
+     67 invoke-interface           v3, Ljava/util/Iterator;->next()Ljava/lang/Object;
+     68 move-result-object         v8
+     69 check-cast                 v8, Lq8$a;
+     70 invoke-virtual             v8, Lq8$a;->h()Ljava/lang/String;
+     71 move-result-object         v8
+     72 invoke-static              v8, Lw91;->W0(Ljava/lang/String;)Ljava/lang/String;
+     73 move-result-object         v8
+     74 invoke-virtual             v6, v8, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+     75 goto                       -17h
+     76 new-instance               v3, Ljava/lang/StringBuilder;
+     77 invoke-direct              v3, Ljava/lang/StringBuilder;-><init>()V
+     78 invoke-virtual             v3, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     79 invoke-virtual             v3, v14, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+     80 invoke-virtual             v3, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     81 invoke-virtual             v3, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+     82 invoke-virtual             v3, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     83 move-result-object         v14
+     84 invoke-static              v2, v14, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     85 new-instance               v14, Lfl;
+     86 invoke-direct              v14, v13, Lfl;-><init>(Landroid/content/Context;)V
+     87 new-instance               v13, Ljava/lang/StringBuilder;
+     88 invoke-direct              v13, Ljava/lang/StringBuilder;-><init>()V
+     89 const-string               v3, "getIntentDefinition: currentProp="
+     90 invoke-virtual             v13, v3, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     91 invoke-virtual             v13, v14, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+     92 invoke-virtual             v13, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     93 move-result-object         v13
+     94 invoke-static              v2, v13, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     95 invoke-static              v12, v14, Lr8;->c(Lq8; Lfl;)Ln70;
+     96 move-result-object         v12
+     97 iget-object                v13, v12, Ln70;->b Ljava/util/ArrayList;
+     98 invoke-virtual             v13, Ljava/util/ArrayList;->size()I
+     99 move-result                v14
+    100 new-instance               v3, Ljava/util/ArrayList;
+    101 invoke-static              v13, v7, Ldh;->g0(Ljava/lang/Iterable; I)I
+    102 move-result                v6
+    103 invoke-direct              v3, v6, Ljava/util/ArrayList;-><init>(I)V
+    104 invoke-virtual             v13, Ljava/util/ArrayList;->size()I
+    105 move-result                v6
+    106 const/4                    v7, 0
+    107 if-ge                      v7, v6, +016h
+    108 invoke-virtual             v13, v7, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    109 move-result-object         v8
+    110 add-int/lit8               v7, v7, 1
+    111 check-cast                 v8, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;
+    112 invoke-virtual             v8, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getIntentId()Ljava/lang/String;
+    113 move-result-object         v8
+    114 invoke-static              v8, Lw91;->W0(Ljava/lang/String;)Ljava/lang/String;
+    115 move-result-object         v8
+    116 invoke-virtual             v3, v8, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    117 goto                       -15h
+    118 new-instance               v13, Ljava/lang/StringBuilder;
+    119 invoke-direct              v13, Ljava/lang/StringBuilder;-><init>()V
+    120 invoke-virtual             v13, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    121 invoke-virtual             v13, v14, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    122 invoke-virtual             v13, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    123 invoke-virtual             v13, v3, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    124 invoke-virtual             v13, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    125 move-result-object         v13
+    126 invoke-static              v2, v13, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    127 return-object              v12
+    128 invoke-static              v12, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    129 move-result-object         v12
+    130 invoke-static              v12, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    131 move-result-object         v12
+    132 if-eqz                     v12, +00fh
+    133 invoke-virtual             v12, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+    134 move-result-object         v12
+    135 const-string               v13, "getIntentDefinition: fail "
+    136 invoke-static              v13, v12, Lw71;->h(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    137 move-result-object         v12
+    138 invoke-static              v2, v12, v5, v4, v5, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    139 return-object              v5
+======================================================================
+METHOD: Lr8;->b(Landroid/content/Context;)Lq8;
+      0 const-string               v0, "prebuild_intent_definition"
+      1 const/4                    v1, 0
+      2 invoke-virtual             v5, Landroid/content/Context;->getAssets()Landroid/content/res/AssetManager;
+      3 move-result-object         v5
+      4 if-eqz                     v5, +01ch
+      5 sget-object                v2, Ljava/io/File;->separator Ljava/lang/String;
+      6 new-instance               v3, Ljava/lang/StringBuilder;
+      7 invoke-direct              v3, v0, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+      8 invoke-virtual             v3, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+      9 const-string               v0, "prebuild_intent_definition.json"
+     10 invoke-virtual             v3, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     11 invoke-virtual             v3, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     12 move-result-object         v0
+     13 invoke-virtual             v5, v0, Landroid/content/res/AssetManager;->open(Ljava/lang/String;)Ljava/io/InputStream;
+     14 move-result-object         v5
+     15 goto                       +4h
+     16 move-exception             v4
+     17 goto                       +27h
+     18 move-object                v5, v1
+     19 new-instance               v0, Ljava/io/InputStreamReader;
+     20 invoke-direct              v0, v5, Ljava/io/InputStreamReader;-><init>(Ljava/io/InputStream;)V
+     21 iget-object                v4, v4, Lr8;->a Ln40;
+     22 const-class                v2, Lq8;
+     23 invoke-virtual             v4, v0, v2, Ln40;->c(Ljava/io/InputStreamReader; Ljava/lang/Class;)Ljava/lang/Object;
+     24 move-result-object         v4
+     25 check-cast                 v4, Lq8;
+     26 invoke-virtual             v0, Ljava/io/InputStreamReader;->close()V
+     27 invoke-static              v5, v1, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+     28 return-object              v4
+     29 move-exception             v4
+     30 goto                       +8h
+     31 move-exception             v4
+     32 throw                      v4
+     33 move-exception             v2
+     34 invoke-static              v0, v4, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+     35 throw                      v2
+     36 throw                      v4
+     37 move-exception             v0
+     38 invoke-static              v5, v4, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+     39 throw                      v0
+     40 invoke-static              v4, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+     41 move-result-object         v4
+     42 invoke-static              v4, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+     43 move-result-object         v4
+     44 if-eqz                     v4, +012h
+     45 invoke-virtual             v4, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+     46 move-result-object         v4
+     47 const-string               v5, "getPrebuildIntentDefinition: "
+     48 invoke-static              v5, v4, Lw71;->h(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     49 move-result-object         v4
+     50 const/4                    v5, 4
+     51 const-string               v0, "AssetsIntentDefinitionDownloader"
+     52 invoke-static              v0, v4, v1, v5, v1, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     53 return-object              v1
+======================================================================
+METHOD: Lwq;->E(Z)Z
+      0 move/from16                v0, v31
+      1 const-string               v1, "SP_KEY_INTENT_DEFINITION_VERSION"
+      2 sget-object                v2, Lwq;->k Lwb1;
+      3 const-string               v3, "DownloadManager"
+      4 const-string               v4, "updateIntentDefinitionFromAssets force="
+      5 const/4                    v5, 0
+      6 new-instance               v6, Ljava/lang/StringBuilder;
+      7 invoke-direct              v6, v4, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+      8 invoke-virtual             v6, v0, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+      9 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     10 move-result-object         v4
+     11 const/4                    v6, 4
+     12 const/4                    v7, 0
+     13 invoke-static              v3, v4, v7, v6, v7, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     14 invoke-virtual             v2, Lwb1;->getValue()Ljava/lang/Object;
+     15 move-result-object         v4
+     16 check-cast                 v4, Lr8;
+     17 invoke-static              Lwq;->k()Landroid/content/Context;
+     18 move-result-object         v8
+     19 invoke-virtual             v4, v8, v0, Lr8;->a(Landroid/content/Context; Z)Ln70;
+     20 move-result-object         v4
+     21 if-eqz                     v4, +00ch
+     22 iget-wide                  v8, v4, Ln70;->a J
+     23 invoke-static              v8, v9, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
+     24 move-result-object         v8
+     25 goto                       +5h
+     26 move-exception             v0
+     27 goto/16                    +112h
+     28 move-object                v8, v7
+     29 if-eqz                     v4, +005h
+     30 iget-object                v4, v4, Ln70;->b Ljava/util/ArrayList;
+     31 goto                       +2h
+     32 move-object                v4, v7
+     33 if-nez                     v8, +008h
+     34 const-string               v0, "updateIntentDefinitionFromAssets: no need to update intentDefinition, newVersion is null."
+     35 invoke-static              v3, v0, v7, v6, v7, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     36 return                     v5
+     37 new-instance               v9, Ljava/util/ArrayList;
+     38 invoke-direct              v9, Ljava/util/ArrayList;-><init>()V
+     39 if-eqz                     v4, +048h
+     40 invoke-virtual             v4, Ljava/util/ArrayList;->size()I
+     41 move-result                v10
+     42 move                       v11, v5
+     43 if-ge                      v11, v10, +041h
+     44 invoke-virtual             v4, v11, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+     45 move-result-object         v12
+     46 add-int/lit8               v11, v11, 1
+     47 check-cast                 v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;
+     48 new-instance               v13, Ll70;
+     49 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getIntentId()Ljava/lang/String;
+     50 move-result-object         v14
+     51 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getInitPriority()D
+     52 move-result-wide           v15
+     53 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getExpireTime()J
+     54 move-result-wide           v17
+     55 invoke-virtual             v8, Ljava/lang/Long;->longValue()J
+     56 move-result-wide           v20
+     57 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getAttributionDisplayLink()Ljava/lang/String;
+     58 move-result-object         v22
+     59 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getAttributionClickLink()Ljava/lang/String;
+     60 move-result-object         v23
+     61 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->isVerify()I
+     62 move-result                v24
+     63 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getRateLimit()I
+     64 move-result                v25
+     65 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getLimitUnit()Ljava/lang/String;
+     66 move-result-object         v26
+     67 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getEffectiveExposureTime()J
+     68 move-result-wide           v27
+     69 invoke-virtual             v12, Lcom/transsion/atomiccore/downloadmanager/facade/IntentDefinition;->getExposureTime()J
+     70 move-result-wide           v29
+     71 const/16                   v19, 1
+     72 invoke-direct/range        v13 ... v30, Ll70;-><init>(Ljava/lang/String; D J I J Ljava/lang/String; Ljava/lang/String; I I Ljava/lang/String; J J)V
+     73 invoke-virtual             v9, v13, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+     74 goto                       -40h
+     75 invoke-virtual             v9, Ljava/util/ArrayList;->isEmpty()Z
+     76 move-result                v4
+     77 if-nez                     v4, +08ch
+     78 invoke-virtual             v2, Lwb1;->getValue()Ljava/lang/Object;
+     79 move-result-object         v4
+     80 check-cast                 v4, Lr8;
+     81 invoke-static              Lwq;->k()Landroid/content/Context;
+     82 move-result-object         v10
+     83 invoke-virtual             v4, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     84 invoke-virtual             v10, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     85 invoke-static              v10, Lpa0;->a(Landroid/content/Context;)Lpa0;
+     86 move-result-object         v4
+     87 const-wide/16              v10, -1
+     88 invoke-virtual             v4, v10, v11, v1, Lpa0;->b(J Ljava/lang/String;)V
+     89 sget-object                v4, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->k Lws;
+     90 invoke-static              Lwq;->k()Landroid/content/Context;
+     91 move-result-object         v10
+     92 invoke-virtual             v4, v10, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+     93 move-result-object         v10
+     94 invoke-virtual             v10, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->q()Lm70;
+     95 move-result-object         v10
+     96 iget-object                v10, v10, Lm70;->a Ls11;
+     97 new-instance               v11, Lx9;
+     98 const/16                   v12, 16
+     99 invoke-direct              v11, v12, Lx9;-><init>(B)V
+    100 invoke-static              Ljava/lang/invoke/VarHandle;->storeStoreFence()V
+    101 const/4                    v12, 1
+    102 invoke-static              v10, v5, v12, v11, Lh80;->Q(Ls11; Z Z Lc20;)Ljava/lang/Object;
+    103 invoke-static              Lwq;->k()Landroid/content/Context;
+    104 move-result-object         v10
+    105 invoke-virtual             v4, v10, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    106 move-result-object         v4
+    107 invoke-virtual             v4, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->q()Lm70;
+    108 move-result-object         v4
+    109 invoke-virtual             v4, v9, Lm70;->a(Ljava/util/List;)V
+    110 invoke-virtual             v2, Lwb1;->getValue()Ljava/lang/Object;
+    111 move-result-object         v2
+    112 check-cast                 v2, Lr8;
+    113 invoke-static              Lwq;->k()Landroid/content/Context;
+    114 move-result-object         v4
+    115 invoke-virtual             v8, Ljava/lang/Long;->longValue()J
+    116 move-result-wide           v10
+    117 invoke-virtual             v2, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    118 invoke-virtual             v4, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    119 invoke-static              v4, Lpa0;->a(Landroid/content/Context;)Lpa0;
+    120 move-result-object         v2
+    121 invoke-virtual             v2, v10, v11, v1, Lpa0;->b(J Ljava/lang/String;)V
+    122 invoke-virtual             v9, Ljava/util/ArrayList;->size()I
+    123 move-result                v1
+    124 new-instance               v2, Ljava/lang/StringBuilder;
+    125 invoke-direct              v2, Ljava/lang/StringBuilder;-><init>()V
+    126 const-string               v4, "updateIntentDefinitionFromAssets done. newVersion="
+    127 invoke-virtual             v2, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    128 invoke-virtual             v2, v8, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    129 const-string               v4, ", newList.size="
+    130 invoke-virtual             v2, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    131 invoke-virtual             v2, v1, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    132 const-string               v1, ", force="
+    133 invoke-virtual             v2, v1, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    134 invoke-virtual             v2, v0, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    135 invoke-virtual             v2, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    136 move-result-object         v0
+    137 invoke-static              v3, v0, v7, v6, v7, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    138 return                     v12
+    139 new-instance               v1, Ljava/lang/StringBuilder;
+    140 invoke-direct              v1, Ljava/lang/StringBuilder;-><init>()V
+    141 const-string               v2, "updateIntentDefinitionFromAssets: no need to update intentDefinition, newVersion="
+    142 invoke-virtual             v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    143 invoke-virtual             v1, v8, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    144 const-string               v2, ", newList is empty, force="
+    145 invoke-virtual             v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    146 invoke-virtual             v1, v0, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+    147 const-string               v0, "."
+    148 invoke-virtual             v1, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    149 invoke-virtual             v1, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    150 move-result-object         v0
+    151 invoke-static              v3, v0, v7, v6, v7, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    152 sget-object                v0, Lkl1;->a Lkl1;
+    153 goto                       +5h
+    154 invoke-static              v0, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    155 move-result-object         v0
+    156 invoke-static              v0, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    157 move-result-object         v8
+    158 if-eqz                     v8, +00dh
+    159 const/16                   v10, 8
+    160 const/4                    v11, 0
+    161 const-string               v6, "DownloadManager"
+    162 const-string               v7, "updateIntentDefinitionFromAssets: failed"
+    163 const/4                    v9, 0
+    164 invoke-static/range        v6 ... v11, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Throwable; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    165 return                     v5
+======================================================================
+METHOD: Lwq;->t(Z)V
+      0 sget-object                v0, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->k Lws;
+      1 invoke-static              Lwq;->k()Landroid/content/Context;
+      2 move-result-object         v1
+      3 invoke-virtual             v0, v1, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+      4 move-result-object         v0
+      5 invoke-virtual             v0, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->q()Lm70;
+      6 move-result-object         v0
+      7 const-string               v1, "SELECT * FROM intent_definition_info"
+      8 iget-object                v0, v0, Lm70;->a Ls11;
+      9 new-instance               v2, Lda;
+     10 const/16                   v3, 8
+     11 invoke-direct              v2, v3, Lda;-><init>(B)V
+     12 iput-object                v1, v2, Lda;->c Ljava/lang/String;
+     13 invoke-static              Ljava/lang/invoke/VarHandle;->storeStoreFence()V
+     14 const/4                    v1, 1
+     15 const/4                    v3, 0
+     16 invoke-static              v0, v1, v3, v2, Lh80;->Q(Ls11; Z Z Lc20;)Ljava/lang/Object;
+     17 move-result-object         v0
+     18 check-cast                 v0, Ljava/util/List;
+     19 check-cast                 v0, Ljava/lang/Iterable;
+     20 const/16                   v1, 10
+     21 invoke-static              v0, v1, Ldh;->g0(Ljava/lang/Iterable; I)I
+     22 move-result                v1
+     23 invoke-static              v1, Lzg0;->G(I)I
+     24 move-result                v1
+     25 const/16                   v2, 16
+     26 if-ge                      v1, v2, +003h
+     27 move                       v1, v2
+     28 new-instance               v2, Ljava/util/LinkedHashMap;
+     29 invoke-direct              v2, v1, Ljava/util/LinkedHashMap;-><init>(I)V
+     30 invoke-interface           v0, Ljava/lang/Iterable;->iterator()Ljava/util/Iterator;
+     31 move-result-object         v0
+     32 invoke-interface           v0, Ljava/util/Iterator;->hasNext()Z
+     33 move-result                v1
+     34 if-eqz                     v1, +00fh
+     35 invoke-interface           v0, Ljava/util/Iterator;->next()Ljava/lang/Object;
+     36 move-result-object         v1
+     37 move-object                v3, v1
+     38 check-cast                 v3, Ll70;
+     39 iget-object                v3, v3, Ll70;->a Ljava/lang/String;
+     40 invoke-interface           v2, v3, v1, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+     41 goto                       -12h
+     42 const-string               v0, "DownloadManager"
+     43 new-instance               v1, Ljava/lang/StringBuilder;
+     44 invoke-direct              v1, Ljava/lang/StringBuilder;-><init>()V
+     45 const-string               v3, "loadIntentDefinitionInfo: intentDefinitionInfoMapDb="
+     46 invoke-virtual             v1, v3, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     47 invoke-virtual             v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+     48 invoke-virtual             v1, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     49 move-result-object         v1
+     50 const/4                    v3, 4
+     51 const/4                    v4, 0
+     52 invoke-static              v0, v1, v4, v3, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     53 sget-object                v1, Lwq;->b Ljava/lang/Object;
+     54 monitor-enter              v1
+     55 sget-object                v0, Lwq;->j Ljava/util/HashMap;
+     56 invoke-virtual             v2, v0, Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+     57 move-result                v5
+     58 if-nez                     v5, +027h
+     59 invoke-virtual             v0, Ljava/util/HashMap;->clear()V
+     60 invoke-virtual             v0, v2, Ljava/util/HashMap;->putAll(Ljava/util/Map;)V
+     61 if-eqz                     v6, +01fh
+     62 const-string               v6, "DownloadManager"
+     63 const-string               v0, "notifyIntentDefinitionInfoChanged"
+     64 invoke-static              v6, v0, v4, v3, v4, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     65 invoke-static              Lwq;->k()Landroid/content/Context;
+     66 move-result-object         v6
+     67 invoke-static              v6, Lfe0;->j(Landroid/content/Context;)Lfe0;
+     68 move-result-object         v6
+     69 new-instance               v0, Landroid/content/Intent;
+     70 const-string               v2, "ACTION_INTENT_DEFINITION_INFO_CHANGED"
+     71 invoke-direct              v0, v2, Landroid/content/Intent;-><init>(Ljava/lang/String;)V
+     72 invoke-virtual             v6, v0, Lfe0;->k(Landroid/content/Intent;)V
+     73 goto                       +4h
+     74 move-exception             v0
+     75 move-object                v6, v0
+     76 goto                       +5h
+     77 monitor-exit               v1
+     78 sget-object                v6, Lkl1;->a Lkl1;
+     79 goto                       +9h
+     80 monitor-exit               v1
+     81 throw                      v6
+     82 move-exception             v0
+     83 move-object                v6, v0
+     84 invoke-static              v6, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+     85 move-result-object         v6
+     86 invoke-static              v6, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+     87 move-result-object         v2
+     88 if-eqz                     v2, +00dh
+     89 const-string               v0, "DownloadManager"
+     90 const-string               v1, "loadIntentDefinitionInfo: failed"
+     91 const/16                   v4, 8
+     92 const/4                    v5, 0
+     93 const/4                    v3, 0
+     94 invoke-static/range        v0 ... v5, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Throwable; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     95 return-void                
+======================================================================
+METHOD: Lwq;->F()Z
+      0 const-string               v9, "updateIntentDefinitionFromAssetsIfNeed try to fix filter country "
+      1 const-string               v0, "updateIntentDefinitionFromAssetsIfNeed try to fix lang "
+      2 sget-object                v1, Lwq;->b Ljava/lang/Object;
+      3 monitor-enter              v1
+      4 sget-object                v2, Lwq;->a Lwq;
+      5 invoke-static              Lwq;->k()Landroid/content/Context;
+      6 move-result-object         v3
+      7 invoke-static              v3, Lpa0;->a(Landroid/content/Context;)Lpa0;
+      8 move-result-object         v3
+      9 const-string               v4, "SP_KEY_CUR_LANGUAGE"
+     10 const-string               v5, ""
+     11 iget-object                v3, v3, Lpa0;->a Lcom/tencent/mmkv/MMKV;
+     12 invoke-virtual             v3, v4, v5, Lcom/tencent/mmkv/MMKV;->getString(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+     13 move-result-object         v3
+     14 invoke-static              Lwq;->k()Landroid/content/Context;
+     15 move-result-object         v4
+     16 invoke-virtual             v4, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
+     17 move-result-object         v4
+     18 invoke-virtual             v4, Landroid/content/res/Resources;->getConfiguration()Landroid/content/res/Configuration;
+     19 move-result-object         v4
+     20 invoke-virtual             v4, Landroid/content/res/Configuration;->getLocales()Landroid/os/LocaleList;
+     21 move-result-object         v4
+     22 const/4                    v5, 0
+     23 invoke-virtual             v4, v5, Landroid/os/LocaleList;->get(I)Ljava/util/Locale;
+     24 move-result-object         v4
+     25 invoke-virtual             v4, Ljava/util/Locale;->getLanguage()Ljava/lang/String;
+     26 move-result-object         v4
+     27 invoke-virtual             v4, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     28 sget-object                v6, Ljava/util/Locale;->ROOT Ljava/util/Locale;
+     29 invoke-virtual             v4, v6, Ljava/lang/String;->toLowerCase(Ljava/util/Locale;)Ljava/lang/String;
+     30 move-result-object         v4
+     31 invoke-virtual             v4, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     32 invoke-virtual             v3, v4, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
+     33 move-result                v3
+     34 const/4                    v6, 4
+     35 const/4                    v7, 1
+     36 const/4                    v8, 0
+     37 if-nez                     v3, +01ch
+     38 const-string               v3, "DownloadManager"
+     39 invoke-virtual             v0, v4, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+     40 move-result-object         v0
+     41 invoke-static              v3, v0, v8, v6, v8, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     42 invoke-static              Lwq;->k()Landroid/content/Context;
+     43 move-result-object         v0
+     44 invoke-static              v0, Lpa0;->a(Landroid/content/Context;)Lpa0;
+     45 move-result-object         v0
+     46 const-string               v3, "SP_KEY_CUR_LANGUAGE"
+     47 invoke-virtual             v0, v3, v4, Lpa0;->c(Ljava/lang/String; Ljava/lang/String;)V
+     48 move                       v0, v7
+     49 goto                       +4h
+     50 move-exception             v9
+     51 goto                       +69h
+     52 move                       v0, v5
+     53 if-nez                     v0, +026h
+     54 invoke-virtual             v2, Lwq;->s()Z
+     55 move-result                v0
+     56 if-eqz                     v0, +020h
+     57 invoke-static              Lwq;->k()Landroid/content/Context;
+     58 move-result-object         v2
+     59 invoke-static              v2, Lk30;->n(Landroid/content/Context;)Ljava/lang/String;
+     60 move-result-object         v2
+     61 const-string               v3, "DownloadManager"
+     62 invoke-virtual             v9, v2, Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;
+     63 move-result-object         v9
+     64 invoke-static              v3, v9, v8, v6, v8, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     65 invoke-static              Lwq;->k()Landroid/content/Context;
+     66 move-result-object         v9
+     67 invoke-static              v9, Lpa0;->a(Landroid/content/Context;)Lpa0;
+     68 move-result-object         v9
+     69 const-string               v3, "SP_KEY_OOBE_COUNTRY"
+     70 invoke-virtual             v9, v3, v2, Lpa0;->c(Ljava/lang/String; Ljava/lang/String;)V
+     71 if-eqz                     v0, +03fh
+     72 invoke-static              Lwq;->k()Landroid/content/Context;
+     73 move-result-object         v9
+     74 invoke-virtual             v9, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     75 invoke-static              v9, Lpa0;->a(Landroid/content/Context;)Lpa0;
+     76 move-result-object         v9
+     77 const-string               v2, "SP_KEY_INTENT_DEFINITION_VERSION"
+     78 const-wide/16              v3, -1
+     79 invoke-virtual             v9, v3, v4, v2, Lpa0;->b(J Ljava/lang/String;)V
+     80 invoke-static              v5, Lwq;->E(Z)Z
+     81 move-result                v9
+     82 if-eqz                     v9, +027h
+     83 invoke-static              v7, Lwq;->t(Z)V
+     84 sget-object                v9, Lwq;->r Lob0;
+     85 invoke-interface           v9, Lob0;->getValue()Ljava/lang/Object;
+     86 move-result-object         v9
+     87 check-cast                 v9, Lf51;
+     88 invoke-virtual             v9, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     89 const-string               v9, "SettingsManager"
+     90 const-string               v2, "collectIntentAndServiceInfo"
+     91 invoke-static              v9, v2, v8, v6, v8, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     92 sget-object                v9, Lxp;->b Lsn;
+     93 invoke-static              v9, Lsm;->d(Lok;)Ldk;
+     94 move-result-object         v9
+     95 new-instance               v2, Ln31;
+     96 const/4                    v3, 2
+     97 const/4                    v4, 3
+     98 invoke-direct              v2, v3, v8, v4, Ln31;-><init>(I Lgk; B)V
+     99 invoke-static              v9, v8, v2, v4, Lm30;->A(Lxk; Lok; Lg20; I)Le91;
+    100 monitor-exit               v1
+    101 return                     v0
+    102 monitor-exit               v1
+    103 throw                      v9
+======================================================================
+METHOD: Lwq;->r()V
+      0 const-string               v0, "DownloadManager"
+      1 sget-boolean               v1, Lwq;->c Z
+      2 new-instance               v2, Ljava/lang/StringBuilder;
+      3 const-string               v3, "init start and assets overlay "
+      4 invoke-direct              v2, v3, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+      5 invoke-virtual             v2, v1, Ljava/lang/StringBuilder;->append(Z)Ljava/lang/StringBuilder;
+      6 invoke-virtual             v2, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+      7 move-result-object         v1
+      8 const/4                    v2, 0
+      9 const/4                    v3, 4
+     10 invoke-static              v0, v1, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     11 sget-object                v1, Lwq;->b Ljava/lang/Object;
+     12 monitor-enter              v1
+     13 sget-boolean               v0, Lwq;->c Z
+     14 if-eqz                     v0, +004h
+     15 monitor-exit               v1
+     16 return-void                
+     17 const/4                    v4, 1
+     18 sput-boolean               v4, Lwq;->c Z
+     19 monitor-exit               v1
+     20 const/4                    v1, 0
+     21 invoke-static              v1, Lwq;->u(Z)V
+     22 invoke-static              Lwq;->k()Landroid/content/Context;
+     23 move-result-object         v5
+     24 const-string               v0, "DownloadManager"
+     25 const-string               v6, "updateTpkDownloadInfoFromAssets: start"
+     26 invoke-static              v0, v6, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     27 invoke-static              Lwq;->i()Lt8;
+     28 move-result-object         v0
+     29 invoke-virtual             v0, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     30 const-string               v6, " oldVersion="
+     31 const-string               v7, "AssetsTpkDownloader"
+     32 const-string               v8, "getPrebuildTpkList2: return null. newVersion="
+     33 const-string               v9, "getPrebuildTpkList: tpkList="
+     34 const-string               v10, "prebuild_tpk"
+     35 const-string               v11, "getPrebuildTpkList1: return null. newVersion="
+     36 invoke-virtual             v5, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+     37 sget-wide                  v14, Lcom/transsion/atomiccore/AtomicCoreApplication;->g J
+     38 const-wide/16              v16, 0
+     39 invoke-static              v5, Lpa0;->a(Landroid/content/Context;)Lpa0;
+     40 move-result-object         v12
+     41 const-string               v13, "SP_KEY_ASSETS_TPK_VERSION"
+     42 iget-object                v12, v12, Lpa0;->a Lcom/tencent/mmkv/MMKV;
+     43 move-object/from16         v19, v5
+     44 const-wide/16              v4, -1
+     45 invoke-virtual             v12, v13, v4, v5, Lcom/tencent/mmkv/MMKV;->getLong(Ljava/lang/String; J)J
+     46 move-result-wide           v4
+     47 cmp-long                   v12, v14, v16
+     48 if-lez                     v12, +025h
+     49 cmp-long                   v12, v4, v16
+     50 if-lez                     v12, +021h
+     51 cmp-long                   v12, v4, v14
+     52 if-ltz                     v12, +01dh
+     53 new-instance               v0, Ljava/lang/StringBuilder;
+     54 invoke-direct              v0, v11, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+     55 invoke-virtual             v0, v14, v15, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+     56 invoke-virtual             v0, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     57 invoke-virtual             v0, v4, v5, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+     58 invoke-virtual             v0, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     59 move-result-object         v0
+     60 invoke-static              v7, v0, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     61 move-object                v0, v2
+     62 goto/16                    +0b1h
+     63 move-exception             v0
+     64 goto/16                    +095h
+     65 invoke-virtual/range       v19, Landroid/content/Context;->getAssets()Landroid/content/res/AssetManager;
+     66 move-result-object         v11
+     67 if-eqz                     v11, +01ah
+     68 sget-object                v12, Ljava/io/File;->separator Ljava/lang/String;
+     69 new-instance               v13, Ljava/lang/StringBuilder;
+     70 invoke-direct              v13, v10, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+     71 invoke-virtual             v13, v12, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     72 const-string               v10, "prebuild_tpk_package_list.json"
+     73 invoke-virtual             v13, v10, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+     74 invoke-virtual             v13, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     75 move-result-object         v10
+     76 invoke-virtual             v11, v10, Landroid/content/res/AssetManager;->open(Ljava/lang/String;)Ljava/io/InputStream;
+     77 move-result-object         v10
+     78 goto                       +2h
+     79 move-object                v10, v2
+     80 new-instance               v11, Ljava/io/InputStreamReader;
+     81 invoke-direct              v11, v10, Ljava/io/InputStreamReader;-><init>(Ljava/io/InputStream;)V
+     82 iget-object                v0, v0, Lt8;->a Ln40;
+     83 const-class                v12, Lur0;
+     84 invoke-virtual             v0, v11, v12, Ln40;->c(Ljava/io/InputStreamReader; Ljava/lang/Class;)Ljava/lang/Object;
+     85 move-result-object         v0
+     86 check-cast                 v0, Lur0;
+     87 new-instance               v12, Ljava/lang/StringBuilder;
+     88 invoke-direct              v12, v9, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+     89 invoke-virtual             v12, v0, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+     90 invoke-virtual             v12, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+     91 move-result-object         v9
+     92 invoke-static              v7, v9, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+     93 if-eqz                     v0, +00ah
+     94 invoke-virtual             v0, Lur0;->b()Ljava/lang/Long;
+     95 move-result-object         v9
+     96 goto                       +5h
+     97 move-exception             v0
+     98 move-object                v4, v0
+     99 goto                       +38h
+    100 move-object                v9, v2
+    101 if-eqz                     v9, +019h
+    102 cmp-long                   v12, v4, v16
+    103 if-lez                     v12, +00bh
+    104 invoke-virtual             v9, Ljava/lang/Long;->longValue()J
+    105 move-result-wide           v12
+    106 cmp-long                   v12, v4, v12
+    107 if-ltz                     v12, +003h
+    108 goto                       +bh
+    109 invoke-virtual             v11, Ljava/io/InputStreamReader;->close()V
+    110 invoke-static              v10, v2, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+    111 goto                       +4fh
+    112 move-exception             v0
+    113 move-object                v4, v0
+    114 goto                       +24h
+    115 new-instance               v0, Ljava/lang/StringBuilder;
+    116 invoke-direct              v0, v8, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    117 invoke-virtual             v0, v9, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    118 invoke-virtual             v0, v6, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    119 invoke-virtual             v0, v4, v5, Ljava/lang/StringBuilder;->append(J)Ljava/lang/StringBuilder;
+    120 invoke-virtual             v0, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    121 move-result-object         v0
+    122 invoke-static              v7, v0, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->d$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    123 invoke-virtual             v11, Ljava/io/InputStreamReader;->close()V
+    124 invoke-static              v10, v2, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+    125 goto/16                    -082h
+    126 throw                      v4
+    127 move-exception             v0
+    128 invoke-static              v11, v4, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+    129 throw                      v0
+    130 throw                      v4
+    131 move-exception             v0
+    132 invoke-static              v10, v4, Lu11;->e(Ljava/io/Closeable; Ljava/lang/Throwable;)V
+    133 throw                      v0
+    134 move-exception             v0
+    135 move-object/from16         v19, v5
+    136 goto                       +6h
+    137 move-exception             v0
+    138 move-object/from16         v19, v5
+    139 const-wide/16              v16, 0
+    140 invoke-static              v0, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    141 move-result-object         v0
+    142 invoke-static              v0, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    143 move-result-object         v0
+    144 if-eqz                     v0, -0a1h
+    145 invoke-virtual             v0, Ljava/lang/Throwable;->getMessage()Ljava/lang/String;
+    146 move-result-object         v0
+    147 const-string               v4, "getPrebuildTpkList: "
+    148 invoke-static              v4, v0, Lw71;->h(Ljava/lang/String; Ljava/lang/String;)Ljava/lang/String;
+    149 move-result-object         v0
+    150 invoke-static              v7, v0, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    151 goto/16                    -0b0h
+    152 if-eqz                     v0, +007h
+    153 invoke-virtual             v0, Lur0;->b()Ljava/lang/Long;
+    154 move-result-object         v4
+    155 goto                       +2h
+    156 move-object                v4, v2
+    157 if-nez                     v4, +00bh
+    158 const-string               v0, "DownloadManager"
+    159 const-string               v4, "updateTpkDownloadInfoFromAssets: no need to update assetsTpk."
+    160 invoke-static              v0, v4, v2, v3, v2, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    161 goto/16                    +1bch
+    162 new-instance               v5, Ljava/util/LinkedHashMap;
+    163 invoke-direct              v5, Ljava/util/LinkedHashMap;-><init>()V
+    164 new-instance               v6, Ljava/util/LinkedHashMap;
+    165 invoke-direct              v6, Ljava/util/LinkedHashMap;-><init>()V
+    166 sget-object                v7, Lwq;->b Ljava/lang/Object;
+    167 monitor-enter              v7
+    168 sget-object                v8, Lwq;->f Ljava/util/HashMap;
+    169 invoke-interface           v5, v8, Ljava/util/Map;->putAll(Ljava/util/Map;)V
+    170 sget-object                v8, Lwq;->g Ljava/util/HashMap;
+    171 invoke-interface           v6, v8, Ljava/util/Map;->putAll(Ljava/util/Map;)V
+    172 monitor-exit               v7
+    173 invoke-static              Lwq;->i()Lt8;
+    174 move-result-object         v7
+    175 invoke-virtual             v7, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    176 invoke-virtual             v0, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    177 new-instance               v7, Ljava/util/ArrayList;
+    178 invoke-direct              v7, Ljava/util/ArrayList;-><init>()V
+    179 invoke-virtual             v0, Lur0;->a()Ljava/util/List;
+    180 move-result-object         v0
+    181 if-eqz                     v0, +079h
+    182 check-cast                 v0, Ljava/lang/Iterable;
+    183 invoke-static              v0, Lbh;->n0(Ljava/lang/Iterable;)Ljava/util/ArrayList;
+    184 move-result-object         v0
+    185 invoke-virtual             v0, Ljava/util/ArrayList;->size()I
+    186 move-result                v8
+    187 move                       v9, v1
+    188 if-ge                      v9, v8, +06ch
+    189 invoke-virtual             v0, v9, Ljava/util/ArrayList;->get(I)Ljava/lang/Object;
+    190 move-result-object         v10
+    191 add-int/lit8               v9, v9, 1
+    192 check-cast                 v10, Lur0$a;
+    193 invoke-virtual             v10, Lur0$a;->n()Ljava/lang/Long;
+    194 move-result-object         v11
+    195 if-eqz                     v11, +05bh
+    196 invoke-virtual             v11, Ljava/lang/Long;->longValue()J
+    197 move-result-wide           v11
+    198 invoke-virtual             v10, Lur0$a;->f()Lne1;
+    199 move-result-object         v13
+    200 invoke-virtual             v5, v13, Ljava/util/LinkedHashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    201 move-result-object         v13
+    202 check-cast                 v13, Lhe1;
+    203 invoke-virtual             v10, Lur0$a;->f()Lne1;
+    204 move-result-object         v14
+    205 invoke-virtual             v6, v14, Ljava/util/LinkedHashMap;->get(Ljava/lang/Object;)Ljava/lang/Object;
+    206 move-result-object         v14
+    207 check-cast                 v14, Lpe1;
+    208 if-nez                     v13, +008h
+    209 if-nez                     v14, +006h
+    210 invoke-virtual             v7, v10, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    211 goto                       +3ah
+    212 if-eqz                     v14, +01dh
+    213 iget-wide                  v1, v14, Lpe1;->d J
+    214 cmp-long                   v1, v11, v1
+    215 if-gtz                     v1, +013h
+    216 if-nez                     v1, +015h
+    217 iget                       v1, v14, Lpe1;->i I
+    218 invoke-virtual             v10, Lur0$a;->g()Ljava/lang/Integer;
+    219 move-result-object         v2
+    220 if-nez                     v2, +003h
+    221 goto                       +7h
+    222 invoke-virtual             v2, Ljava/lang/Integer;->intValue()I
+    223 move-result                v2
+    224 if-eq                      v1, v2, +006h
+    225 invoke-virtual             v7, v10, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    226 goto                       +1dh
+    227 if-eqz                     v13, +01ch
+    228 iget-wide                  v1, v13, Lhe1;->d J
+    229 cmp-long                   v1, v11, v1
+    230 if-gtz                     v1, +013h
+    231 if-nez                     v1, +014h
+    232 iget                       v1, v13, Lhe1;->j I
+    233 invoke-virtual             v10, Lur0$a;->g()Ljava/lang/Integer;
+    234 move-result-object         v2
+    235 if-nez                     v2, +003h
+    236 goto                       +7h
+    237 invoke-virtual             v2, Ljava/lang/Integer;->intValue()I
+    238 move-result                v2
+    239 if-eq                      v1, v2, +005h
+    240 invoke-virtual             v7, v10, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    241 const/4                    v1, 0
+    242 const/4                    v2, 0
+    243 goto                       -6bh
+    244 invoke-virtual             v7, Ljava/util/ArrayList;->isEmpty()Z
+    245 move-result                v0
+    246 if-eqz                     v0, +021h
+    247 const-string               v0, "DownloadManager"
+    248 const-string               v1, "updateTpkDownloadInfoFromAssets: no need to update assetsNpk. newerTpk is empty"
+    249 const/4                    v15, 0
+    250 invoke-static              v0, v1, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    251 invoke-static              Lwq;->i()Lt8;
+    252 move-result-object         v0
+    253 invoke-virtual             v4, Ljava/lang/Long;->longValue()J
+    254 move-result-wide           v1
+    255 invoke-virtual             v0, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    256 invoke-static/range        v19, Lpa0;->a(Landroid/content/Context;)Lpa0;
+    257 move-result-object         v0
+    258 const-string               v4, "SP_KEY_ASSETS_TPK_VERSION"
+    259 invoke-virtual             v0, v1, v2, v4, Lpa0;->b(J Ljava/lang/String;)V
+    260 const/4                    v1, 0
+    261 goto/16                    +0f3h
+    262 const-string               v0, "DownloadManager"
+    263 new-instance               v1, Ljava/lang/StringBuilder;
+    264 invoke-direct              v1, Ljava/lang/StringBuilder;-><init>()V
+    265 const-string               v2, "updateTpkDownloadInfoFromAssets: newerTpkList="
+    266 invoke-virtual             v1, v2, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    267 invoke-virtual             v1, v7, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    268 invoke-virtual             v1, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    269 move-result-object         v1
+    270 const/4                    v15, 0
+    271 invoke-static              v0, v1, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    272 invoke-static              Lwq;->i()Lt8;
+    273 move-result-object         v0
+    274 invoke-virtual             v4, Ljava/lang/Long;->longValue()J
+    275 move-result-wide           v1
+    276 invoke-virtual             v0, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    277 invoke-static              v1, v2, v7, Lt8;->b(J Ljava/util/ArrayList;)Ljava/util/ArrayList;
+    278 move-result-object         v0
+    279 invoke-virtual             v0, Ljava/util/ArrayList;->isEmpty()Z
+    280 move-result                v1
+    281 if-nez                     v1, +07ch
+    282 sget-object                v1, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->k Lws;
+    283 move-object/from16         v2, v19
+    284 invoke-virtual             v1, v2, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    285 move-result-object         v5
+    286 invoke-virtual             v5, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->p()Lje1;
+    287 move-result-object         v5
+    288 iget-object                v6, v5, Lje1;->a Ls11;
+    289 new-instance               v7, Ll9;
+    290 const/16                   v8, 22
+    291 invoke-direct              v7, v8, Ll9;-><init>(B)V
+    292 iput-object                v5, v7, Ll9;->d Ljava/lang/Object;
+    293 iput-object                v0, v7, Ll9;->c Ljava/lang/Object;
+    294 invoke-static              Ljava/lang/invoke/VarHandle;->storeStoreFence()V
+    295 const/4                    v5, 0
+    296 const/4                    v8, 1
+    297 invoke-static              v6, v5, v8, v7, Lh80;->Q(Ls11; Z Z Lc20;)Ljava/lang/Object;
+    298 invoke-virtual             v1, v2, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    299 move-result-object         v0
+    300 invoke-virtual             v0, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->p()Lje1;
+    301 move-result-object         v0
+    302 invoke-virtual             v0, Lje1;->b()Ljava/util/List;
+    303 move-result-object         v0
+    304 sget-object                v1, Lwq;->b Ljava/lang/Object;
+    305 monitor-enter              v1
+    306 sget-object                v5, Lwq;->f Ljava/util/HashMap;
+    307 invoke-virtual             v5, Ljava/util/HashMap;->clear()V
+    308 check-cast                 v0, Ljava/lang/Iterable;
+    309 const/16                   v6, 10
+    310 invoke-static              v0, v6, Ldh;->g0(Ljava/lang/Iterable; I)I
+    311 move-result                v6
+    312 invoke-static              v6, Lzg0;->G(I)I
+    313 move-result                v6
+    314 const/16                   v7, 16
+    315 if-ge                      v6, v7, +003h
+    316 move                       v6, v7
+    317 new-instance               v7, Ljava/util/LinkedHashMap;
+    318 invoke-direct              v7, v6, Ljava/util/LinkedHashMap;-><init>(I)V
+    319 invoke-interface           v0, Ljava/lang/Iterable;->iterator()Ljava/util/Iterator;
+    320 move-result-object         v0
+    321 invoke-interface           v0, Ljava/util/Iterator;->hasNext()Z
+    322 move-result                v6
+    323 if-eqz                     v6, +018h
+    324 invoke-interface           v0, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    325 move-result-object         v6
+    326 move-object                v8, v6
+    327 check-cast                 v8, Lhe1;
+    328 new-instance               v9, Lne1;
+    329 iget-object                v10, v8, Lhe1;->a Ljava/lang/String;
+    330 iget-wide                  v11, v8, Lhe1;->b J
+    331 invoke-direct              v9, v11, v12, v10, Lne1;-><init>(J Ljava/lang/String;)V
+    332 invoke-interface           v7, v9, v6, Ljava/util/Map;->put(Ljava/lang/Object; Ljava/lang/Object;)Ljava/lang/Object;
+    333 goto                       -19h
+    334 move-exception             v0
+    335 goto                       +ah
+    336 invoke-virtual             v5, v7, Ljava/util/HashMap;->putAll(Ljava/util/Map;)V
+    337 monitor-exit               v1
+    338 const/4                    v1, 1
+    339 goto                       +dh
+    340 move-exception             v0
+    341 const/4                    v1, 0
+    342 goto                       +eh
+    343 monitor-exit               v1
+    344 throw                      v0
+    345 move-exception             v0
+    346 move-object/from16         v2, v19
+    347 goto                       -7h
+    348 move-object/from16         v2, v19
+    349 const/4                    v1, 0
+    350 sget-object                v0, Lkl1;->a Lkl1;
+    351 goto                       +6h
+    352 move-exception             v0
+    353 invoke-static              v0, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    354 move-result-object         v0
+    355 instance-of                v5, v0, Lc11;
+    356 if-nez                     v5, +02dh
+    357 move-object                v5, v0
+    358 check-cast                 v5, Lkl1;
+    359 const-string               v5, "DownloadManager"
+    360 new-instance               v6, Ljava/lang/StringBuilder;
+    361 const-string               v7, "updateTpkDownloadInfoFromAssets: done assetsTpkVersion="
+    362 invoke-direct              v6, v7, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+    363 invoke-virtual             v6, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    364 invoke-virtual             v6, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    365 move-result-object         v6
+    366 const/4                    v15, 0
+    367 invoke-static              v5, v6, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    368 invoke-static              Lwq;->i()Lt8;
+    369 move-result-object         v5
+    370 invoke-virtual             v4, Ljava/lang/Long;->longValue()J
+    371 move-result-wide           v6
+    372 invoke-virtual             v5, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    373 invoke-static              v2, Lpa0;->a(Landroid/content/Context;)Lpa0;
+    374 move-result-object         v2
+    375 const-string               v4, "SP_KEY_ASSETS_TPK_VERSION"
+    376 invoke-virtual             v2, v6, v7, v4, Lpa0;->b(J Ljava/lang/String;)V
+    377 invoke-static              v0, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    378 move-result-object         v10
+    379 if-eqz                     v10, +00dh
+    380 const-string               v8, "DownloadManager"
+    381 const-string               v9, "updateTpkDownloadInfoFromAssets: failed"
+    382 const/16                   v12, 8
+    383 const/4                    v13, 0
+    384 const/4                    v11, 0
+    385 invoke-static/range        v8 ... v13, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Throwable; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    386 invoke-static              Lwq;->k()Landroid/content/Context;
+    387 move-result-object         v0
+    388 invoke-static              v0, Lwq;->x(Landroid/content/Context;)Z
+    389 move-result                v0
+    390 if-nez                     v1, +004h
+    391 if-eqz                     v0, +007h
+    392 const/16                   v18, 1
+    393 invoke-static/range        v18, Lwq;->u(Z)V
+    394 invoke-virtual/range       v33, Lwq;->F()Z
+    395 const/16                   v20, 0
+    396 invoke-static/range        v20, Lwq;->t(Z)V
+    397 const-string               v0, "DownloadManager"
+    398 sget-object                v1, Lwq;->b Ljava/lang/Object;
+    399 monitor-enter              v1
+    400 sget-object                v2, Lwq;->j Ljava/util/HashMap;
+    401 invoke-virtual             v2, Ljava/util/HashMap;->isEmpty()Z
+    402 move-result                v4
+    403 monitor-exit               v1
+    404 if-nez                     v4, +006h
+    405 const/4                    v5, 0
+    406 const/16                   v20, 0
+    407 goto                       +30h
+    408 const-string               v4, "ensureIntentDefinitionReady: start self-heal, intent definition is empty"
+    409 const/4                    v15, 0
+    410 invoke-static              v0, v4, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->w$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    411 const/16                   v18, 1
+    412 invoke-static/range        v18, Lwq;->E(Z)Z
+    413 move-result                v4
+    414 if-eqz                     v4, +009h
+    415 const/16                   v20, 0
+    416 invoke-static/range        v20, Lwq;->t(Z)V
+    417 const/4                    v4, 1
+    418 goto                       +2h
+    419 const/4                    v4, 0
+    420 monitor-enter              v1
+    421 invoke-virtual             v2, Ljava/util/HashMap;->isEmpty()Z
+    422 move-result                v2
+    423 monitor-exit               v1
+    424 if-nez                     v2, +00ch
+    425 const-string               v1, "ensureIntentDefinitionReady: recovered from assets"
+    426 const/4                    v15, 0
+    427 invoke-static              v0, v1, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    428 move/from16                v20, v4
+    429 const/4                    v5, 0
+    430 goto                       +8h
+    431 const/4                    v15, 0
+    432 const-string               v1, "ensureIntentDefinitionReady: self-heal finished but intent definition is still empty after local assets recovery"
+    433 invoke-static              v0, v1, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    434 goto                       -ah
+    435 invoke-static              v5, Lwq;->E(Z)Z
+    436 move-result                v0
+    437 if-nez                     v20, +004h
+    438 if-eqz                     v0, +007h
+    439 const/16                   v18, 1
+    440 invoke-static/range        v18, Lwq;->t(Z)V
+    441 invoke-static              v5, Lwq;->v(Z)V
+    442 const-string               v0, ""
+    443 const-string               v1, "DownloadManager"
+    444 const-string               v2, "updateWidgetServiceFromAssets"
+    445 const/4                    v15, 0
+    446 invoke-static              v1, v2, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    447 sget-object                v2, Lwq;->n Lwb1;
+    448 invoke-virtual             v2, Lwb1;->getValue()Ljava/lang/Object;
+    449 move-result-object         v2
+    450 check-cast                 v2, Lu8;
+    451 invoke-static              Lwq;->k()Landroid/content/Context;
+    452 move-result-object         v4
+    453 invoke-virtual             v2, v4, Lu8;->b(Landroid/content/Context;)Lvr0;
+    454 move-result-object         v2
+    455 if-eqz                     v2, +00bh
+    456 invoke-virtual             v2, Lvr0;->a()J
+    457 move-result-wide           v4
+    458 invoke-static              v4, v5, Ljava/lang/Long;->valueOf(J)Ljava/lang/Long;
+    459 move-result-object         v4
+    460 goto                       +2h
+    461 const/4                    v4, 0
+    462 if-eqz                     v2, +007h
+    463 invoke-virtual             v2, Lvr0;->b()Ljava/util/List;
+    464 move-result-object         v2
+    465 goto                       +2h
+    466 const/4                    v2, 0
+    467 if-nez                     v4, +00ah
+    468 const-string               v0, "updateWidgetServiceFromAssets: no need to update widgetService."
+    469 const/4                    v15, 0
+    470 invoke-static              v1, v0, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    471 goto/16                    +103h
+    472 new-instance               v5, Ljava/util/ArrayList;
+    473 invoke-direct              v5, Ljava/util/ArrayList;-><init>()V
+    474 if-eqz                     v2, +05ah
+    475 check-cast                 v2, Ljava/lang/Iterable;
+    476 invoke-interface           v2, Ljava/lang/Iterable;->iterator()Ljava/util/Iterator;
+    477 move-result-object         v2
+    478 invoke-interface           v2, Ljava/util/Iterator;->hasNext()Z
+    479 move-result                v6
+    480 if-eqz                     v6, +04eh
+    481 invoke-interface           v2, Ljava/util/Iterator;->next()Ljava/lang/Object;
+    482 move-result-object         v6
+    483 check-cast                 v6, Lvr0$a;
+    484 new-instance               v21, Lxp1;
+    485 invoke-virtual             v6, Lvr0$a;->e()Ljava/lang/String;
+    486 move-result-object         v22
+    487 invoke-virtual             v6, Lvr0$a;->c()Ljava/util/List;
+    488 move-result-object         v23
+    489 invoke-virtual             v6, Lvr0$a;->b()Ljava/lang/String;
+    490 move-result-object         v24
+    491 invoke-virtual             v6, Lvr0$a;->d()I
+    492 move-result                v25
+    493 invoke-virtual             v4, Ljava/lang/Long;->longValue()J
+    494 move-result-wide           v27
+    495 invoke-virtual             v6, Lvr0$a;->f()Ljava/lang/String;
+    496 move-result-object         v7
+    497 if-nez                     v7, +005h
+    498 move-object/from16         v29, v0
+    499 goto                       +3h
+    500 move-object/from16         v29, v7
+    501 invoke-virtual             v6, Lvr0$a;->g()Ljava/lang/String;
+    502 move-result-object         v7
+    503 if-nez                     v7, +005h
+    504 move-object/from16         v30, v0
+    505 goto                       +3h
+    506 move-object/from16         v30, v7
+    507 invoke-virtual             v6, Lvr0$a;->a()Ljava/lang/Long;
+    508 move-result-object         v6
+    509 if-eqz                     v6, +009h
+    510 invoke-virtual             v6, Ljava/lang/Long;->longValue()J
+    511 move-result-wide           v6
+    512 move-wide/from16           v31, v6
+    513 goto                       +3h
+    514 move-wide/from16           v31, v16
+    515 const/16                   v26, 2
+    516 invoke-direct/range        v21 ... v32, Lxp1;-><init>(Ljava/lang/String; Ljava/util/List; Ljava/lang/String; I I J Ljava/lang/String; Ljava/lang/String; J)V
+    517 move-object/from16         v6, v21
+    518 invoke-virtual             v5, v6, Ljava/util/ArrayList;->add(Ljava/lang/Object;)Z
+    519 goto                       -51h
+    520 sget-object                v0, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->k Lws;
+    521 invoke-static              Lwq;->k()Landroid/content/Context;
+    522 move-result-object         v2
+    523 invoke-virtual             v0, v2, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    524 move-result-object         v2
+    525 invoke-virtual             v2, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->t()Lyp1;
+    526 move-result-object         v2
+    527 iget-object                v2, v2, Lyp1;->a Ls11;
+    528 new-instance               v6, Lx9;
+    529 const/16                   v7, 25
+    530 invoke-direct              v6, v7, Lx9;-><init>(B)V
+    531 invoke-static              Ljava/lang/invoke/VarHandle;->storeStoreFence()V
+    532 const/4                    v7, 0
+    533 const/4                    v8, 1
+    534 invoke-static              v2, v7, v8, v6, Lh80;->Q(Ls11; Z Z Lc20;)Ljava/lang/Object;
+    535 invoke-virtual             v5, Ljava/util/ArrayList;->isEmpty()Z
+    536 move-result                v2
+    537 if-nez                     v2, +023h
+    538 invoke-static              Lwq;->k()Landroid/content/Context;
+    539 move-result-object         v2
+    540 invoke-virtual             v0, v2, Lws;->k(Landroid/content/Context;)Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;
+    541 move-result-object         v0
+    542 invoke-virtual             v0, Lcom/transsion/atomiccore/downloadmanager/impl/db/DownloadManagerDatabase;->t()Lyp1;
+    543 move-result-object         v0
+    544 iget-object                v2, v0, Lyp1;->a Ls11;
+    545 new-instance               v6, Ll9;
+    546 const/16                   v7, 24
+    547 invoke-direct              v6, v7, Ll9;-><init>(B)V
+    548 iput-object                v0, v6, Ll9;->d Ljava/lang/Object;
+    549 iput-object                v5, v6, Ll9;->c Ljava/lang/Object;
+    550 invoke-static              Ljava/lang/invoke/VarHandle;->storeStoreFence()V
+    551 const/4                    v7, 0
+    552 const/4                    v8, 1
+    553 invoke-static              v2, v7, v8, v6, Lh80;->Q(Ls11; Z Z Lc20;)Ljava/lang/Object;
+    554 sget-object                v0, Lwq;->n Lwb1;
+    555 invoke-virtual             v0, Lwb1;->getValue()Ljava/lang/Object;
+    556 move-result-object         v0
+    557 check-cast                 v0, Lu8;
+    558 invoke-static              Lwq;->k()Landroid/content/Context;
+    559 move-result-object         v2
+    560 invoke-virtual             v4, Ljava/lang/Long;->longValue()J
+    561 move-result-wide           v6
+    562 invoke-virtual             v0, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    563 invoke-virtual             v2, Ljava/lang/Object;->getClass()Ljava/lang/Class;
+    564 invoke-static              v2, Lpa0;->a(Landroid/content/Context;)Lpa0;
+    565 move-result-object         v0
+    566 const-string               v2, "SP_KEY_WIDGET_SERVICE_VERSION"
+    567 invoke-virtual             v0, v6, v7, v2, Lpa0;->b(J Ljava/lang/String;)V
+    568 invoke-virtual             v5, Ljava/util/ArrayList;->size()I
+    569 move-result                v0
+    570 new-instance               v2, Ljava/lang/StringBuilder;
+    571 invoke-direct              v2, Ljava/lang/StringBuilder;-><init>()V
+    572 const-string               v5, "updateWidgetServiceFromAssets done. newVersion="
+    573 invoke-virtual             v2, v5, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    574 invoke-virtual             v2, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/Object;)Ljava/lang/StringBuilder;
+    575 const-string               v4, ", newList.size="
+    576 invoke-virtual             v2, v4, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    577 invoke-virtual             v2, v0, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
+    578 invoke-virtual             v2, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+    579 move-result-object         v0
+    580 const/4                    v15, 0
+    581 invoke-static              v1, v0, v15, v3, v15, Lcom/transsion/atomiccore/common/log/LogUtils;->i$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    582 const/16                   v18, 1
+    583 invoke-static/range        v18, Lwq;->v(Z)V
+    584 goto                       +17h
+    585 move-exception             v0
+    586 invoke-static              v0, Lel1;->x(Ljava/lang/Throwable;)Lc11;
+    587 move-result-object         v0
+    588 invoke-static              v0, Ld11;->b(Ljava/lang/Object;)Ljava/lang/Throwable;
+    589 move-result-object         v3
+    590 if-eqz                     v3, +00dh
+    591 const-string               v1, "DownloadManager"
+    592 const-string               v2, "updateWidgetServiceFromAssets: failed"
+    593 const/16                   v5, 8
+    594 const/4                    v6, 0
+    595 const/4                    v4, 0
+    596 invoke-static/range        v1 ... v6, Lcom/transsion/atomiccore/common/log/LogUtils;->e$default(Ljava/lang/String; Ljava/lang/String; Ljava/lang/Throwable; Ljava/lang/Boolean; I Ljava/lang/Object;)V
+    597 return-void                
+    598 move-exception             v0
+    599 monitor-exit               v1
+    600 throw                      v0
+    601 move-exception             v0
+    602 monitor-exit               v1
+    603 throw                      v0
+    604 move-exception             v0
+    605 monitor-exit               v7
+    606 throw                      v0
+    607 move-exception             v0
+    608 monitor-exit               v1
+    609 throw                      v0

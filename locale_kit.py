@@ -338,7 +338,7 @@ UI_LABELS: dict[str, tuple[str, ...]] = {
     "important_day": (
         "重要日", "Important day", "يوم مهم",
     ),
-    "birthday": ("生日", "Birthday", "عيد الميلاد"),
+    "birthday": ("生日", "Birthday", "عيد الميلاد", "عيد ميلاد"),
     "anniversary": ("纪念日", "Anniversary", "الذكرى السنوية"),
     "exam": ("考试", "Exam Day", "يوم الاختبار", "يوم الامتحان"),
     "performance": ("观演日", "Show Day", "يوم العرض"),

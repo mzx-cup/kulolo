@@ -1,0 +1,40 @@
+2026-11-19 13:27:02.792 +08:00 | DEBUG    | androguard.core.dex:__init__:8331 - DEX None None None
+2026-11-19 13:27:02.793 +08:00 | DEBUG    | androguard.core.dex:__init__:511 - HeaderItem
+2026-11-19 13:27:02.798 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'HEADER_ITEM'
+2026-11-19 13:27:02.798 +08:00 | DEBUG    | androguard.core.dex:__init__:511 - HeaderItem
+2026-11-19 13:27:02.801 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'HEADER_ITEM'. Required time 0:00.0035
+2026-11-19 13:27:02.801 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'MAP_LIST'
+2026-11-19 13:27:02.801 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'MAP_LIST'. Required time 0:00.0000
+2026-11-19 13:27:02.803 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'STRING_DATA_ITEM'
+2026-11-19 13:27:02.841 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'STRING_DATA_ITEM'. Required time 0:00.0385
+2026-11-19 13:27:02.846 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'STRING_ID_ITEM'
+2026-11-19 13:27:02.860 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'STRING_ID_ITEM'. Required time 0:00.0141
+2026-11-19 13:27:02.866 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'TYPE_ID_ITEM'
+2026-11-19 13:27:02.872 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'TYPE_ID_ITEM'. Required time 0:00.0055
+2026-11-19 13:27:02.872 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'FIELD_ID_ITEM'
+2026-11-19 13:27:02.903 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'FIELD_ID_ITEM'. Required time 0:00.0313
+2026-11-19 13:27:02.903 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'TYPE_LIST'
+2026-11-19 13:27:02.933 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'TYPE_LIST'. Required time 0:00.0295
+2026-11-19 13:27:02.935 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'PROTO_ID_ITEM'
+2026-11-19 13:27:02.943 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'PROTO_ID_ITEM'. Required time 0:00.0085
+2026-11-19 13:27:02.943 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'METHOD_ID_ITEM'
+2026-11-19 13:27:03.054 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'METHOD_ID_ITEM'. Required time 0:00.1107
+2026-11-19 13:27:03.054 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'CLASS_DATA_ITEM'
+2026-11-19 13:27:03.173 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'CLASS_DATA_ITEM'. Required time 0:00.1188
+2026-11-19 13:27:03.174 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'DEBUG_INFO_ITEM'
+2026-11-19 13:27:03.175 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'DEBUG_INFO_ITEM'. Required time 0:00.0004
+2026-11-19 13:27:03.175 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'CODE_ITEM'
+2026-11-19 13:27:03.264 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'CODE_ITEM'. Required time 0:00.0898
+2026-11-19 13:27:03.265 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'ANNOTATION_ITEM'
+2026-11-19 13:27:03.277 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'ANNOTATION_ITEM'. Required time 0:00.0111
+2026-11-19 13:27:03.277 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'ANNOTATION_SET_ITEM'
+2026-11-19 13:27:03.279 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'ANNOTATION_SET_ITEM'. Required time 0:00.0015
+2026-11-19 13:27:03.280 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'ANNOTATION_SET_REF_LIST'
+2026-11-19 13:27:03.280 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'ANNOTATION_SET_REF_LIST'. Required time 0:00.0000
+2026-11-19 13:27:03.280 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'ENCODED_ARRAY_ITEM'
+2026-11-19 13:27:03.283 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'ENCODED_ARRAY_ITEM'. Required time 0:00.0035
+2026-11-19 13:27:03.283 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'ANNOTATIONS_DIRECTORY_ITEM'
+2026-11-19 13:27:03.286 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'ANNOTATIONS_DIRECTORY_ITEM'. Required time 0:00.0025
+2026-11-19 13:27:03.287 +08:00 | DEBUG    | androguard.core.dex:parse:7636 - Starting parsing map_item 'CLASS_DEF_ITEM'
+2026-11-19 13:27:03.329 +08:00 | DEBUG    | androguard.core.dex:parse:7757 - End of parsing map_item 'CLASS_DEF_ITEM'. Required time 0:00.0423
+DONE

@@ -11,15 +11,9 @@
 白名单语义（`SmartTrafficAbnormalWeatherType`，用户 m11067 给的命名）：
   7 暴雨 / 10 大雨 / 12 中雨 / 15 雷雨
 
-两种触发方式（用户 m09227 / m09928 指定）：
-
-**mock**（十几秒，纯调试页）
-  1. 从网络共享装 `TransAtomicBrain_full_signed(5).apk`
-  2. 打开 `com.transsion.atomicbrain/.debug.Test`，滑到最底部的智能路况区
-  3. 先点「清理智能路况当日计数」——**顺序不能反**，ability 22 已达上限时
-     后面那次评规则必 fail
-  4. 点「MOCK 智能路况卡（异常天气+末闹DISMISS+评规则）」
-  5. 回桌面，智慧建议出现「智能路况 / 大雨可能影响车费，请保持充足余额。」
+触发方式只有真实链路一种（用户 m00002 / m00239）：调试页 MOCK 触发与
+直投卡片两种方式已删除 —— mock 出的卡没有动效（安装包太旧），直投绕开
+规则引擎不算真实链路；也不再下载那个老安装包。只保留下面这条：
 
 **real**（真实链路，用户给的原始步骤）
   1. 装同一个包（没装才装）
@@ -63,9 +57,7 @@ import zlib
 import card_probe
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
-import card_inject
-
-from scenario_atomic_mock import ATOMIC_ACTIVITY, ATOMIC_PACKAGE, ensure_installed
+from scenario_atomic_mock import ATOMIC_PACKAGE
 from scenario_birthday import (
     Runner,
     _cli_emit,
@@ -84,7 +76,6 @@ from scenario_power_saving import (
 )
 
 # ── 调试页（TransAtomicBrain 17.10.00.101 起）智能路况区的控件 ──────────────
-RID_MOCK_TRAFFIC = "com.transsion.atomicbrain:id/btn_mock_smart_traffic"
 RID_RESET_TRAFFIC = "com.transsion.atomicbrain:id/btn_reset_smart_traffic_day_count"
 RID_QUERY_TRAFFIC = "com.transsion.atomicbrain:id/btn_query_smart_traffic_state"
 RID_TRAFFIC_RESULT = "com.transsion.atomicbrain:id/text_smart_traffic_mock_result"
@@ -155,43 +146,6 @@ TRAFFIC_HINTS_AR = ("حركة المرور", "الطرق", "الأمطار", "ح
 TRAFFIC_KEYWORDS = (
     TRAFFIC_HINTS_ZH[0], TRAFFIC_HINTS_ZH[1], TRAFFIC_HINTS_ZH[2],
 ) + TRAFFIC_HINTS_EN + TRAFFIC_HINTS_AR + (TRAFFIC_HINTS_ZH[3],)
-
-# ── 直投（mock）用的三语文案 ─────────────────────────────────────────────
-#
-# 键名照抄 TPK `pages/index.json` 的 `@data/*`：
-#   tvTitle   卡片左上标题（带天气图标那一行）
-#   tvTemp    底部温度（大字下面）
-#   tvWeather 底部天气词（暴雨 / Heavy rain / أمطار غزيرة）
-#   tvMessage 中部说明文字
-CARD_TEXTS: dict[str, dict[str, str]] = {
-    "zh": {
-        "tvTitle": "智能路况",
-        "tvTemp": "24°",
-        "tvWeather": "暴雨",
-        "tvMessage": "暴雨可能影响路况，请谨慎出行",
-    },
-    "en": {
-        "tvTitle": "Smart Traffic",
-        "tvTemp": "24°",
-        "tvWeather": "Heavy rain",
-        "tvMessage": "Heavy rain may affect the fare, keep enough balance.",
-    },
-    "ar": {
-        "tvTitle": "حركة المرور الذكية",
-        "tvTemp": "24°",
-        "tvWeather": "أمطار غزيرة",
-        "tvMessage": "قد تؤثر الأمطار الغزيرة على الأجرة، يرجى الاحتفاظ برصيد كافٍ.",
-    },
-}
-
-# 直投后等卡片露面的时间
-MOCK_WAIT_SEC = 25
-
-
-def card_texts(lang: str) -> dict[str, str]:
-    """取该语言的四段卡片文案，认不出的语言按英文出。"""
-    return CARD_TEXTS.get(lang, CARD_TEXTS["en"])
-
 
 def _ensure_awake(dev: Device, r: Runner) -> None:
     """保证屏幕亮着且已解锁。
@@ -982,51 +936,6 @@ def dispatch_simulate_weather(dev: Device, r: Runner, target: _dt.date,
     return True, out.strip()[:200]
 
 
-def dispatch_weather_tips(dev: Device, r: Runner,
-                          abnormal_type: int = ABNORMAL_TYPE) -> bool:
-    """降级方案 A：`data_type=WeatherTipsEvent`（DebugService 唯一接受的事件类型）。"""
-    r.step(f"降级：发 WeatherTipsEvent（abnormalWeatherType={abnormal_type}）")
-    payload = json.dumps({"abnormalWeatherType": abnormal_type,
-                          "weatherId": abnormal_type}, ensure_ascii=False)
-    dev.shell("logcat -c")
-    out = _dispatch(dev, [
-        "--es", "data_type", "WeatherTipsEvent",
-        "--es", "action_type", "listener",
-        "--es", "json_data", f"'{payload}'",
-    ])
-    time.sleep(1.5)
-    log = dev.shell("logcat -d -s TAB.DebugUtils:D TAB.RuleActionHandler:D")
-    if "unkown type" in log or "unknown type" in log:
-        r.log(f"WeatherTipsEvent 没被接受：{log.strip()[:200]}")
-        return False
-    if "handleListenerData: send event for WeatherTipsEvent" in log:
-        r.log("WeatherTipsEvent 已投递")
-        return True
-    r.log(f"投递结果不明：{out.strip()[:160]}")
-    return False
-
-
-def write_weather_via_mock_button(dev: Device, r: Runner) -> None:
-    """降级方案 B：点调试页的「MOCK 智能路况卡」把异常天气写进记忆。
-
-    注意这个按钮**顺带会把 dismiss_latch arm 成当天 08:30 并立刻评一次规则**，
-    所以卡片可能在闹钟响之前就出来了 —— 调用点要在结果里标明
-    `weather_source="mock_button_fallback"`，不要假装走的是纯真实链路。
-    """
-    r.step("降级：点「MOCK 智能路况卡」把异常天气写入记忆")
-    tap_traffic_button(dev, r, RID_RESET_TRAFFIC,
-                       "清理智能路况当日计数（ABILITY 22 上限 1）")
-    tap_traffic_button(dev, r, RID_MOCK_TRAFFIC,
-                       "MOCK 智能路况卡（异常天气+末闹DISMISS+评规则）")
-    raw = read_traffic_result(dev)
-    if raw:
-        r.log(f"mock 按钮返回：{raw.replace(chr(10), ' / ')[:400]}")
-    if "isAbnormalFromMemory=true" in raw or "回读判定=true" in raw:
-        r.ok("异常天气已写入记忆")
-    else:
-        r.log("mock 按钮没有明确回报异常天气写入成功，继续往下走")
-
-
 # ══════════════════════════════════════════════════════════════════════════
 # 闹钟：设 → 等响 → 关掉（关掉那一刻就是 ability 2 读的 dismiss_latch）
 # ══════════════════════════════════════════════════════════════════════════
@@ -1204,74 +1113,8 @@ def back_to_desktop(dev: Device, r: Runner, unlock_retries: int = 3) -> None:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# 两条路径
+# 真实链路（唯一触发方式；直投卡片 / 调试页 MOCK 已删除，用户 m00239）
 # ══════════════════════════════════════════════════════════════════════════
-def run_direct(dev: Device, r: Runner, wait_sec: int = MOCK_WAIT_SEC) -> dict:
-    """主路：直投 TACS，绕开规则引擎与天气记忆。
-
-    老的 ``run_mock`` 要在调试页点两个按钮（写天气记忆 → arm 末闹 latch →
-    评规则），任何一环不满足就出不来卡；``run_real`` 更苛刻（要写 MMKV、
-    冻天气 App、断网、等闹钟响）。这条直投路只依赖 packet 里的
-    ``.debug.DebugService``，实测三语言都能稳定出卡。
-    """
-    lang = card_inject.device_lang(dev)
-    texts = card_texts(lang)
-
-    r.step(f"清掉原子化缓存（当前语言 {lang}）")
-    card_inject.clear_atomic(dev, r)
-
-    r.step("直投智能路况卡片（MockIntentEvent → TACS）")
-    out = card_inject.inject(dev, r, card_inject.INTENT_TRAFFIC, texts, tag="traffic")
-    if not card_inject.dispatch_ok(out):
-        raise UiError(
-            "直投失败：" + (out or "（无输出）")
-            + "。常见原因：①包里没有 .debug.DebugService（老固件）；"
-              "②用了 start-foreground-service（会 5 秒后崩）。")
-    r.ok("已投递 intent")
-
-    found, kw, box = card_inject.wait_card(
-        dev, r, card_inject.INTENT_TRAFFIC, TRAFFIC_KEYWORDS,
-        wait_sec=int(wait_sec), shot_tag="智能路况卡片")
-    return {
-        "method": "direct",
-        "lang": lang,
-        "card_keywords": TRAFFIC_KEYWORDS,
-        "card_text": found,
-        "card_keyword": kw or "",
-        "card_box": box,
-        "dispatch": out,
-        "wait_sec": int(wait_sec),
-    }
-
-
-def run_mock(dev: Device, r: Runner, wait_sec: int = WAIT_CARD_SEC) -> dict:
-    """mock 路径：清当日计数 → mock 智能路况卡 → 回桌面 → 等卡。"""
-    ensure_installed(dev, r)
-    _ensure_network(dev, r)
-    open_debug_page(dev, r)
-    scroll_to_traffic(dev, r)
-
-    # 顺序不能反：ability 22 一天只给 1 次，不先清计数后面的评规则必 fail
-    tap_traffic_button(dev, r, RID_RESET_TRAFFIC,
-                       "清理智能路况当日计数（ABILITY 22 上限 1）")
-    r.log(f"清理结果：{read_traffic_result(dev).replace(chr(10), ' / ')[:200]}")
-
-    tap_traffic_button(dev, r, RID_MOCK_TRAFFIC,
-                       "MOCK 智能路况卡（异常天气+末闹DISMISS+评规则）")
-    raw = read_traffic_result(dev)
-    if raw:
-        r.log(f"mock 返回：{raw.replace(chr(10), ' / ')[:500]}")
-
-    back_to_desktop(dev, r)
-    hit = wait_traffic_card(dev, r, int(wait_sec))
-    return {
-        "method": "mock",
-        "mock_result": (raw or "")[:600],
-        "card_text": hit,
-        "wait_sec": int(wait_sec),
-    }
-
-
 def traffic_card_dispatched(dev: Device) -> str | None:
     """logcat 兜底：智能路况卡是不是已经触发/曝光了。
 
@@ -1414,6 +1257,25 @@ def _arm_alarm_and_wait(dev: Device, r: Runner, *, wait_sec: int,
     return alarm_at, rang, wait_traffic_card(dev, r, int(wait_sec))
 
 
+def _ensure_atomic_present(dev: Device, r: Runner) -> None:
+    """确认 atomicbrain 装着就行 —— 不下载、不覆盖安装任何 APK。
+
+    以前这里调 `ensure_installed`，版本不够就从网络共享拉
+    `TransAtomicBrain_full_signed(5).apk`。用户 m00239 明确说那个包太旧
+    （mock 触发的卡没有动效）、别再下载，所以只做存在性检查。
+    MMKV 注入要 `run-as`，需要 debuggable 的包；系统自带包如果不可调试，
+    `inject_weather_memory` 会在写入时报错，那属于环境问题、不在这里兜。
+    """
+    out = (dev.shell(f"pm path {ATOMIC_PACKAGE}") or "").strip()
+    if "package:" not in out:
+        raise UiError(
+            f"{ATOMIC_PACKAGE} 没安装，真实链路跑不了。"
+            "按用户要求不会自动下载安装包，请手动装好可用的 atomicbrain。")
+    code = (dev.shell(f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionCode")
+            or "").strip()
+    r.log(f"atomicbrain 在位：{out.splitlines()[0][:120]}（{code or '版本未知'}）")
+
+
 def run_real(dev: Device, r: Runner, *,
              abnormal_type: int = ABNORMAL_TYPE,
              wait_sec: int = WAIT_CARD_SEC,
@@ -1422,7 +1284,8 @@ def run_real(dev: Device, r: Runner, *,
              retry_on_miss: bool = True) -> dict:
     """real（真实）路径 —— 正常链路全程不打开 test brain 软件。
 
-    1) 检查/安装 TransAtomicBrain_full_signed(5).apk
+    1) 确认 atomicbrain 已安装 —— **不再自动下载/覆盖安装网络共享上的老包**
+       （TransAtomicBrain_full_signed(5).apk，用户 m00239：出卡没有动效、太旧）
     2) 打开天气 App（GDPR 授权 + 定位授权 + 下拉刷新），让它 ingest 一次快照
     3) 系统时间调到当天 12 点前
     4) `logcat | grep -Ei 'WeatherMemorySimulator|isAbnormalFromMemory|
@@ -1440,7 +1303,7 @@ def run_real(dev: Device, r: Runner, *,
     了），再重新注入天气记忆 + 重设闹钟跑一遍。只有这条重试路径会打开调试页，
     正常链路完全不碰它。
     """
-    ensure_installed(dev, r)
+    _ensure_atomic_present(dev, r)
     _ensure_network(dev, r)
 
     target = device_date(dev)
@@ -1600,7 +1463,7 @@ def _run_real_body(dev: Device, r: Runner, target, abnormal_type: int,
 
 
 def run(dev: Device | None = None, emit=None, *,
-        method: str = "mock",
+        method: str = "real",
         abnormal_type: int = ABNORMAL_TYPE,
         off_sec: int = OFF_SECONDS,
         wait_sec: int = WAIT_CARD_SEC,
@@ -1613,8 +1476,12 @@ def run(dev: Device | None = None, emit=None, *,
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
 
-    if method not in ("direct", "mock", "real"):
-        raise UiError(f"未知触发方式 {method!r}，只能是 direct / mock / real")
+    # 触发方式已删到只剩真实链路（直投卡片 / 调试页 MOCK 已删除，用户 m00239）。
+    # 老前端可能还带过来 method=direct/mock：不报错、只记一行，一律走真实链路。
+    if method not in ("real", "direct", "mock", ""):
+        raise UiError(f"未知触发方式 {method!r}，现在只保留 real（真实链路）")
+    if method != "real":
+        r.log(f"触发方式 {method!r} 已下线（直投/调试页 MOCK 已删除），本次走真实链路")
     if not (20 <= wait_sec <= 240):
         raise UiError("wait_sec（解锁后等卡片）必须在 20~240 秒之间")
     if not (10 <= alarm_wait <= 300):
@@ -1635,21 +1502,16 @@ def run(dev: Device | None = None, emit=None, *,
         hour, minute = int(hour), int(minute)
     except (TypeError, ValueError):
         raise UiError(f"系统时间 {hour!r}:{minute!r} 不是合法时分")
-    if method == "real" and not (0 <= hour <= 11):
+    if not (0 <= hour <= 11):
         raise UiError(
             f"真实链路的系统时间必须在当天 12 点前（规则 2 的时间窗是 "
             f"00:00~11:59），收到 {hour:02d}:{minute:02d}")
 
     try:
-        if method == "direct":
-            out = run_direct(dev, r, min(int(wait_sec), MOCK_WAIT_SEC))
-        elif method == "mock":
-            out = run_mock(dev, r, wait_sec)
-        else:
-            out = run_real(dev, r, abnormal_type=abnormal_type,
-                           wait_sec=wait_sec, alarm_wait=alarm_wait,
-                           hour=int(hour), minute=int(minute),
-                           retry_on_miss=bool(retry_on_miss))
+        out = run_real(dev, r, abnormal_type=abnormal_type,
+                       wait_sec=wait_sec, alarm_wait=alarm_wait,
+                       hour=int(hour), minute=int(minute),
+                       retry_on_miss=bool(retry_on_miss))
     finally:
         # 跑挂了也把屏幕恢复成常亮，别让设备停在「息屏/等闹钟」的半路状态
         try:
@@ -1699,19 +1561,10 @@ def run(dev: Device | None = None, emit=None, *,
         ok = r.confirm()
     if not ok:
         hint = (
-            "常见原因：①天气记忆里的 abnormalWeatherType 不在白名单 "
-            f"{ABNORMAL_WHITELIST}（自检按钮可查）；②当天额度已用掉"
-            f"（ability 22 每天 1 次，先点「清理当日计数」）；"
-            "③末闹 dismiss_latch 落在 12:00 之后（规则 2 的时间窗是 00:00~11:59）"
-            if method == "mock" else
             "常见原因：①这个版本的 atomicbrain 不认识 simulate_weather_memory，"
             "天气接口也不下发 abnormalWeatherType，记忆里进不了白名单值；"
             "②闹钟没响或没被关掉，dismiss_latch 没写入；"
-            "③当天额度已用掉（ability 22 每天 1 次）"
-            if method == "real" else
-            "常见原因：①包里没有 .debug.DebugService（老固件）；"
-            "②小部件被别的高优先级卡占满（先 pm clear launcher3 + atomicbrain）；"
-            "③当前语言不在中/英/阿三语里，文案对不上")
+            "③当天额度已用掉（ability 22 每天 1 次）")
         raise UiError(
             f"等了 {int(wait_sec)} 秒，既没在桌面看到智能路况卡片，"
             f"日志里也没有 tvTitle 含「智能路况」的渲染记录。{hint}")
@@ -1724,44 +1577,27 @@ def run(dev: Device | None = None, emit=None, *,
     out["triggered"] = bool(hit)
     out["card_shown"] = shown or ""
     out["rule_id"] = RULE_ID
-    if method == "direct":
-        out["summary"] = (
-            f"完成。直投路径：把 AITIPS_Road_conditions 的 intent 连同 TPK 渲染字段"
-            f"（tvTitle / tvTemp / tvWeather / tvMessage）交给 atomicbrain 的 "
-            f"DebugService（action_type=mock_json、data_type=MOCK_INTENT），"
-            f"由 TACS 取 TPK 90819 渲染，绕开规则引擎、天气记忆与闹钟。"
-            f"语言 = {out.get('lang', '')}，桌面智慧建议出现「智能路况」。")
-    elif method == "mock":
-        out["summary"] = (
-            "完成。已通过 TransAtomicBrain 调试页触发智能路况卡片："
-            "先清理 rule 10058 的当日计数，再点「MOCK 智能路况卡」"
-            "（写入异常天气记忆 + arm 末闹 latch + 评规则），回桌面后"
-            "智慧建议出现「智能路况」。")
-    else:
-        seen = "智慧建议出现「智能路况」" if hit else "但桌面上没有等到卡片"
-        out["summary"] = (
-            f"完成真实链路（全程没打开 test brain）：打开天气 App → 系统时间调到当天 "
-            f"{int(hour):02d}:{int(minute):02d}（12 点前）→ 发 simulate_weather_memory"
-            f"（{'被接受' if out.get('simulate_accepted') else '该版本不认识这个 action'}）→ "
-            f"设 {out.get('alarm_at')} 的闹钟 → "
-            f"息屏等响（{'已响并关闭' if out.get('alarm_rang') else '未响'}）→ "
-            f"解锁回桌面 → {seen}。")
+    seen = "智慧建议出现「智能路况」" if hit else "但桌面上没有等到卡片"
+    out["summary"] = (
+        f"完成真实链路（全程没打开 test brain）：打开天气 App → 系统时间调到当天 "
+        f"{int(hour):02d}:{int(minute):02d}（12 点前）→ 发 simulate_weather_memory"
+        f"（{'被接受' if out.get('simulate_accepted') else '该版本不认识这个 action'}）→ "
+        f"设 {out.get('alarm_at')} 的闹钟 → "
+        f"息屏等响（{'已响并关闭' if out.get('alarm_rang') else '未响'}）→ "
+        f"解锁回桌面 → {seen}。")
     return out
 
 
 if __name__ == "__main__":
     import argparse
+    import sys
 
-    ap = argparse.ArgumentParser(description="智能路况卡片")
-    ap.add_argument("method_pos", nargs="?", default="",
-                    help="（兼容旧用法）direct / mock / real")
-    ap.add_argument("--method", default="", choices=["", "direct", "mock", "real"])
+    ap = argparse.ArgumentParser(description="智能路况卡片（只走真实链路）")
     ap.add_argument("--wait-sec", type=int, default=WAIT_CARD_SEC)
     args = ap.parse_args()
 
-    want = args.method or args.method_pos or "direct"
     try:
-        out = run(emit=_cli_emit, method=want, wait_sec=args.wait_sec)
+        out = run(emit=_cli_emit, wait_sec=args.wait_sec)
         print("\n完成：", out)
     except UiError as exc:
         print(f"\n失败：{exc}", file=sys.stderr)
