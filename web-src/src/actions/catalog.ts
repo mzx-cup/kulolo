@@ -246,10 +246,12 @@ export function loadPrefs(): void {
     state.collapsed = new Set(rawCollapsed as string[]);
     collapsedRestored = true;
   } else {
-    /* 首次访问：没有历史折叠记录。
-     * 30 个场景、10 个分组如果全展开，侧栏内容会溢出一倍多，分组头被
-     * 挤出可视区，用起来像「点不动」。所以首次全部收起，只自动展开
-     * 「当前选中场景所在的那一组」，用户再按需展开其它。 */
+    /* 首次访问：没有历史折叠记录 —— 默认**全部展开**。
+     *
+     * 以前这里是「全部收起」，理由是 30 个场景展开后分组头会被挤出可视区。
+     * 用户明确要求改成默认展开（缩略图已经走小图，全展开也不会再拖慢滚动），
+     * 所以这里留空 Set 就行。折叠本身没变，用户想收就点箭头 / 顶部一键收起，
+     * 选择照样记在 localStorage 里。 */
     state.collapsed = new Set();
     collapsedRestored = false;
   }
@@ -263,17 +265,17 @@ export function loadPrefs(): void {
   state.theme = theme === "light" ? "light" : "dark";
 }
 
-/** 有没有恢复过用户的折叠偏好（false = 本次是首次，需要给个默认展开策略） */
+/** 有没有恢复过用户的折叠偏好（false = 本次是首次，走默认展开） */
 let collapsedRestored = false;
 
-/** 首次进入时默认全部收起。
+/** 首次进入时确认「默认展开」。留着这个函数是因为它还得把默认值写回
+ *  localStorage：不写的话每次刷新都被当成「首次」，用户收起过的分组会在
+ *  下一轮刷新时又展开回来。
  *
- *  为什么不是「展开当前选中组」：重要日卡片一个组就有 8 个条目，
- *  展开后仍会把后面 9 个分组头推出可视区 —— 用户看到的就是「点不动」。
- *  全部收起时 10 个分组头能一次看全（实测无溢出），想看哪个点箭头即可。
- *  已有历史偏好时尊重用户自己的选择，不覆盖。 */
+ *  已有历史偏好时什么都不做 —— 用户自己收过的分组不被覆盖。 */
 export function applyInitialCollapse(): void {
   if (collapsedRestored) return;
-  state.collapsed = new Set(state.groups.map((g) => g.name));
-  writeJSON(STORAGE_KEYS.collapsed, [...state.collapsed]);
+  // 首次访问：默认全展开（state.collapsed 已经是空 Set，这里只落盘）
+  state.collapsed = new Set();
+  writeJSON(STORAGE_KEYS.collapsed, []);
 }

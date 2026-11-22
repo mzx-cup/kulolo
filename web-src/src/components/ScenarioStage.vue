@@ -1,16 +1,17 @@
 <script lang="ts">
 import { computed, defineComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { state } from "@/stores/core";
-import type { ScenarioView } from "@/types/api";
+import type { ScenarioParam, ScenarioView } from "@/types/api";
 import { currentVisible, trySelect, isFavorite, toggleFavorite, isBusy } from "@/actions/catalog";
 import { iconBody } from "@/lib/icons";
 import { pad2 } from "@/lib/format";
-import { artFor } from "@/actions/cards";
-import { specValue as specVal } from "@/actions/params";
+import { previewUrl } from "@/actions/cards";
+import { isInlineParam, setParam, specValue as specVal } from "@/actions/params";
 import { oobeBlockReason, oobeBlockLabel } from "@/actions/oobe";
 import { capsOf } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
 import { toast } from "@/actions/toast";
+import SelectMenu from "@/components/SelectMenu.vue";
 
 /**
  * 沉浸式场景卡片轮播（中央舞台 / coverflow）。
@@ -47,10 +48,14 @@ interface DeckItem {
   /** 相对视觉中心的偏移（卡位单位） */
   d: number;
   style: Record<string, string>;
+  /** 卡片小图地址（服务端缩好的 192px WebP；空串 = 这张卡没有图，退回 SVG 图标）。
+   *  跟 deck 一起算好，模板里不再反复调 artFor。 */
+  art: string;
 }
 
 export default defineComponent({
   name: "ScenarioStage",
+  components: { SelectMenu },
   setup() {
     const list = computed<ScenarioView[]>(() => currentVisible());
 
@@ -148,7 +153,7 @@ export default defineComponent({
       if (n === 0) return [];
       if (n === 1) {
         const card = list.value[0];
-        return [{ key: card.id, card, slot: 0, d: 0, style: slotStyle(0) }];
+        return [{ key: card.id, card, slot: 0, d: 0, style: slotStyle(0), art: previewUrl(card.id, 192) }];
       }
       const base = Math.round(visualC.value);
       const items: DeckItem[] = [];
@@ -162,7 +167,8 @@ export default defineComponent({
         const d = slot - visualC.value;
         /* key 只用 card.id（稳定），不用 slot —— 否则卡片绕环到另一端时
            key 变了会被 Vue 卸载重建，又出现「内容瞬间消失再显现」的闪烁。 */
-        items.push({ key: card.id, card, slot, d, style: slotStyle(d) });
+        // 舞台卡 62px，2 倍屏 124px，取 192 档够用且只剩 4KB 上下
+        items.push({ key: card.id, card, slot, d, style: slotStyle(d), art: previewUrl(card.id, 192) });
       }
       return items;
     });
@@ -174,7 +180,11 @@ export default defineComponent({
       return g?.tone ?? "var(--tone-amber)";
     });
 
-    const paramCount = computed(() => center.value?.params?.length ?? 0);
+    /* 角标只数「还在浮层里」的参数：触发语言与第几次触发已经搬到卡片上了，
+       再算进来会让人以为浮层里还有两项没看到。 */
+    const paramCount = computed(
+      () => (center.value?.params ?? []).filter((p) => !isInlineParam(p.key)).length,
+    );
     const favorited = computed(() => (center.value ? isFavorite(center.value.id) : false));
     const runningThis = computed(() => state.running && state.selected?.id === center.value?.id);
     const runLabel = computed(() => (runningThis.value ? "运行中" : state.runLabel));
@@ -195,6 +205,50 @@ export default defineComponent({
     }
     function isCenterSlot(it: DeckItem): boolean {
       return it.slot === index.value;
+    }
+
+    /* ── 卡片上直接呈现的两个参数 ────────────────────────────────
+     * 触发语言（locale）与第几次触发（trigger_no）是「跑之前必须确认一眼」的两项，
+     * 藏在参数浮层里意味着每次都要「点开面板 → 改 → 关掉」。现在它们贴在收藏按钮
+     * 上下：上方「第几次触发」（只有带频控的卡有），下方「将以「中文」的方式触发」。
+     * 参数定义仍来自后端（_scenarios_json 注入），这里只负责取出来渲染。 */
+
+    /** 取某张卡里的一个参数定义（没有就 null） */
+    function paramOf(card: ScenarioView | null, key: string): ScenarioParam | null {
+      return card?.params?.find((p) => p.key === key) ?? null;
+    }
+
+    /** 「第几次触发」：只有带频控的卡才注入，没有就整行不渲染 */
+    function triggerNoOf(it: DeckItem): ScenarioParam | null {
+      return paramOf(it.card, "trigger_no");
+    }
+
+    /** 「触发语言」：后端给每张卡都补了这一项（恒为 params 的最后一项） */
+    function localeOf(it: DeckItem): ScenarioParam | null {
+      return paramOf(it.card, "locale");
+    }
+
+    /** 下拉选项转成 SelectMenu 认的形状（v 一律字符串化） */
+    function optsOf(p: ScenarioParam | null): { v: string; t?: string }[] {
+      return (p?.options ?? []).map((o) => ({ v: String(o.v), t: o.t }));
+    }
+
+    /** 这张卡某个行内参数的当前值：选中卡读编辑态，其它卡用自己的默认值。
+     *  （侧卡也在渲染同一套控件，不能让它们显示成选中卡的值） */
+    function inlineValue(it: DeckItem, p: ScenarioParam | null): string {
+      if (!p) return "";
+      const isSel = it.card.id === state.selected?.id;
+      const live = isSel ? state.params[p.key] : undefined;
+      return live ?? String(p.value ?? p.options?.[0]?.v ?? "");
+    }
+
+    /** 行内参数改动：只有「中央卡且就是当前选中卡」才写进 state.params。
+     *  侧卡上的控件是纯视觉（整行 pointer-events:none），点下去等于点这张卡本身，
+     *  会走正常的切卡流程，不会把参数写到别的卡上。 */
+    function onInlineSelect(it: DeckItem, key: string, value: string): void {
+      if (!isCenterSlot(it)) return;
+      if (it.card.id !== state.selected?.id) return;
+      setParam(key, value);
     }
 
     /** 同步 state.selected 到轮播索引（外部点分类/最近/搜索都走这里）。
@@ -246,7 +300,7 @@ export default defineComponent({
          `.stage-desc-more`（展开/收起）必须在这里拦下来：一旦放过去，按下就会
          setPointerCapture 到视口上，手抖超过 4px 指针就被判成拖拽，pointerup 不再
          落在按钮上 —— 按钮的 click 直接被吞掉，表现就是「点了没反应」。 */
-      if (t && t.closest("a, input, select, textarea, .stage-actions, .stage-desc-more")) return;
+      if (t && t.closest("a, input, select, textarea, .stage-actions, .stage-desc-more, .stage-paramline")) return;
 
       const sideEl = t?.closest<HTMLElement>(".stage-card.is-side") ?? null;
       downWasSide = !!sideEl;
@@ -842,6 +896,11 @@ export default defineComponent({
       deckStyle,
       isCenterSlot,
       sideTone,
+      triggerNoOf,
+      localeOf,
+      optsOf,
+      inlineValue,
+      onInlineSelect,
       onPointerDown,
       onPointerMove,
       onPointerUp,
@@ -861,7 +920,6 @@ export default defineComponent({
       descIsLong,
       stageGrow,
       iconBody,
-      artFor,
       specVal,
       pad2,
     };
@@ -938,7 +996,9 @@ export default defineComponent({
           <span v-if="isCenterSlot(it)" class="stage-card-glow" aria-hidden="true" />
           <span v-if="isCenterSlot(it)" class="stage-card-topline" aria-hidden="true" />
           <span class="stage-card-glyph" aria-hidden="true">
-            <img v-if="artFor(it.card.id)" :src="artFor(it.card.id)" alt="" loading="lazy" decoding="async" @error="(($event.target as HTMLImageElement).style.display = 'none')" />
+            <!-- 小图预取：这里只显示 62px，吃 512px 素材 / 整屏实拍纯属浪费。
+                 服务端缩好的 192 档约 4KB，弱网也不会在切卡时白一下。 -->
+            <img v-if="it.art" :src="it.art" alt="" width="62" height="62" loading="eager" decoding="async" @error="(($event.target as HTMLImageElement).style.display = 'none')" />
             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" :stroke-width="isCenterSlot(it) ? 1.6 : 1.5" stroke-linecap="round" stroke-linejoin="round" v-html="iconBody(it.card)" />
           </span>
 
@@ -993,6 +1053,23 @@ export default defineComponent({
               </svg>
               {{ it.card.unsupported_note }}
             </div>
+          </div>
+
+          <!-- 第几次触发：只有带频控的卡才有这一项（后端 _wire_freq_params 注入）。
+               放在收藏按钮上方 —— 它决定「这次跑的是第几次」，先于运行按钮被看到。 -->
+          <div
+            v-if="triggerNoOf(it)"
+            class="stage-paramline is-trigger"
+            :class="{ 'is-live': isCenterSlot(it) }"
+          >
+            <span class="paramline-k">第几次触发</span>
+            <SelectMenu
+              class="sel-inline"
+              :label="'第几次触发'"
+              :options="optsOf(triggerNoOf(it))"
+              :model-value="inlineValue(it, triggerNoOf(it))"
+              @update:model-value="(v: string) => onInlineSelect(it, 'trigger_no', v)"
+            />
           </div>
 
           <!-- 操作区：中央卡可交互，侧卡只保留视觉（富内容随 --rich 淡出） -->
@@ -1079,6 +1156,26 @@ export default defineComponent({
               </svg>
               <span v-if="paramCount" class="stage-icbadge">{{ paramCount }}</span>
             </button>
+          </div>
+
+          <!-- 触发语言：每张卡都有这一项（后端恒补在 params 末尾）。
+               放在收藏按钮下方，用一句话把「将以哪种语言触发」说清楚，
+               其中语言名本身就是下拉按钮 —— 改成「英语」「阿拉伯语」直接在这里点。 -->
+          <div
+            v-if="localeOf(it)"
+            class="stage-paramline is-locale"
+            :class="{ 'is-live': isCenterSlot(it) }"
+            :title="'开跑前会先把手机系统语言切过去，2~3 秒生效、不用重启；与本机当前语言相同时会跳过。只有机器没有 cmd locale（Android 12 及更早）时才会退回「写语言列表 + 重启一次」'"
+          >
+            <span class="paramline-k">将以「</span>
+            <SelectMenu
+              class="sel-inline"
+              :label="'触发语言'"
+              :options="optsOf(localeOf(it))"
+              :model-value="inlineValue(it, localeOf(it))"
+              @update:model-value="(v: string) => onInlineSelect(it, 'locale', v)"
+            />
+            <span class="paramline-k">」的方式触发</span>
           </div>
 
           <div class="stage-progress" v-if="runningThis || state.progress > 0">

@@ -29,7 +29,7 @@ export default defineComponent({
     </button>
 
     <div v-if="gallery.length > 1" class="card-zoom-group">
-      <figure v-for="a in gallery" :key="a.lang" class="card-zoom-item" :class="`lang-${a.lang}`">
+      <figure v-for="a in gallery" :key="a.src" class="card-zoom-item" :class="`lang-${a.lang}`">
         <img class="card-zoom-img" :src="a.src" :alt="a.alt" loading="eager" decoding="async" />
         <figcaption class="card-zoom-tag">{{ a.label }}</figcaption>
       </figure>

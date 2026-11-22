@@ -32,6 +32,12 @@
 `one_tap_food_zh|en|ar.png`）。`cardArt.ts` 里用 `LANG_ART` 存成「一个场景一组图」：
 - **场景中心缩略图固定用中文那张**（组内第一张），不走实拍图 —— 实拍图会随
   「上次跑场景时手机是什么语言」跳变，而产品要求缩略图恒定中文。
+- **缩略图走服务端派生的小图**（`/api/cards/<id>.png?w=96`、静态素材是
+  `/cards/<name>.png?w=96`）：卡片原图是 512×512 设计稿（200~400KB）或 1080×2364
+  的整屏实拍（单张最大 2.2MB），而缩略图只有 30~62px。`card_thumbs.py` 按宽度
+  现场缩成 WebP（96 档约 2KB、192 档约 4KB），结果落盘缓存到状态目录 `thumbs/`，
+  缓存名带源文件 mtime+size 指纹，源图重跑覆盖后自动换名。响应带
+  `immutable` 强缓存，滚动来回不再重复下载；灯箱要原图就别带 `?w=`。
 - **点缩略图展开的沉浸页（CardZoom 灯箱）一次陈列三张**，按中 → 英 → 阿顺序，
   每张带语言角标；阿语那张的角标走 RTL。
 - 阿语文案的卡图必须真机切语言抓（`cmd locale set-device-locale ar-EG`），
@@ -1332,6 +1338,38 @@ if page_id:
 航班延误页还额外把 `checkInVisibility` 与 `separatorVisibility` 设成 `gone`
 —— 延误了就不再给「办理值机」入口，也不画那条分隔线。
 
+### 检票口常态：同一张卡的另一半（场景 `train_gate`）
+
+火车检票口这张卡实际上是**两种形态**，版式逐像素一致，只差 B15 右边那个橙黄
+「变更」小方块画不画：
+
+| | 场景 | 页 | data 块 |
+|---|---|---|---|
+| 变更（有黄块） | `train_gate_change` | `index_ticket_gate_change.json` | `delayVisibility=visible` + 橙底橙字 + `change.png` |
+| **常态（无黄块）** | **`train_gate`** | **`index_ticket_gate.json`** | **`delayVisibility=gone` + 全透明 + 空图串** |
+
+真实链路里 `TrainChinaCardPublisher.sendGateTrainIntent(JSONObject, Z)` 的 `Z`
+就是这个开关：12306 短信解析出车次与检票口之后，**第一次出卡走常态**
+（`Z=false`），只有检票口真的变了才补一张「变更」（`Z=true`）。所以常态不是
+「另一张卡」，而是同一张卡先出现的那一版。
+
+跑法（`main.py` 里把 `change: False` 放进场景的 `hidden`，由
+`_allowed_params` 自动带成默认值，前端不用多一个开关）：
+
+```bash
+python scenario_train_gate.py --normal --serial <SN> --wait-sec 40
+```
+
+```python
+# 后端 / 前端走场景 id 即可
+POST /api/scenario/train_gate  {"serial": "...", "wait_sec": 40}
+#   → params 回显里能看到 "change": False
+```
+
+认卡关键词要换：常态卡上没有「变更」两个字了，只能靠 `("D7923", "检票口")`
+（英文 `"Ticket gate"`、阿语 `"بوابة التذكرة"`）。**不要用「检票口」单独判**——
+两种形态都有这三个字，会截错。
+
 ### 渲染字段
 
 火车检票口变更（`businessData.data`）：
@@ -1382,15 +1420,17 @@ transferRide:skip later fans trip trainNo=
 
 ### 实测（设备 Infinix X6766 `ro.build.version.sdk=37`）
 
-| | 火车检票口变更 | 航班延误 |
-|---|---|---|
-| 出卡位置 | 第 2 屏 | 第 3 屏 |
-| 单轮耗时 | 约 26 秒 | 约 31 秒 |
-| 成功率 | **5/5 = 100%** | **5/5 = 100%** |
-| 卡片本体 | `(611,213)-(1153,801)` | 同左 |
+| | 火车检票口变更 | 火车检票口常态 | 航班延误 |
+|---|---|---|---|
+| 出卡位置 | 第 2 屏 | 第 2 屏 | 第 3 屏 |
+| 单轮耗时 | 约 26 秒 | 约 27 秒 | 约 31 秒 |
+| 成功率 | **5/5 = 100%** | **后端一键运行 1/1 命中** | **5/5 = 100%** |
+| 卡片本体 | `(611,213)-(1153,801)` | 同左 | 同左 |
+| 卡面裁切 | `(639,238,1125,724)` | `(639,241,1125,727)` | 同左 |
 
 ```bash
 python scenario_train_gate.py --wait-sec 40 --serial <SN>     # 火车检票口变更
+python scenario_train_gate.py --normal --wait-sec 40 --serial <SN>   # 火车检票口常态
 python scenario_flight.py --mode mock --variant delay \
        --wait-sec 40 --serial <SN>                            # 航班延误
 ```
@@ -1845,7 +1885,8 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 
 界面按「场景目录 / 工作台 / 实时画面」三块重做，场景数涨到 30+ 也不会挤：
 
-- **场景目录**：搜索（`/` 或 `Ctrl+K`）、分组筛选、分组折叠、最近使用；
+- **场景目录**：搜索（`/` 或 `Ctrl+K`）、分组筛选、分组折叠（默认全部展开，
+  折叠状态记在 `localStorage` 的 `ui.collapsedGroups`）、最近使用；
   窄屏（≤1280px）自动收成抽屉，点顶栏「场景目录」打开。
 - **工作台**：选中场景 → 调参数 → 一键运行；运行时显示进度、用时、
   步骤序列和日志，可暂停 / 结束；底部参数条支持一键恢复默认。
@@ -1864,7 +1905,21 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 
 ## 触发语言（中文 / 英语 / 阿拉伯语）
 
-每个场景的参数末尾都有一个「触发语言」下拉：
+每个场景的参数末尾都有一个「触发语言」下拉。**前端把它和「第几次触发」从参数浮层里
+搬到了卡片上**（见本节下面的位置表），浮层里只剩真正需要键盘输入的那几项：
+
+| 位置 | 内容 | 哪些卡有 |
+| --- | --- | --- |
+| 收藏按钮**上方** | `第几次触发 ［第 1 次（当天，默认）］` | 只有带频控的卡（后端注入 `trigger_no`） |
+| 收藏按钮**下方** | `将以「［中文］」的方式触发` | 全部卡（后端恒补 `locale`） |
+
+两行里的值都是**行内下拉**：语言名本身就是按钮，点开在 body 里 Teleport 出 listbox
+（`中文 / 英语 / 阿拉伯语`），选中即写进 `state.params`，随运行按钮一起提交。
+实现集中在 `web-src/src/actions/params.ts` 的 `INLINE_PARAM_KEYS` / `isInlineParam()`、
+`ScenarioStage.vue` 的两个 `.stage-paramline`、以及 `_stage.scss` 里同名的那一段；
+`ParamsPop.vue` 按同一份名单把这两项从浮层里滤掉。
+
+三个选项对应写进系统的语言 tag：
 
 | 选项 | 首选 tag | 实测落到 |
 | --- | --- | --- |
@@ -1872,7 +1927,8 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 | 英语 | `en-US` | `en-US` |
 | 阿拉伯语 | `ar-SA` | `ar-EG`（这台机器没编译 ar-SA） |
 
-选中的语言和手机当前语言不同时，**开跑前会先把系统语言切过去，不需要重启手机**：
+选中的语言和手机当前语言不同时，**开跑前会先把系统语言切过去，不需要重启手机**
+（只有机器没有 `cmd locale`、退回老路时才会重启一次，约 1~2 分钟）：
 
 ```bash
 adb shell cmd locale set-device-locale ar-EG     # 2~3 秒后整机界面就换语言

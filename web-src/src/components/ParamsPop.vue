@@ -10,7 +10,7 @@ import {
 } from "vue";
 import { state } from "@/stores/core";
 import type { ScenarioParam } from "@/types/api";
-import { resetParams, setParam } from "@/actions/params";
+import { isInlineParam, resetParams, setParam } from "@/actions/params";
 import { resetRunUi } from "@/actions/session";
 import { toast } from "@/actions/toast";
 import { replayClass } from "@/lib/dom";
@@ -42,7 +42,10 @@ export default defineComponent({
   components: { SelectMenu },
   setup() {
     const sel = computed(() => state.selected);
-    const params = computed<ScenarioParam[]>(() => sel.value?.params ?? []);
+    /* 触发语言 / 第几次触发已经搬到卡片上（收藏按钮上下），浮层里不再重复一遍。 */
+    const params = computed<ScenarioParam[]>(
+      () => (sel.value?.params ?? []).filter((p) => !isInlineParam(p.key)),
+    );
 
     const panel = ref<HTMLElement | null>(null);
     const style = ref<Record<string, string>>({});

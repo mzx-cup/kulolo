@@ -136,6 +136,31 @@ def dispatch_ok(out: str) -> bool:
 
 # ── 载荷与直投 ──────────────────────────────────────────────────────
 
+def device_epoch_ms(dev: Device) -> int:
+    """读**设备自己的**当前时间（毫秒）。读不到就退回本机时间。
+
+    为什么必须用设备时间：TACS 的 ``handleTpkIntent`` 拿载荷里的
+    ``intentTimestamp`` 跟**设备**的 ``System.currentTimeMillis()`` 比
+    ``expireTime``（火车卡 1800 秒），差太多就整条丢掉 ——
+
+        handleTpkIntent: filter by expireTime, intentId=..., timestamp=...,
+        currentTime=..., expireTime=1800000
+        handleReceiveIntent: dispatchServices availableIntentInfoToDispatch=[]
+
+    设备时间被场景拨过（本项目天天拨：2026-12 / 2027-04 / +3 天…），与本机
+    时钟能差几个月。早先 ``build_payload`` 用 ``time.time()`` 算戳，结果
+    「时间被拨过的机器直投永远不出卡」，而日志只说 filter by expireTime，
+    很容易被误判成 TPK 没注册 / 小部件坏了。改成读设备时间后一次就中。
+
+    ``date +%s`` 只到秒，乘 1000 即可 —— TACS 只做区间比较，不需要毫秒精度。
+    """
+    out = _run(dev, 'date +%s')
+    digits = ''.join(ch for ch in out if ch.isdigit())
+    if digits:
+        return int(digits[:12]) * 1000
+    return int(time.time() * 1000)
+
+
 def build_payload(intent_id: str, data: dict, ts: int | None = None,
                   page_id: str | None = None) -> str:
     """拼一条 TACS 认的 intent JSON（紧凑、UTF-8、不转义中文）。
@@ -178,7 +203,7 @@ def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
                 停电卡是 ``tvTitle/tvDate/tvTimeRange/tvSubtitle/tvSource``，
                 路况卡是 ``tvTitle/tvTemp/tvWeather/tvMessage``）
     tag       : 只用于 request_id，方便在 logcat 里对上号
-    ts        : intentTimestamp，默认当前时间
+    ts        : intentTimestamp，默认**设备**当前时间（见 :func:`device_epoch_ms`）
     page_id   : 切 TPK 页面（见 :func:`build_payload`）。``None`` = 默认首页，
                 比如火车检票口变体要传 ``"index_ticket_gate_change.json"``、
                 航班延误要传 ``"index_depart_delay.json"``。
@@ -193,6 +218,8 @@ def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
     但 ``pm clear launcher3`` + ``pm clear atomicbrain`` 连着跑时窗口会飘，
     所以这里做「失败就等一下重试」，并在连续失败时用 monkey 把包唤醒一次。
     """
+    if ts is None:
+        ts = device_epoch_ms(dev)
     raw = build_payload(intent_id, data, ts, page_id).encode("utf-8")
     b64 = base64.b64encode(raw).decode("ascii")
     rid = f"{tag}{int(time.time() * 1000) % 10 ** 7}"

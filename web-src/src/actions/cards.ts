@@ -1,6 +1,6 @@
 import { state } from "@/stores/core";
 import type { CardShot } from "@/types/api";
-import { cardArt, cardLangArts, shotUrl, type CardLangArt } from "@/lib/cardArt";
+import { cardArt, cardLangArts, immersiveGallery, shotUrl, type CardLangArt } from "@/lib/cardArt";
 
 /** 卡片实拍：放大查看 + 取图地址。
  *
@@ -26,6 +26,45 @@ export function artFor(scenarioId: string): string {
   const shot = shotOf(scenarioId);
   if (shot) return shotUrl(scenarioId, shot.ts, shot.serial || undefined);
   return cardArt(scenarioId)?.src ?? "";
+}
+
+/** 场景中心 / 最近栏 / 舞台卡用的**小图**地址（不是灯箱那张）。
+
+ *  为什么还要专门派生一档：卡片原图是 512×512 的设计稿（200~400KB）或者
+ *  1080×2364 的整屏实拍（单张能到 2MB），而这三个地方只显示 30~62px。
+ *  直接吃原图等于「为了一个 30px 的方块下一张 2MB 的图」——滚动时几十张
+ *  一起排队下载、再一起解码，就出现了划快之后先白一片、等一秒才出来的延迟，
+ *  以及展开分组那一下的掉帧。
+ *
+ *  现在统一走 /api/cards/…?w=<宽度>：服务端把卡片缩成那一档 WebP（3~5KB，
+ *  比原图小 50~100 倍），同一个 URL 同一个宽度永远是同一张图，可以强缓存，
+ *  滚动来回不会再打网络。
+ *
+ *  静态素材也走这条路：它们和实拍图在服务端是同一个路由（`./cards/x.png`
+ *  → `/api/cards/x.png?w=96`），所以「有没有派生图」不用前端判断——
+ *  服务端缩不出来会退回原图，最多慢一点，不会裂。
+ *
+ *  @param width 期望的 CSS 显示宽度 ×（2 倍屏）。不传就用 96，够 30px 用。
+ */
+export function previewUrl(scenarioId: string, width = 96): string {
+  const src = artFor(scenarioId);
+  if (!src) return "";
+  // 静态素材（./cards/x.png）：服务端看到 ?w= 会现场缩一版 WebP；
+  // 缩不出来（比如 dev server 直接吐原图）就还是那张 PNG，最多慢一点。
+  if (src.startsWith("./cards/")) return `${src}?w=${width}`;
+  // 实拍图（/api/cards/<id>.png?ts=&serial=）：沿用 artFor 选中的那台，
+  // 否则切设备时缩略图会跟灯箱对不上（同一场景在不同机器上各有一张）。
+  if (src.startsWith("/api/cards/")) {
+    const plain = src.slice("/api/cards/".length).split("?")[0];
+    const sid = plain.endsWith(".png") ? plain.slice(0, -4) : plain;
+    const shot = shotOf(scenarioId);
+    // 实拍图重跑会被覆盖成新图，服务端给的强缓存只认 URL —— 所以 `?ts=`
+    // 必须留在缩略图地址里，否则下一次跑完这张卡，缩略图还是上一轮的旧图。
+    const ts = shot?.ts ? `&ts=${Math.round(shot.ts)}` : "";
+    const serial = shot?.serial ? `&serial=${encodeURIComponent(shot.serial)}` : "";
+    return `/api/cards/${encodeURIComponent(sid)}.png?w=${width}${ts}${serial}`;
+  }
+  return src; // 别的地方塞进来的绝对地址，原样返回
 }
 
 /** 取某张卡的实拍记录：先看主视图那台，退回跨设备最新一张。 */
@@ -71,8 +110,11 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
 
 /** 灯箱要陈列的整组图。
  *
- *  多语言卡返回中文 / 英文 / 阿拉伯语三张（顺序同 cardArt.ts 的 LANG_ART）；
+ *  优先取「沉浸页图库」：cross_region（跨国/跨城 · 定位切换）陈列跨国 3 张 +
+ *  跨城 6 张共 9 张卡；cross_city_delhi / cross_city_newdelhi 各陈列自己那
+ *  「欢迎 + 美食 + 地标」3 张。
+ *  没有沉浸图库的多语言卡，退回中文 / 英文 / 阿拉伯语三张（顺序同 LANG_ART）；
  *  其它卡返回空数组，CardZoom 退回原来的单图布局。 */
 export function zoomGallery(): CardLangArt[] {
-  return cardLangArts(state.cardZoomId);
+  return immersiveGallery(state.cardZoomId) || cardLangArts(state.cardZoomId);
 }

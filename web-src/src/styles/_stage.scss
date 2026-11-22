@@ -329,6 +329,93 @@
 /* 操作区：与上方内容保持固定间距（不再用 margin-top:auto 贴底） */
 .stage-actions { margin-top: 18px; }
 
+/* ── 卡片上的行内参数（第几次触发 / 触发语言） ─────────────────────────
+ * 这两项原本只在参数浮层里，现在贴着收藏按钮上下各一行：
+ *   上 .is-trigger：第几次触发（只有带频控的卡才有，决定「这次跑的是第几次」）
+ *   下 .is-locale ：将以「中文」的方式触发（每张卡都有，语言名本身就是下拉按钮）
+ * 视觉上要像**一句正文**而不是表单控件：标签用弱色小字，值用琥珀色 + 虚下划线，
+ * 一眼能读完，又不会和三键操作区抢注意力。 */
+.stage-paramline {
+  /* 侧卡是固定高度的 flex 列，子项默认可收缩；这一行必须锁死不缩，
+     否则侧位会被压扁 —— measureSideLift 按「子元素高度和」解析推补偿，高度一变整列就偏。 */
+  flex: none;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  /* 不加 gap：这句「将以「中文」的方式触发」要读起来是**一整句**，
+     有缝就会散成「将以 ［中文］ 的方式触发」三段。控件自己的内边距留 1px 就够。 */
+  gap: 0;
+  min-height: 17px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.65;
+  /* 侧卡上的整行让开指针：点下去等于点这张卡本身（正常切到中央），不会误触下拉。 */
+  pointer-events: none;
+  opacity: var(--rich, 1);
+  transition: opacity .4s var(--ease-out) .04s;
+}
+/* 只有中央卡那一行能点（切卡时 is-live 跟着 isCenterSlot 一起翻） */
+.stage-paramline.is-live { pointer-events: auto; }
+
+/* 上方那行离正文近一些；下方那行紧跟操作区，少留一点缝。
+   上行只有「标签 + 下拉」两段，中间给 5px，否则「第几次触发第 1 次（当天，默认）」
+   会挤成一串；下行是「将以「中文」的方式触发」整句，不加缝（见上面的 gap: 0）。 */
+.stage-paramline.is-trigger { margin-top: 14px; gap: 5px; }
+.stage-paramline.is-locale { margin-top: 9px; }
+
+/* 「第几次触发」「将以」「的方式触发」这些固字：弱色、不加粗 */
+.paramline-k {
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+/* ── 行内下拉（SelectMenu 的 .sel-inline 变体） ──────────────────────
+ * 默认的 .sel-btn 是一个 34px 高的描边按钮，放进这句话里会把「将以「中文」的
+ * 方式触发」截成三段方框。这里把它压平成一枚带虚下划线的文字：位置仍是按钮
+ * （点击、键盘、aria 都不变），观感是「这句话里可以点的那几个字」。
+ * 选择器权重高于 _select.scss 里的 .sel-btn（3 个类 vs 1 个类），
+ * 与样式表加载顺序无关。 */
+.stage-paramline .sel-inline { display: inline-flex; vertical-align: baseline; }
+.stage-paramline .sel-inline .sel-btn {
+  height: auto;
+  min-height: 0;
+  max-width: none;
+  gap: 2px;
+  padding: 0 1px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--amber-bright);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.55;
+  white-space: nowrap;
+  box-shadow: none;
+  text-decoration: underline dotted color-mix(in srgb, var(--amber) 50%, transparent);
+  text-underline-offset: 3px;
+  transition: color .16s var(--ease-out), background-color .16s var(--ease-out),
+              box-shadow .16s var(--ease-out);
+}
+.stage-paramline .sel-inline .sel-btn:hover {
+  color: var(--amber);
+  background: var(--amber-soft);
+  text-decoration-color: var(--amber);
+}
+.stage-paramline .sel-inline .sel-btn:focus-visible,
+.stage-paramline .sel-inline.open .sel-btn {
+  color: var(--amber);
+  background: var(--amber-soft);
+  box-shadow: 0 0 0 3px var(--amber-soft);
+}
+/* 小箭头跟着字号缩下来，别在 11.5px 的文字里顶成一个大三角 */
+.stage-paramline .sel-inline .sel-caret { width: 9px; height: 9px; }
+.stage-paramline .sel-inline.open .sel-caret { color: var(--amber); }
+/* 「第几次触发」的值可能比较长（第 2 次（先顺延一个周期）），
+   窄卡上允许折行而不是把整行撑出卡片。 */
+.stage-paramline.is-trigger .sel-inline .sel-val { white-space: normal; }
+
 /* 卡片光晕 */
 .stage-card-glow {
   position: absolute;

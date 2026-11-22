@@ -4,7 +4,7 @@ import { state } from "@/stores/core";
 import type { ScenarioView } from "@/types/api";
 import { trySelect, isFavorite, toggleFavorite } from "@/actions/catalog";
 import { iconBody } from "@/lib/icons";
-import { artFor } from "@/actions/cards";
+import { previewUrl } from "@/actions/cards";
 
 /**
  * 底部最近使用 / 快捷访问横向条。
@@ -28,7 +28,15 @@ export default defineComponent({
       toggleFavorite(id);
     }
 
-    return { state, items, isFavorite, onSelect, onFav, iconBody, artFor };
+    /* 缩略图地址一次算好（38px 的方块，2 倍屏 76px，取 96 档）。
+       以前模板里 artFor 被调两遍，每次都要查多语言表 + 实拍记录。 */
+    const glyphs = computed<Record<string, string>>(() => {
+      const out: Record<string, string> = {};
+      for (const s of items.value) out[s.id] = previewUrl(s.id, 96);
+      return out;
+    });
+
+    return { state, items, glyphs, isFavorite, onSelect, onFav, iconBody };
   },
 });
 </script>
@@ -54,7 +62,7 @@ export default defineComponent({
         @click="onSelect(s.id)"
       >
         <span class="recentbar-glyph" aria-hidden="true">
-          <img v-if="artFor(s.id)" :src="artFor(s.id)" alt="" loading="lazy" decoding="async" />
+          <img v-if="glyphs[s.id]" :src="glyphs[s.id]" alt="" width="38" height="38" loading="lazy" decoding="async" />
           <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" v-html="iconBody(s)" />
         </span>
         <span class="recentbar-main">

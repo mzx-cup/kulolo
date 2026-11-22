@@ -197,8 +197,16 @@ def list_by_serial() -> dict:
     return out
 
 
-def read_png(scenario_id: str, serial: str | None = None) -> bytes | None:
-    """按场景 id 取卡片 PNG；serial 传了就取那台设备那张。没有返回 None。"""
+def find_png(scenario_id: str, serial: str | None = None) -> Path:
+    """按场景 id 找到那张卡片 PNG 的路径（**不保证文件还在**）。
+
+    serial 传了就优先取那台设备拍的；那台还没图（或者没指定设备）就挑这个
+    场景 ts 最新的一张。一条都没记录时返回「按约定该在的位置」，调用方
+    读不到就当没有 —— 和以前 read_png 的行为一致。
+
+    单独拆出来是给缩略图用的：缩略图要把「源文件路径」当缓存指纹的一部分，
+    光有字节没法判断源图是不是换过了。
+    """
     index = load_index()
     s = safe_serial(serial)
     entry = None
@@ -218,8 +226,12 @@ def read_png(scenario_id: str, serial: str | None = None) -> bytes | None:
                 best = e
         entry = best
     f = (entry or {}).get("file") or f"{scenario_id}.png"
-    p = cards_dir() / f
+    return cards_dir() / f
+
+
+def read_png(scenario_id: str, serial: str | None = None) -> bytes | None:
+    """按场景 id 取卡片 PNG；serial 传了就取那台设备那张。没有返回 None。"""
     try:
-        return p.read_bytes()
+        return find_png(scenario_id, serial).read_bytes()
     except OSError:
         return None

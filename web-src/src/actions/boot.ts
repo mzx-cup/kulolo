@@ -57,8 +57,8 @@ export async function loadScenarios(): Promise<void> {
   state.loading = false;
   selectScenario(pick.id, { silent: true, force: true });
 
-  /* 首次访问时只展开选中场景所在的分组，其余收起，
-     避免 30 个条目把侧栏撑爆、分组头被挤出可视区。 */
+  /* 首次访问时各分类默认展开（用户要的）；这里只负责把「默认全展开」
+     落盘，免得下次刷新又被当成首次。 */
   applyInitialCollapse();
 }
 

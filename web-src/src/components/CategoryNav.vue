@@ -12,7 +12,7 @@ import {
   toggleGroupCollapsed,
   trySelect,
 } from "@/actions/catalog";
-import { artFor, openCardZoom } from "@/actions/cards";
+import { openCardZoom, previewUrl } from "@/actions/cards";
 import { oobeBlockReason } from "@/actions/oobe";
 import { capsOf } from "@/actions/multi";
 import { iconBody } from "@/lib/icons";
@@ -37,12 +37,23 @@ export default defineComponent({
     const searching = computed(() => Boolean(state.query.trim()));
     const filtering = computed(() => searching.value || state.activeFilter !== "all");
 
+    /* 分组 + 每条子项的缩略图地址，一次算好放进 computed 里复用。
+     *
+     * 以前模板里 `thumb(s.id)` 一条要调 4 次（class / title / disabled / src），
+     * 三十条就是 120 次 artFor —— 每次都要查多语言表、再查实拍记录，滚动时
+     * 每次重渲染都白算一遍。现在跟着 sections 一起算，只有分组或实拍数据
+     * 变了才重算。 */
     const sections = computed(() =>
       state.groups.map((g) => ({
         group: g,
         count: g.list.length,
         closed: isGroupClosed(g.name, searching.value),
-        items: g.list as ScenarioView[],
+        items: (g.list as ScenarioView[]).map((s) => ({
+          sc: s,
+          // 30px 的方块，2 倍屏 60px 就够；96 是留一点余量给缩放动画
+          thumb: previewUrl(s.id, 96),
+          blocked: Boolean(oobeBlockReason(s, capsOf(state.selectedSerial))),
+        })),
       })),
     );
 
@@ -93,16 +104,6 @@ export default defineComponent({
       openCardZoom(id);
     }
 
-    /** 条目缩略图：实拍 > 设计稿 > 空（空时模板退回 SVG 图标） */
-    function thumb(id: string): string {
-      return artFor(id);
-    }
-
-    /** 这一条能不能在「正在看的这台」上跑（多机时判据逐台不同）。
-     *  返回原因字符串（模板里 Boolean 一下就是置灰）。 */
-    function blockOf(s: ScenarioView): string | null {
-      return oobeBlockReason(s, capsOf(state.selectedSerial));
-    }
 
     return {
       state,
@@ -112,7 +113,6 @@ export default defineComponent({
       filtering,
       allClosed,
       totalText,
-      blockOf,
       onFilter,
       onSearch,
       clearSearch,
@@ -120,7 +120,6 @@ export default defineComponent({
       onToggleAll,
       onSelectItem,
       onThumb,
-      thumb,
       iconBody,
     };
   },
@@ -243,23 +242,36 @@ export default defineComponent({
         <div class="catnav-sub" :class="{ open: !sec.closed }">
           <div class="catnav-sub-inner">
             <div
-              v-for="s in sec.items"
-              :key="s.id"
+              v-for="it in sec.items"
+              :key="it.sc.id"
               class="catnav-subitem glow-target"
-              :class="{ on: state.selected?.id === s.id, 'is-blocked': Boolean(blockOf(s)) }"
+              :class="{ on: state.selected?.id === it.sc.id, 'is-blocked': it.blocked }"
               :style="{ '--g-tone': sec.group.tone }"
             >
               <!-- 缩略图：独立按钮，点它只放大预览，不切换场景 -->
               <button
                 type="button"
                 class="catnav-thumb"
-                :class="{ 'has-art': Boolean(thumb(s.id)) }"
-                :title="thumb(s.id) ? `${s.title} · 点击放大预览` : s.title"
-                :aria-label="`放大预览：${s.title}`"
-                :disabled="!thumb(s.id)"
-                @click="onThumb($event, s.id)"
+                :class="{ 'has-art': Boolean(it.thumb) }"
+                :title="it.thumb ? `${it.sc.title} · 点击放大预览` : it.sc.title"
+                :aria-label="`放大预览：${it.sc.title}`"
+                :disabled="!it.thumb"
+                @click="onThumb($event, it.sc.id)"
               >
-                <img v-if="thumb(s.id)" :src="thumb(s.id)" alt="" loading="lazy" decoding="async" />
+                <!-- 缩略图地址是服务端缩好的小图（3~5KB，强缓存），所以这里
+                     用 eager：这个滚动容器里挂着 lazy 的话，快速滑动时图片要
+                     等进入视口才开始下载，中间那一段就是空白 —— 用户说的
+                     「划快了没加载出来、要等一秒」正是这个。小图本来就很轻，
+                     一口气预取也不会有压力。 -->
+                <img
+                  v-if="it.thumb"
+                  :src="it.thumb"
+                  alt=""
+                  width="30"
+                  height="30"
+                  loading="eager"
+                  decoding="async"
+                />
                 <svg
                   v-else
                   viewBox="0 0 24 24"
@@ -269,7 +281,7 @@ export default defineComponent({
                   stroke-linecap="round"
                   stroke-linejoin="round"
                   aria-hidden="true"
-                  v-html="iconBody(s)"
+                  v-html="iconBody(it.sc)"
                 />
               </button>
 
@@ -277,10 +289,10 @@ export default defineComponent({
               <button
                 type="button"
                 class="catnav-submain"
-                :title="s.title"
-                @click="onSelectItem(s.id)"
+                :title="it.sc.title"
+                @click="onSelectItem(it.sc.id)"
               >
-                <span class="catnav-subname">{{ s.title }}</span>
+                <span class="catnav-subname">{{ it.sc.title }}</span>
               </button>
             </div>
           </div>

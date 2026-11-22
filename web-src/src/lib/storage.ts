@@ -6,7 +6,12 @@ export const STORAGE_KEYS = {
   shotGap: "shotGapSec",
   last: "ui.lastScenario",
   recent: "ui.recent",
-  collapsed: "ui.collapsedGroups",
+  /* 分组折叠记录。末尾的 .v2 是一次有意的「重置」：
+     以前首访默认全部收起，程序会把 10 个分组名都写进来 —— 那串值和
+     「用户自己把所有分组都收起来」在数据上分不开。现在默认改成全部展开，
+     换个 key 让老的那份默认值自动失效，用户的真实选择照常记在新 key 里，
+     不需要靠猜。 */
+  collapsed: "ui.collapsedGroups.v2",
   favorites: "ui.favorites",
   dockPage: "ui.dockPage",
   dismissObs: "ui.dismissObs",

@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlparse
 import adbutils
 import card_gallery
 import card_probe
+import card_thumbs
 import freq_control
 import locale_kit
 import locale_switch
@@ -241,7 +242,7 @@ def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
         "tag": tag,
         "desc": desc,
         "module": scenario_train_card,
-        "group": "生活",
+        "group": "出行&快递服务",
         "icon": "train",
         "retryable": False,
         "card_keywords": scenario_train_card.CARD_KEYWORDS,
@@ -647,6 +648,38 @@ SCENARIOS = [
         ],
     },
     {
+        "id": "flight_delay",
+        "title": "航班卡片（延误）",
+        "tag": "flight · delay · 延误",
+        "desc": "航班延误卡：桌面智慧建议出现「MU9191 / 上海虹桥T2 / 15:00 [延误] / "
+                "北京首都T2」—— 起飞时间右边多一个橙黄小方块写着「延误」。"
+                "它跟航班出行卡是**同一个 TPK 65376**，只是换成另一个 page："
+                "index_depart_delay.json 里 delayVisibility=visible、"
+                "delay_bg_color=#33FF5F0F、delay_text_color=#FF5F0F、"
+                "delay_22_image=@tpk/assets/images/delay_22.png，同时 "
+                "checkInVisibility 与 separatorVisibility 都是 gone（延误了就不给值机按钮）。"
+                "走直投：载荷顶层 cardData.pageId 指定这个页。"
+                "延误分支的真实链路同样被 IS_FANS_ROM 挡着，所以本场景没有 mode=sms，"
+                "只走直投。",
+        "module": scenario_flight,
+        "group": "出行&快递服务",
+        "icon": "plane",
+        "retryable": False,
+        "card_keywords": scenario_flight.DELAY_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "hidden": {"mode": "mock", "variant": "delay",
+                   "flight_no": scenario_flight.DEFAULT_FLIGHT_NO},
+        "specs": [
+            {"k": "主路", "v": "直投 65376 + pageId 切页"},
+            {"k": "页", "v": "index_depart_delay.json"},
+            {"k": "黄标", "v": "tvStatus（#33FF5F0F）"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
+    {
         "id": "airport_security",
         "title": "易安检预约卡片",
         "tag": "airport_security · express security · flight",
@@ -939,34 +972,32 @@ SCENARIOS = [
         ],
     },
     {
-        "id": "flight_delay",
-        "title": "航班卡片（延误）",
-        "tag": "flight · delay · 延误",
-        "desc": "航班延误卡：桌面智慧建议出现「MU9191 / 上海虹桥T2 / 15:00 [延误] / "
-                "北京首都T2」—— 起飞时间右边多一个橙黄小方块写着「延误」。"
-                "它跟航班出行卡是**同一个 TPK 65376**，只是换成另一个 page："
-                "index_depart_delay.json 里 delayVisibility=visible、"
-                "delay_bg_color=#33FF5F0F、delay_text_color=#FF5F0F、"
-                "delay_22_image=@tpk/assets/images/delay_22.png，同时 "
-                "checkInVisibility 与 separatorVisibility 都是 gone（延误了就不给值机按钮）。"
-                "走直投：载荷顶层 cardData.pageId 指定这个页。"
-                "延误分支的真实链路同样被 IS_FANS_ROM 挡着，所以本场景没有 mode=sms，"
-                "只走直投。",
-        "module": scenario_flight,
+        "id": "train_gate",
+        "title": "火车卡片（检票口 · 常态）",
+        "tag": "train · ticket gate · normal",
+        "desc": "火车卡的另一种 UI：同样「D7923 / 09:30 重庆西」，底部那块半透明"
+                "面板里只有「B15 / 检票口」，**没有橙黄色的「变更」小方块**。"
+                "它是 TPK 49171 的常态页 index_ticket_gate.json —— 和「检票口变更」"
+                "那张是同一张卡的两种形态，差别只有 data 块里四个 delay_* 字段"
+                "（visible+橙底 vs gone+透明）。真实链路里，"
+                "TrainChinaCardPublisher.sendGateTrainIntent(Z) 的 Z=false 就走这一页："
+                "12306 短信解析出车次/检票口之后第一次出卡是常态，"
+                "只有检票口真的变了才会补一张「变更」。但火车四条入口全被 fans 挡死，"
+                "所以这里同样只有直投一条路。",
+        "module": scenario_train_gate,
         "group": "出行&快递服务",
-        "icon": "plane",
+        "icon": "train",
         "retryable": False,
-        "card_keywords": scenario_flight.DELAY_KEYWORDS,
+        "card_keywords": ("D7923", "检票口", "Ticket gate"),
+        "hidden": {"change": False},
         "params": [
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
         ],
-        "hidden": {"mode": "mock", "variant": "delay",
-                   "flight_no": scenario_flight.DEFAULT_FLIGHT_NO},
         "specs": [
-            {"k": "主路", "v": "直投 65376 + pageId 切页"},
-            {"k": "页", "v": "index_depart_delay.json"},
-            {"k": "黄标", "v": "tvStatus（#33FF5F0F）"},
+            {"k": "主路", "v": "直投 49171 + pageId 切页"},
+            {"k": "页", "v": "index_ticket_gate.json"},
+            {"k": "黄标", "v": "无（delayVisibility=gone）"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
@@ -1784,6 +1815,7 @@ MIME = {
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".png": "image/png",
+    ".webp": "image/webp",
     ".svg": "image/svg+xml",
 }
 
@@ -3158,15 +3190,19 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self._send(code, "application/json; charset=utf-8", body)
 
-    def _bytes(self, data: bytes, mime: str, code=200, cache=False):
-        self._send(code, mime, data, cache)
+    def _bytes(self, data: bytes, mime: str, code=200, cache=False, cache_control=""):
+        self._send(code, mime, data, cache, cache_control)
 
-    def _send(self, code, mime, body, cache=False):
+    def _send(self, code, mime, body, cache=False, cache_control=""):
         try:
             self.send_response(code)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
-            if not cache:
+            if cache_control:
+                # 缩略图例外：文件名里带内容指纹（源图一改就换名），
+                # 所以可以放心让浏览器长期缓存 —— 滚动时不再重复下载。
+                self.send_header("Cache-Control", cache_control)
+            elif not cache:
                 # 静态页完全不缓存：改前端代码后刷新即生效，
                 # 也避免页面还拿着旧的 app.js 跑（老 JS 不会带 retry=1）
                 self.send_header("Cache-Control", "no-store, must-revalidate")
@@ -3199,6 +3235,15 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         q = parse_qs(url.query)
         serial = (q.get("serial", [""])[0] or "").strip()
+        # 缩略图宽度：场景中心 30px / 最近栏 38px / 舞台卡 62px，按 2 倍屏给够
+        # 没带 ?w= 就是 0 = 要原图（灯箱走这条），带了一律夹到合法区间
+        raw_w = (q.get("w", [""])[0] or "").strip()
+        thumb_w = 0
+        if raw_w or "w" in q:
+            try:
+                thumb_w = card_thumbs.clamp_width(int(raw_w or card_thumbs.DEFAULT_WIDTH))
+            except ValueError:
+                thumb_w = card_thumbs.DEFAULT_WIDTH
         if path == "/api/status":
             return self._status()
         if path == "/api/health":
@@ -3221,7 +3266,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"cards": card_gallery.list_all(),
                                "bySerial": card_gallery.list_by_serial()})
         if path.startswith("/api/cards/"):
-            return self._card_image(path[len("/api/cards/"):], serial)
+            return self._card_image(path[len("/api/cards/"):], serial, thumb_w)
+        if path.startswith("/cards/") and ".." not in path:
+            # 前端素材图（web/cards/*.png）带 ?w= 时同样走缩略图派生。
+            # 注意这是**静态文件路由**，跟上面按场景 id 取实拍图的那条是两回事：
+            # 静态素材随仓库走（换机器 / 清缓存都还在），实拍图只在本机状态目录。
+            if q.get("w"):
+                name = path.lstrip("/")
+                if ".." not in name and (WEB / name).is_file():
+                    return self._static_thumb(name, thumb_w)
         if path in ("/", "/index.html"):
             return self._static("index.html")
         if path.startswith("/") and ".." not in path:
@@ -3230,20 +3283,30 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(name)
         self._json({"error": "not found"}, 404)
 
-    def _card_image(self, rest: str, serial: str = ""):
+    def _card_image(self, rest: str, serial: str = "", width: int = 0):
         """按场景 id 取卡片截图（自动识别时存下来的那张）。
 
         多设备下同一张卡在不同手机上各有一张实拍图，所以两种写法都认：
         /api/cards/<scenario_id>.png?serial=<串号> 或
         /api/cards/<scenario_id>@<串号>.png。
         不带串号就取这张卡最新的一张（老前端的调用方式，行为保持不变）。
-        ?ts= 是前端加的时间戳，用来破缓存；服务端不看它。
+        ?ts= 是前端加的时间戳，服务端不看它。
+
+        **?w=<像素宽>**（=缩略图）：把原图缩成那一档再看，参数和宽高一起进
+        URL —— 所以它自然就是缓存 key，同名同宽永远是同一张图。
+        缩略图给强缓存：滚动时同一个 URL 不会重复下载；原图上一次跑场景就
+        覆盖成新图，仍旧 no-store，不会让灯箱看到上一轮的旧卡。
         """
         sid = rest[:-4] if rest.endswith(".png") else rest
         if not sid or ".." in sid or "/" in sid or "\\" in sid:
             return self._json({"error": "bad id"}, 400)
-        if "@" in sid:
-            sid, _, serial = sid.partition("@")
+        # ?w= 只给缩略图用：场景中心一份 30px 的小图，没必要把 2MB 的实拍图搬下来
+        if width:
+            thumb = card_thumbs.thumb(card_gallery.find_png(sid, serial=serial or None), width)
+            if thumb is not None:
+                data, etag = thumb
+                return self._bytes(data, "image/webp",
+                                   cache_control='public, max-age=31536000, immutable')
         png = card_gallery.read_png(sid, serial=serial or None)
         if png is None:
             return self._json({"error": "not found"}, 404)
@@ -3257,6 +3320,19 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return self._json({"error": "not found"}, 404)
         self._bytes(data, MIME.get(Path(name).suffix, "application/octet-stream"))
+
+    def _static_thumb(self, name: str, width: int):
+        """静态素材图的缩略图版本（web/cards/*.png + ?w=）。
+
+        缩不出来就原样退回原图 —— 缩略图是优化，不该变成「能不能看」的问题。
+        """
+        src = WEB / name
+        thumb = card_thumbs.thumb(src, width)
+        if thumb is not None:
+            data, _etag = thumb
+            return self._bytes(data, "image/webp",
+                               cache_control="public, max-age=31536000, immutable")
+        self._static(name)
 
     def _status(self):
         """状态总览。
@@ -3590,6 +3666,18 @@ def main():
 
     if not args.no_open:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+
+    # 缩略图预热：场景中心首屏要几十张小图，冷启动时现缩大约 10ms/张。
+    # 丢进后台线程慢慢烧，不挡启动、也不挡第一次请求（谁先到谁先算）。
+    def _warm_thumbs():
+        try:
+            src_dir = WEB / "cards"
+            files = sorted(src_dir.glob("*.png")) if src_dir.is_dir() else []
+            card_thumbs.warm(files, widths=(96, 192))
+        except Exception:  # noqa: BLE001 — 预热是纯优化，出错不该影响服务
+            pass
+
+    threading.Thread(target=_warm_thumbs, name="card-thumb-warm", daemon=True).start()
 
     try:
         srv.serve_forever()

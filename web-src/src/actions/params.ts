@@ -7,6 +7,20 @@ import type { ScenarioParam } from "@/types/api";
  *  其余类型存字符串。提交给后端时再按后端认的形状拼：
  *  time 型要拆成 hour / minute（后端 _allowed_params 就是这么拆的）。 */
 
+/** 从参数浮层（.params-pop）里拿掉、改在卡片上直接呈现的几个 key。
+ *
+ *  为什么要有这份名单：触发语言（locale）和「第几次触发」（trigger_no）是
+ *  **每次运行都要看一眼**的两项，藏在浮层里意味着「点开面板 → 改一次 → 关掉」
+ *  的三步操作。现在它们贴在收藏按钮上下（上：第几次触发，下：将以「中文」的
+ *  方式触发），浮层只留真正需要键盘输入的那些。
+ *  提交体不受影响：collectParams 遍历的是完整 params，这两个 key 照样进 body。 */
+export const INLINE_PARAM_KEYS = ["trigger_no", "locale"] as const;
+
+/** 这个参数是否已经被搬到卡片上、不该再出现在浮层里 */
+export function isInlineParam(key: string): boolean {
+  return (INLINE_PARAM_KEYS as readonly string[]).includes(key);
+}
+
 /** 场景切换时把参数重置成默认值 */
 export function resetParams(): void {
   const next: Record<string, string> = {};
