@@ -55,14 +55,15 @@ LANGS = {
 SCENARIOS = {
     "alarm_early_prompt": {"wait_sec": 60, "method": "real"},
     "alarm_early_close": {"wait_sec": 60, "method": "real"},
-    # 起床闹钟延迟卡（时间管理第一张）：22:00 预热**至少 10 分钟**（warmup=10 是
-    # QA 原配方、唯一验证出卡的配置，别改小），建 04:01 闹钟，周三 23:33 起先
+    # 起床闹钟延迟卡（时间管理第一张）：预热默认 0（跳过，LK7k 实测 3/3 出卡，
+    # 每轮省 10 分钟）；warmup=10 是 QA 原配方（10/10），要更保守可改回 10。
+    # 建 04:01 闹钟，周三 23:33 起先
     # **做一次息屏/亮屏/解锁转换**（规则按 [23:30,23:40) 窗口的 screen/screenLock
     # 感知记录判定，窗口内必须发生过真实屏幕转换，全程亮屏零转换恒 duration=0
     # 不出卡），再保持解锁亮屏活跃到 23:40:30（窗口末态必须 active）。
     # 同一天只下发一次（rule 20002 BusinessDayCount maxCount=1 当日频控），
     # 三语连采必须 --shift 7 顺延日期。
-    "wake_alarm_delay": {"warmup_min": 10, "wait_sec": 450, "method": "real"},
+    "wake_alarm_delay": {"warmup_min": 0, "wait_sec": 450, "method": "real"},
     "one_tap_taxi": {"wait_sec": 10},
     # 礼拜模式卡有硬频控（ability 15 总 3 次 / 43 三十天 2 次 / 21 间隔 7 天），
     # 采三语图必然要连出 3 次卡。**不要用 reset_freq=1**——实测 `pm clear

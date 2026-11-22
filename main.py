@@ -27,18 +27,22 @@ from urllib.parse import parse_qs, urlparse
 import adbutils
 import card_gallery
 import card_probe
+import freq_control
 import locale_kit
 import locale_switch
 import runtime_paths
 import scenario_alarm
+import scenario_airport_security
 import scenario_alarm_close
 import scenario_alarm_prompt
 import scenario_app_suggest
+import scenario_baggage_carousel
 import scenario_birthday
 import scenario_boomplay_music
 import scenario_courier
 import scenario_cross_region
 import scenario_festival
+import scenario_flight
 import scenario_greeting
 import scenario_life_card
 import scenario_train_card
@@ -51,6 +55,9 @@ import scenario_summary_report
 import scenario_personal_knowledge
 import scenario_worship_mode
 import scenario_battery
+import scenario_transfer_ride
+import scenario_train_transfer
+import scenario_train_gate
 from phone_ctl import Device, UiError
 
 HOST = "127.0.0.1"
@@ -169,6 +176,35 @@ _WAIT_PARAM = {"key": "wait_sec", "type": "number", "label": "实时检查",
 _ACCUM_PARAM = {"key": "accum_min", "type": "number",
                 "label": "补前台时长（0 = 按差额自动算）",
                 "value": 0, "min": 0, "max": 60, "unit": "分钟"}
+
+# 「第几次触发」：给所有带频控的卡片用。
+#
+# 为什么要它：频控计数（ability 21/22/35/43）存在设备里，同一个卡在一个周期内
+# 只投一次。以前的做法是「跑失败了再问用户要不要下个月」——用户既不知道
+# 已经触发过几次，也没法主动指定「我要测第 2 次」。这里把次数摊开成参数：
+# 选 1 就是当天正常跑，选 2/3 就是开局先把设备日期推过相应周期（等于「这个
+# 周期已用过」），自动挡则按 freq_control.SCENARIO_FREQ 的阶梯从 1 开始试。
+TRIGGER_NO_PARAM = {
+    "key": "trigger_no", "type": "select", "label": "第几次触发",
+    "value": "1",
+    "options": [
+        {"v": "1", "t": "第 1 次（当天，默认）"},
+        {"v": "2", "t": "第 2 次（先顺延一个周期）"},
+        {"v": "3", "t": "第 3 次（再顺延一个周期）"},
+        {"v": "0", "t": "自动（没出卡就自己顺延重试）"},
+    ],
+}
+
+# 自动重试开关 + 上限。默认开：用户点一次「一键运行」就想要结果，
+# 不该再让他盯着失败弹窗点第二次。
+AUTO_RETRY_PARAM = {
+    "key": "auto_retry", "type": "select", "label": "没出卡时",
+    "value": "1",
+    "options": [
+        {"v": "1", "t": "自动换时间重试（推荐）"},
+        {"v": "0", "t": "只跑一次，失败就报原因"},
+    ],
+}
 
 
 def _life_card(*, cid: str, title: str, tag: str, desc: str, icon: str,
@@ -397,8 +433,8 @@ SCENARIOS = [
         "id": "wake_alarm_delay",
         "title": "起床闹钟延迟卡片",
         "tag": "wake alarm · delay",
-        "desc": "先在 22:00 保持至少 10 分钟亮屏使用数据（保持 ≥10 分钟——QA 原配方，"
-                "唯一验证出卡的配置，不要设 0）；"
+        "desc": "预热默认 0 即跳过刷机预热（新配方，适用于已正常使用过的设备，"
+                "省 10 分钟；实测 3/3 出卡）；改成 10~30 分钟是 QA 原配方（10/10）。"
                 "设每天 04:01 的闹钟，把系统时间调到周三 23:33，做一次息屏/亮屏/解锁"
                 "转换产生屏幕状态感知记录后保持解锁亮屏活跃到 23:40:30（规则按 "
                 "[23:30,23:40) 窗口的 screen/screenLock 感知记录判定，窗口内必须发生过"
@@ -414,7 +450,7 @@ SCENARIOS = [
             {"key": "method", "type": "select", "label": "触发方式",
              "value": "real", "options": METHOD_OPTIONS},
             {"key": "warmup_min", "type": "number", "label": "刷机预热",
-             "value": 10, "min": 10, "max": 30, "unit": "分钟"},
+             "value": 0, "min": 0, "max": 30, "unit": "分钟"},
             {"key": "wait_sec", "type": "number", "label": "活跃保持",
              "value": 450, "min": 450, "max": 900, "unit": "秒"},
         ],
@@ -564,6 +600,130 @@ SCENARIOS = [
             {"k": "发短信", "v": "17:16"},
             {"k": "息屏", "v": "17:58 起 2 分钟"},
             {"k": "主路", "v": "MockIntentEvent 直投 TACS"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
+    {
+        "id": "flight_reminder",
+        "title": "航班出行卡片",
+        "tag": "flight · boarding · sms",
+        "desc": "让桌面智慧建议出现「MU9191 → 办理值机」那张航班卡。"
+                "默认 auto：先按真实短信链路跑 —— 把时间调到起飞前 24 小时的前"
+                "一分钟 → 用 sms-mock 技能写一条航班短信 → 息屏跨过那个整点 → "
+                "亮屏上滑解锁，解锁后盯 12 秒；没出卡就自动走主路兜底：把一条 "
+                "MockIntentEvent 直投给 atomicbrain 的 DebugService，TACS 按 "
+                "serviceId=65376 从 APK 预置目录加载 TPK 渲染成卡。"
+                "注意真实链路在非 FANS 版 ROM 上**必然不出卡** —— "
+                "rule/engine/flight/FlightManager.isEnabled() 的第一道门槛就是 "
+                "persist.sys.fans.support == 1，不满足时它直接 return、"
+                "一行日志都不打；这种机器上场景会说明原因后直接走直投。"
+                "选 mock 则跳过短信与息屏，直接投卡（几秒出卡，调试用）。",
+        "module": scenario_flight,
+        "group": "出行&快递服务",
+        "icon": "plane",
+        "retryable": False,
+        "card_keywords": scenario_flight.CARD_KEYWORDS,
+        "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "auto",
+             "options": [{"v": "auto", "t": "自动（先短信，出不来直投）"},
+                         {"v": "mock", "t": "直投卡片（快，调试用）"},
+                         {"v": "sms", "t": "只走短信（需 FANS ROM）"}]},
+            {"key": "lead_hours", "type": "number", "label": "起飞前",
+             "value": 24, "min": 1, "max": 72, "unit": "小时"},
+            {"key": "off_sec", "type": "number", "label": "息屏",
+             "value": 70, "min": 10, "max": 300, "unit": "秒"},
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            {"key": "depart_hour", "type": "number", "label": "起飞时",
+             "value": 15, "min": 0, "max": 23, "unit": "点"},
+        ],
+        "hidden": {"flight_no": scenario_flight.DEFAULT_FLIGHT_NO,
+                   "sender": scenario_flight.DEFAULT_SENDER},
+        "specs": [
+            {"k": "短信", "v": "起飞前 24h / 6h 前 1 分钟"},
+            {"k": "息屏", "v": "跨过那个整点后解锁"},
+            {"k": "主路", "v": "MockIntentEvent 直投 65376"},
+            {"k": "限制", "v": "真实链路需 FANS ROM"},
+        ],
+    },
+    {
+        "id": "airport_security",
+        "title": "易安检预约卡片",
+        "tag": "airport_security · express security · flight",
+        "desc": "让桌面智慧建议出现「易安检预约 / 查询到待出行航班，预约易安检，"
+                "过检更快速 / 立即预约」那张卡。走 mock 直投：把一条 MockIntentEvent "
+                "投给 atomicbrain 的 DebugService，TACS 按 serviceId=01468 从 APK "
+                "预置目录加载 TPK 渲染成卡。"
+                "这张卡的真实规则 rule_id=10099 里带一条 "
+                "`app installed check ability`（values=[com.eg.android.AlipayGphone]），"
+                "所以真实链路**必须装了支付宝**才出——这就是「下了支付宝才出易安检」的"
+                "代码级出处；直投路径不经过规则引擎，没装支付宝也能出。"
+                "采图时中文第 6 屏、英文第 3 屏、阿语第 7 屏露出。",
+        "module": scenario_airport_security,
+        "group": "出行&快递服务",
+        "icon": "shield",
+        "retryable": False,
+        "card_keywords": scenario_airport_security.CARD_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "规则", "v": "10099 · 需装支付宝（真链路）"},
+            {"k": "主路", "v": "MockIntentEvent 直投 01468"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
+    {
+        "id": "baggage_carousel",
+        "title": "行李转盘卡片",
+        "tag": "baggage · carousel · flight",
+        "desc": "让桌面智慧建议出现「MU9191 / 12 / 行李转盘 / 15:00 17:25 / "
+                "SHA PEK」那张卡。走 mock 直投：TACS 按 serviceId=22568 加载 TPK "
+                "渲染成卡，渲染字段是 tvFlightNo / tvBaggageNo / tvBaggageLabel / "
+                "tvFromCode / tvToCode / tvDepartsTime / tvArrivesTime。"
+                "这张卡在 atomicbrain 的 81 个预置规则 json 里**没有对应规则**，"
+                "真实链路只能靠云端 regular 配置，所以本场景只走直投。"
+                "采图时中文第 1 屏、英文第 7 屏、阿语第 7 屏露出。",
+        "module": scenario_baggage_carousel,
+        "group": "出行&快递服务",
+        "icon": "suitcase",
+        "retryable": False,
+        "card_keywords": scenario_baggage_carousel.CARD_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "规则", "v": "无预置规则（只走直投）"},
+            {"k": "主路", "v": "MockIntentEvent 直投 22568"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
+    {
+        "id": "transfer_ride",
+        "title": "接驳建议卡片",
+        "tag": "transfer · shuttle · flight",
+        "desc": "让桌面智慧建议出现「接驳建议 / 航班已抵达，可选择适合你的接驳方式 / "
+                "打车 · 公交地铁」那张卡。走 mock 直投：TACS 按 serviceId=40503 加载 "
+                "TPK 渲染成卡，渲染字段是 tvTitle / tvSubtitle / tvTaxiLabel / "
+                "tvTransitLabel。TPK 里其实有三套 page（两个按钮都显示 / 只显示打车 / "
+                "只显示公交），直投统一走 index.json。"
+                "规则 rule_id=10100 只有一条恒满足的空条件，但它只在航班抵达后由 "
+                "FlightManager 发出，所以真实链路同样被 fans 门槛挡住。"
+                "采图时中文第 7 屏、英文第 7 屏、阿语第 6 屏露出。",
+        "module": scenario_transfer_ride,
+        "group": "出行&快递服务",
+        "icon": "transit",
+        "retryable": False,
+        "card_keywords": scenario_transfer_ride.CARD_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "规则", "v": "10100 · 航班抵达后才发"},
+            {"k": "主路", "v": "MockIntentEvent 直投 40503"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
@@ -719,27 +879,97 @@ SCENARIOS = [
             {"k": "判重", "v": "只看车次号"},
         ],
     ),
-    _train_card(
-        cid="train_transfer_ride",
-        title="火车卡片（待出行接驳）",
-        tag="train · transfer · ride",
-        desc="火车待出行接驳卡（AITIPS_Transfer_Ride）。产品文档的流程是："
-             "先出首次展示卡 → 点掉它 → 时间调到发车前 90 分钟 → 锁屏再亮屏。"
-             "但这张卡只由 TrainChinaCardPublisher 发出，上游被 FANS ROM 判定拦掉，"
-             "本机出不来，模块会直接给出原因。",
-        kind="transfer",
-        supported=False,
-        params=[
-            {"key": "wait_sec", "type": "number", "label": "实时检查",
-             "value": 25, "min": 5, "max": 120, "unit": "秒"},
+    {
+        "id": "train_transfer_ride",
+        "title": "火车卡片（待出行接驳）",
+        "tag": "train · transfer · ride · shuttle",
+        "desc": "火车待出行接驳卡：桌面智慧建议出现「火车将发车 / 可选择适合你的抵达方式 / "
+                "打车 · 公交地铁」。它跟航班抵达后的接驳建议卡是**同一个 TPK 40503**，"
+                "「火车将发车」这句文案本来就写在 TPK 的 i18n 里（train_arrived），"
+                "只是把 tvTitle 换成它。走 mock 直投：TACS 按 serviceId=40503 加载 TPK "
+                "渲染成卡，渲染字段是 tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel。"
+                "火车真实链路被 fans 门槛挡死（updateTrainInfo / refreshTrainStatus / "
+                "saveTrainData 三处都是 skip not fans rom），但直投不受影响 —— "
+                "TransferRideIntent 里没有 IS_FANS_ROM 引用。"
+                "真机实测第 0 屏就露出，卡片本体 (611,213)-(1153,801)。",
+        "module": scenario_train_transfer,
+        "group": "出行&快递服务",
+        "icon": "train",
+        "retryable": False,
+        "card_keywords": scenario_train_transfer.CARD_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
         ],
-        specs=[
-            {"k": "应用", "v": "支付宝 / 滴滴"},
-            {"k": "时机", "v": "发车前 90 分钟"},
-            {"k": "限制", "v": "需 FANS ROM"},
-            {"k": "状态", "v": "本机不支持"},
+        "specs": [
+            {"k": "主路", "v": "MockIntentEvent 直投 40503"},
+            {"k": "文案", "v": "TPK train_arrived"},
+            {"k": "限制", "v": "真实链路需 FANS ROM"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
         ],
-    ),
+    },
+    {
+        "id": "train_gate_change",
+        "title": "火车卡片（检票口变更）",
+        "tag": "train · ticket gate · change · 变更",
+        "desc": "火车检票口变更卡：桌面智慧建议出现「D7923 / 09:30 重庆西 / "
+                "B15 [变更] / 检票口」—— 检票口号码右边多一个橙黄小方块写着「变更」。"
+                "它不是新卡，是 TPK 49171（trainreminder_China）的**另一个 page**："
+                "index_ticket_gate_change.json 里 delayVisibility=visible、"
+                "delay_bg_color=#33FF5F0F、delay_22_image=@tpk/assets/images/change.png。"
+                "触发方式是直投时在载荷顶层发 cardData.pageId —— 这就是 "
+                "TrainChinaCardPublisher.sendGateTrainIntent(Z) 在 bool 为 true 时"
+                "干的事。火车真实链路四条入口全被 fans 挡死"
+                "（updateTrainInfo / refreshTrainStatus / saveTrainData / transferRide "
+                "都是 skip not fans rom），所以这张卡**只有直投一条路，没有 mode=sms**。",
+        "module": scenario_train_gate,
+        "group": "出行&快递服务",
+        "icon": "train",
+        "retryable": False,
+        "card_keywords": scenario_train_gate.CARD_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "主路", "v": "直投 49171 + pageId 切页"},
+            {"k": "页", "v": "index_ticket_gate_change.json"},
+            {"k": "黄标", "v": "tvGateChangeChip（#33FF5F0F）"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
+    {
+        "id": "flight_delay",
+        "title": "航班卡片（延误）",
+        "tag": "flight · delay · 延误",
+        "desc": "航班延误卡：桌面智慧建议出现「MU9191 / 上海虹桥T2 / 15:00 [延误] / "
+                "北京首都T2」—— 起飞时间右边多一个橙黄小方块写着「延误」。"
+                "它跟航班出行卡是**同一个 TPK 65376**，只是换成另一个 page："
+                "index_depart_delay.json 里 delayVisibility=visible、"
+                "delay_bg_color=#33FF5F0F、delay_text_color=#FF5F0F、"
+                "delay_22_image=@tpk/assets/images/delay_22.png，同时 "
+                "checkInVisibility 与 separatorVisibility 都是 gone（延误了就不给值机按钮）。"
+                "走直投：载荷顶层 cardData.pageId 指定这个页。"
+                "延误分支的真实链路同样被 IS_FANS_ROM 挡着，所以本场景没有 mode=sms，"
+                "只走直投。",
+        "module": scenario_flight,
+        "group": "出行&快递服务",
+        "icon": "plane",
+        "retryable": False,
+        "card_keywords": scenario_flight.DELAY_KEYWORDS,
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "hidden": {"mode": "mock", "variant": "delay",
+                   "flight_no": scenario_flight.DEFAULT_FLIGHT_NO},
+        "specs": [
+            {"k": "主路", "v": "直投 65376 + pageId 切页"},
+            {"k": "页", "v": "index_depart_delay.json"},
+            {"k": "黄标", "v": "tvStatus（#33FF5F0F）"},
+            {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
     {
         "id": "boomplay_recent_music",
         "title": "最近音乐卡片",
@@ -779,9 +1009,11 @@ SCENARIOS = [
         "id": "satellite_call",
         "title": "卫星通话卡片",
         "tag": "tips · satellite",
-        "desc": "先确认 ro.tr_telephony.satellite.support=1；清掉原子化模拟器 "
-                "com.transsion.atomicbrain，断网再重连；日期推到 3 天后（>72h）、"
-                "时间设 09:59 并等到 10:00，桌面/锁屏出现卫星通话玩机技巧卡片。",
+        "desc": "先确认 ro.tr_telephony.satellite.support=1（目前只有 X6766 满足）；"
+                "清掉原子化模拟器 com.transsion.atomicbrain，断网再重连；日期推到 "
+                "3 天后（>72h）、时间设 09:59:30 等 TimeTick 自然跨过 10:00。"
+                "注意规则 10003 还要求 ability 15（已展示 3 次）与 17（联网 >3 天），"
+                "真机通常卡在这两条，桌面不一定会出卡。",
         "module": scenario_satellite,
         "group": "玩机技巧卡片",
         "icon": "satellite",
@@ -793,9 +1025,9 @@ SCENARIOS = [
              "value": 75, "min": 65, "max": 300, "unit": "秒"},
         ],
         "specs": [
-            {"k": "支持", "v": "satellite.support=1"},
+            {"k": "支持", "v": "satellite.support=1（仅 X6766）"},
             {"k": "联网", "v": "3 天（>72h）"},
-            {"k": "时间", "v": "10:00（09:59 起等）"},
+            {"k": "时间", "v": "10:00（09:59:30 起等）"},
         ],
     },
     {
@@ -854,37 +1086,166 @@ SCENARIOS = [
             {"k": "息屏", "v": "60s"},
         ],
     },
+    # ── 位置感知卡片：一张卡一个场景 ─────────────────────────────
+    # 以前这里是**一个** cross_region 带 method 下拉，出的是三张不同的卡。
+    # 但前端卡片库按「场景 id」查实拍图 / 多语卡面（actions/cards.ts: artFor →
+    # cardLangArts(scenarioId)），一个场景只能挂一张卡的图 —— 三张卡挤在一个
+    # id 下，另外两张永远显示不出卡面。所以按 festival_* 的做法拆成多个场景，
+    # 共用同一个 module，用 hidden 把 method 焊死（hidden 会被 _allowed_params
+    # 合并进合法键并填默认值，见 main.py:_allowed_params）。
+    # 拆分粒度：
+    #   · cross_country_apps / cross_country / cross_country_translate
+    #     —— 同一次 mock_country 触发的三张轮播卡（第 1 / 2 / 3 张），
+    #        method 全是 mock_country，只是各挂自己那张卡面。
+    #   · cross_city_delhi / cross_city_newdelhi —— city_code 1148 / 1057。
+    #   · cross_region 只保留真实链路（定位切换），实际可能出上面任意一张，
+    #     所以不挂固定卡面。
     {
-        "id": "cross_region",
-        "title": "跨国 / 跨城卡片",
-        "tag": "location · cross region",
-        "desc": "两种方式自选。①定位切换：定位改到上海亮屏 20 分钟，再切到新德里"
-                "亮屏 20 分钟，上滑回桌面出卡；②Mock：直接发 LocationEvent"
-                "（country_code=IN，city_code 留空=跨国，1148=德里，1057=新德里）。",
+        "id": "cross_country_apps",
+        "title": "跨国卡片 · 应用中心（第 1 张）",
+        "tag": "location · cross border · apps",
+        "desc": "跨国三张轮播里的第 1 张。Mock 直发 LocationEvent"
+                "（country_code=IN，city_code 留空）后，智慧建议槽会依次轮播"
+                "应用推荐 / 漫游流量 / 面对面翻译三张卡；这张是 App Center 的"
+                "「App Center / Local Apps / Top Recommended」。",
         "module": scenario_cross_region,
         "group": "位置感知卡片",
         "icon": "globe",
         "retryable": False,
-        "card_keywords": ("跨国", "跨城", "印度", "India", "in India", "abroad",
-                          "عبر الحدود", "خارج البلاد", "الهند"),
+        "card_keywords": ("App Center", "Local Apps", "Top Recommended"),
         "params": [
-            {"key": "method", "type": "select", "label": "触发方式",
-             "value": "mock_country",
-             "options": [
-                 {"v": "mock_country", "t": "Mock · 跨国卡片（IN）"},
-                 {"v": "mock_city_1148", "t": "Mock · 跨城卡片 德里 1148"},
-                 {"v": "mock_city_1057", "t": "Mock · 跨城卡片 新德里 1057"},
-                 {"v": "location", "t": "定位切换 · 上海 → 新德里（各 20 分钟）"},
-             ]},
-            {"key": "wait_min", "type": "number", "label": "定位法每地停留",
-             "value": 20, "min": 1, "max": 60, "unit": "分钟"},
             {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
              "value": 10, "min": 5, "max": 120, "unit": "秒"},
         ],
+        "hidden": {"method": "mock_country"},
         "specs": [
             {"k": "事件", "v": "LocationEvent"},
-            {"k": "国家", "v": "IN"},
-            {"k": "城市码", "v": "空 / 1148 / 1057"},
+            {"k": "国家 / 城市码", "v": "IN / 空"},
+            {"k": "卡组位置", "v": "第 1 张（共 3 张）"},
+        ],
+    },
+    {
+        "id": "cross_country",
+        "title": "跨国卡片 · 漫游流量（第 2 张）",
+        "tag": "location · cross border · roam",
+        "desc": "跨国三张轮播里的第 2 张。Mock 直发 LocationEvent"
+                "（country_code=IN，city_code 留空），"
+                "等几秒回桌面认卡。出 TPK CROSS_BORDER_DATA_TRAFFIC 的"
+                "「漫游流量 / 多档流量套餐，自由选择」白卡。只有中 / 阿两语 —— "
+                "en-US 下这条 intent 被 TACS 的 intentDefinition 白名单过滤"
+                "（213 条里没有它），改日期、改时段、换区域、重启都试过，出不来。",
+        "module": scenario_cross_region,
+        "group": "位置感知卡片",
+        "icon": "globe",
+        "retryable": False,
+        "card_keywords": ("漫游流量", "多档流量套餐", "بيانات التجوال", "باقات بيانات",
+                          "Roaming", "roaming data"),
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
+             "value": 10, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        "hidden": {"method": "mock_country"},
+        "specs": [
+            {"k": "事件", "v": "LocationEvent"},
+            {"k": "国家 / 城市码", "v": "IN / 空"},
+            {"k": "语言", "v": "中 · 阿（en 出不来）"},
+        ],
+    },
+    {
+        "id": "cross_country_translate",
+        "title": "跨国卡片 · 面对面翻译（第 3 张）",
+        "tag": "location · cross border · translate",
+        "desc": "跨国三张轮播里的第 3 张。同一次 Mock LocationEvent 下发后，"
+                "智慧建议槽轮播到第 3 屏就是「面对面翻译 / 拍照翻译」"
+                "（TPK AITIPS_COUNTRY_TRANSLATE，宿主 com.zaz.translate）。",
+        "module": scenario_cross_region,
+        "group": "位置感知卡片",
+        "icon": "globe",
+        "retryable": False,
+        "card_keywords": ("面对面翻译", "拍照翻译", "Face-to-face Translation",
+                          "Image Translation"),
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
+             "value": 10, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        "hidden": {"method": "mock_country"},
+        "specs": [
+            {"k": "事件", "v": "LocationEvent"},
+            {"k": "国家 / 城市码", "v": "IN / 空"},
+            {"k": "卡组位置", "v": "第 3 张（共 3 张）"},
+        ],
+    },
+    {
+        "id": "cross_city_delhi",
+        "title": "跨城卡片 · 德里",
+        "tag": "location · city 1148",
+        "desc": "Mock 直发 LocationEvent（country_code=IN，city_code=1148），"
+                "出 TPK CITY_INTRO 的「欢迎来到 德里 / Welcome to Delhi / "
+                "مرحبًا بكم في دلهي」城市航拍卡，三语都实测出过卡。",
+        "module": scenario_cross_region,
+        "group": "位置感知卡片",
+        "icon": "globe",
+        "retryable": False,
+        "card_keywords": ("德里", "Delhi", "دلهي", "欢迎来到", "مرحبًا بكم في"),
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
+             "value": 10, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        "hidden": {"method": "mock_city_1148"},
+        "specs": [
+            {"k": "事件", "v": "LocationEvent"},
+            {"k": "国家 / 城市码", "v": "IN / 1148"},
+            {"k": "语言", "v": "中 · 英 · 阿"},
+        ],
+    },
+    {
+        "id": "cross_city_newdelhi",
+        "title": "跨城卡片 · 新德里",
+        "tag": "location · city 1057",
+        "desc": "Mock 直发 LocationEvent（country_code=IN，city_code=1057），"
+                "出 TPK CITY_INTRO 的「欢迎来到 新德里 / Welcome to New Delhi / "
+                "مرحبًا بكم في نيودلهي」莲花庙底图卡，三语都实测出过卡。",
+        "module": scenario_cross_region,
+        "group": "位置感知卡片",
+        "icon": "globe",
+        "retryable": False,
+        "card_keywords": ("新德里", "New Delhi", "نيودلهي", "欢迎来到", "مرحبًا بكم في"),
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
+             "value": 10, "min": 5, "max": 120, "unit": "秒"},
+        ],
+        "hidden": {"method": "mock_city_1057"},
+        "specs": [
+            {"k": "事件", "v": "LocationEvent"},
+            {"k": "国家 / 城市码", "v": "IN / 1057"},
+            {"k": "语言", "v": "中 · 英 · 阿"},
+        ],
+    },
+    {
+        "id": "cross_region",
+        "title": "跨国 / 跨城卡片 · 定位切换",
+        "tag": "location · cross region",
+        "desc": "真实链路：把定位改到上海 (31.230416,121.473701) 亮屏停留，"
+                "再切到新德里 (28.6139,77.209) 亮屏停留，上滑回桌面出卡。"
+                "两种城市都待过，最终出跨国卡还是跨城卡取决于系统最后认到的城市，"
+                "所以这张不挂固定卡面。上面的三条 Mock 场景更快，日常验证用那个。",
+        "module": scenario_cross_region,
+        "group": "位置感知卡片",
+        "icon": "globe",
+        "retryable": False,
+        "card_keywords": ("漫游流量", "بيانات التجوال", "德里", "Delhi", "دلهي",
+                          "新德里", "New Delhi", "نيودلهي"),
+        "params": [
+            {"key": "wait_min", "type": "number", "label": "每地停留",
+             "value": 20, "min": 1, "max": 60, "unit": "分钟"},
+            {"key": "settle_sec", "type": "number", "label": "回桌面后等待",
+             "value": 15, "min": 5, "max": 60, "unit": "秒"},
+        ],
+        "hidden": {"method": "location"},
+        "specs": [
+            {"k": "事件", "v": "LocationEvent"},
+            {"k": "国家 / 城市码", "v": "IN / 空 · 1148 · 1057"},
+            {"k": "语言", "v": "跟随系统"},
         ],
     },
     {
@@ -939,7 +1300,10 @@ SCENARIOS = [
         "id": "power_outage_saving",
         "title": "停电省电提醒卡片",
         "tag": "kplc · outage · saving",
-        "desc": "需要 root 版设备。联网，时区改内罗毕、国家改 KE，装 TransAtomicBrain；"
+        "desc": "默认走直投：把 TPK 64379 的 index_v2 页（省电建议）连同渲染字段交给 "
+                "atomicbrain 的调试服务，几秒出卡，不需要 root、不用查 KPLC 公告、"
+                "不用改时区、不用 mock 电量。"
+                "选「只走真实链路」才要 root 版设备：联网、时区改内罗毕、国家改 KE，"
                 "时间先调到 09-18 12:29（KPLC 日期框取当天），清 atomiccore + atomicbrain，"
                 "在调试页 KPLC 区把电量 mock 成 30% 放电中，点「Mock 电量=30」"
                 "再点「查询 KPLC API」确认有公告，最后拨到 12:30、息屏 10 秒解锁出卡。",
@@ -953,6 +1317,12 @@ SCENARIOS = [
             "توفير الطاقة", "توفير البطارية", "توفير",
         ),
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "mock",
+             "options": [
+                 {"v": "mock", "t": "直投卡片（快，推荐）"},
+                 {"v": "auto", "t": "自动（直投出不来再走真实链路）"},
+                 {"v": "real", "t": "只走真实链路（需 root）"},
+             ]},
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
@@ -971,16 +1341,20 @@ SCENARIOS = [
              "value": 90, "min": 20, "max": 240, "unit": "秒"},
         ],
         "specs": [
-            {"k": "规则", "v": "64380 · KPLC"},
-            {"k": "区域", "v": "MATASIA · 12:30"},
-            {"k": "电量", "v": "30% · 放电中"},
+            {"k": "规则", "v": "64379 · KPLC"},
+            {"k": "主路", "v": "MockIntentEvent 直投 64379 的 index_v2"},
+            {"k": "区域", "v": "MATASIA · 12:30（真链路才要）"},
+            {"k": "电量", "v": "30% · 放电中（真链路才要）"},
         ],
     },
     {
         "id": "power_outage_restore",
         "title": "停电恢复卡片",
         "tag": "kplc · outage · restoration",
-        "desc": "需要 root 版设备。流程同省电卡，但不 mock 电量 —— 反而要先 "
+        "desc": "默认走直投：把 TPK 64379 的 index_v3 页（电力恢复时间）连同渲染字段交给 "
+                "atomicbrain 的调试服务，几秒出卡，不需要 root、不用查 KPLC 公告、"
+                "不用改时区、不用息屏解锁。"
+                "选「只走真实链路」才要 root：流程同省电卡，但不 mock 电量 —— 反而要先 "
                 "「dumpsys battery reset」清掉上一轮残留的电池 mock，否则省电卡会抢走同一个 "
                 "conflict_group 把恢复卡挤掉。查 KPLC API 确认当天有停电公告后，"
                 "把时间拨到结束前 2 小时的 16:30，息屏 10 秒解锁，桌面出现电力恢复时间卡片。",
@@ -994,6 +1368,12 @@ SCENARIOS = [
             "استعادة الكهرباء", "عودة الكهرباء", "وقت الاستعادة",
         ),
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "mock",
+             "options": [
+                 {"v": "mock", "t": "直投卡片（快，推荐）"},
+                 {"v": "auto", "t": "自动（直投出不来再走真实链路）"},
+                 {"v": "real", "t": "只走真实链路（需 root）"},
+             ]},
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
@@ -1010,9 +1390,10 @@ SCENARIOS = [
              "value": 90, "min": 20, "max": 240, "unit": "秒"},
         ],
         "specs": [
-            {"k": "规则", "v": "64381 · KPLC"},
-            {"k": "区域", "v": "MATASIA · 16:30"},
-            {"k": "前置", "v": "清掉电池 mock"},
+            {"k": "规则", "v": "64379 · KPLC"},
+            {"k": "主路", "v": "MockIntentEvent 直投 64379 的 index_v3"},
+            {"k": "区域", "v": "MATASIA · 16:30（真链路才要）"},
+            {"k": "前置", "v": "清掉电池 mock（真链路才要）"},
         ],
     },
     {
@@ -1081,7 +1462,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 端午节",
         "tag": "festival · Dragon Boat",
         "desc": "把系统日期调到端午节当天（2026-06-19）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("端午", "龙舟", "端午安康", "Dragon Boat"),
         "params": [
@@ -1100,7 +1481,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 中秋节",
         "tag": "festival · Mid-Autumn",
         "desc": "把系统日期调到中秋节当天（2026-09-25）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("中秋", "月饼", "团圆", "月圆", "Mid-Autumn", "Moon Festival"),
         "params": [
@@ -1119,7 +1500,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 国庆节",
         "tag": "festival · National Day",
         "desc": "把系统日期调到国庆节当天（2026-10-01）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("国庆", "National Day"),
         "params": [
@@ -1138,7 +1519,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 冬至",
         "tag": "festival · Winter Solstice",
         "desc": "把系统日期调到冬至当天（2026-12-21）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("冬至", "Winter Solstice"),
         "params": [
@@ -1157,7 +1538,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 圣诞夜",
         "tag": "festival · Christmas Eve",
         "desc": "把系统日期调到圣诞夜当天（2026-12-24）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("圣诞", "平安夜", "Christmas", "Christmas Eve"),
         "params": [
@@ -1176,7 +1557,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 圣诞节",
         "tag": "festival · Christmas",
         "desc": "把系统日期调到圣诞节当天（2026-12-25）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("圣诞", "Christmas"),
         "params": [
@@ -1195,7 +1576,7 @@ SCENARIOS = [
         "title": "节日祝福卡片 · 春节",
         "tag": "festival · Spring Festival",
         "desc": "把系统日期调到春节当天（2027-02-06，明年）、时间调到 13:00 之后"
-                "，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查锁屏节日祝福卡片。",
+                "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
         "module": scenario_festival,
         "card_keywords": ("春节", "春节快乐", "Spring Festival", "Chinese New Year"),
         "params": [
@@ -1223,9 +1604,24 @@ SCENARIOS = [
         "icon": "spark",
         "retryable": False,
         "params": [
-            {"key": "days", "type": "text", "label": "节点日",
-             "value": "1,4,6,36,72,108",
-             "placeholder": "1,4,6,36,72,108"},
+            # 「第几次触发」= ability 15 的「总共最多 6 次」额度消耗到第几个。
+            # 6 个节点日各对应一次额度，选 N 就只拨到第 N 个节点日去验：
+            #   1→D+1、2→D+4、3→D+6、4→D+36、5→D+72、6→D+108。
+            # 选「自动」= 把 6 次额度全跑一遍（原来 days 留空的行为）。
+            {"key": "trigger_no", "type": "select", "label": "第几次触发",
+             "value": "0",
+             "options": [
+                 {"v": "1", "t": "第 1 次（关闭后 D+1）"},
+                 {"v": "2", "t": "第 2 次（关闭后 D+4）"},
+                 {"v": "3", "t": "第 3 次（关闭后 D+6）"},
+                 {"v": "4", "t": "第 4 次（关闭后 D+36）"},
+                 {"v": "5", "t": "第 5 次（关闭后 D+72）"},
+                 {"v": "6", "t": "第 6 次（关闭后 D+108）"},
+                 {"v": "0", "t": "自动（6 次全跑）"},
+             ]},
+            {"key": "days", "type": "text", "label": "节点日（填了覆盖上面）",
+             "value": "",
+             "placeholder": "留空=按「第几次」；或 1,4,6,36,72,108"},
             {"key": "hour", "type": "time", "label": "系统时间", "h": 12, "m": 35},
             {"key": "off_sec", "type": "number", "label": "息屏",
              "value": 8, "min": 3, "max": 60, "unit": "秒"},
@@ -1234,6 +1630,8 @@ SCENARIOS = [
         ],
         "specs": [
             {"k": "规则", "v": "10061 · 蓝色授权卡"},
+            {"k": "第几次", "v": "1→D+1 · 2→D+4 · 3→D+6 · 4→D+36 · 5→D+72 · 6→D+108",
+             "from": "trigger_no"},
             {"k": "节点日", "from": "days"},
             {"k": "额度", "v": "总共 6 次 · 每天 1 次"},
         ],
@@ -1246,14 +1644,20 @@ SCENARIOS = [
                 "intent AITIPS_Worship_Mode）。①OOBE 国家必须是孟加拉 BD"
                 "（ability 29）；②设置/声音与振动/礼拜模式必须关闭"
                 "（ability 59）；③时钟 App 里打开穆斯林时钟并授予定位权限；"
-                "④把系统时间拨到某个礼拜前 15~30 分钟，息屏亮屏解锁出卡。"
-                "频控：总共 3 次 / 30 天 2 次 / 间隔 7 天（同一天重触发必被"
-                "间隔 7 天拦下，用「日期顺延」≥8 天绕开；第 3 次要等首秀 30 "
-                "天后，顺延≈38 天），只有恢复出厂才重置。"
-                "TACS 意图定义缺行（云端清单整表替换删掉）时意图被"
-                " filter by intentDefinition 丢弃、永不出卡——场景已内置"
-                "自愈（触发前查 atomicCheckIntentId，缺行就翻语言重启 TACS"
-                " 从 assets 重建），无需手动处理。",
+                "④把系统时间拨到所选礼拜前 15~30 分钟，息屏亮屏解锁出卡。"
+                "频控：总共 3 次 / 30 天 2 次 / 间隔 7 天，正式环境只有恢复出厂才重置"
+                "——所以前端用「第几次触发」直接选：第 1 次=当天、第 2 次=顺延 8 "
+                "天（过 7 天间隔）、第 3 次=顺延 38 天（过 30 天 2 次），"
+                "选「自动」则按 1→2→3 依次试（被 ability 21/43 拦下会自动换下一"
+                "个候选日期，最多试 3 次）。"
+                "「礼拜时段」可选自动/晨礼/晌礼/晡礼/昏礼/宵礼，自动=当天最早"
+                "一个减掉提前量后仍落在 10:00~23:59 的礼拜。"
+                "TACS 侧两张表（意图定义 / TPK 服务 18808）会被云端清单整表替换"
+                "删掉，缺了就 filter by intentDefinition 或 filter by service "
+                "not found 直接丢弃、永不出卡——场景已内置自愈：断网后"
+                " pm clear com.transsion.atomiccore，TACS 重启即从 APK assets"
+                " 整表重建（实测服务数 133 → 156、18808 回归），联网重建会被云端"
+                "同步再删掉，所以这一步必须先断网，无需手动处理。",
         "module": scenario_worship_mode,
         "group": "礼拜模式",
         "icon": "moon",
@@ -1263,21 +1667,48 @@ SCENARIOS = [
         # pre_hit 就直接抠图，不再回桌面重扫 90 秒（重扫会把轮播划走）。
         "card_keywords": scenario_worship_mode.CARD_KEYWORDS,
         "params": [
+            # 「第几次触发」直接对应频控三条：1=当天，2=+8 天（过 ability 21
+            # 的 7 天间隔），3=+38 天（过 ability 43 的 30 天 2 次）。
+            # 设备当天已经触发过一次时，选 1 必然被 21 拦下——这就是用户
+            # 反馈的「第二次点一键运行还是拨当天时间」的根治办法。
+            {"key": "trigger_no", "type": "select", "label": "第几次触发",
+             "value": "0",
+             "options": [
+                 {"v": "1", "t": "第 1 次（当天）"},
+                 {"v": "2", "t": "第 2 次（顺延 8 天）"},
+                 {"v": "3", "t": "第 3 次（顺延 38 天）"},
+                 {"v": "0", "t": "自动（依次试 1/2/3）"},
+             ]},
+            # 五次礼拜：选中就拨到「该礼拜前 lead_min 分钟」
+            {"key": "prayer", "type": "select", "label": "礼拜时段",
+             "value": "auto",
+             "options": [
+                 {"v": "auto", "t": "自动（当天最早可用）"},
+                 {"v": "fajr", "t": "晨礼 Fajr"},
+                 {"v": "dhuhr", "t": "晌礼 Dhuhr"},
+                 {"v": "asr", "t": "晡礼 Asr"},
+                 {"v": "maghrib", "t": "昏礼 Maghrib"},
+                 {"v": "isha", "t": "宵礼 Isha"},
+             ]},
             {"key": "lead_min", "type": "number", "label": "提前量",
-             "value": 18, "min": 15, "max": 30, "unit": "分钟"},
+             "value": 18, "min": 15, "max": 30, "unit": "分钟（礼拜前 15~30）"},
             {"key": "off_sec", "type": "number", "label": "息屏",
              "value": 6, "min": 3, "max": 60, "unit": "秒"},
             {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
              "value": 10, "min": 3, "max": 90, "unit": "秒"},
-            {"key": "day_shift", "type": "number", "label": "日期顺延",
-             "value": 8, "min": 0, "max": 180, "unit": "天（≥8 绕开 7 天间隔）"},
+            # 1 = pm clear atomicbrain 清掉三条频控计数并重新拉起引擎。
+            # 只用于测试环境；正式环境只有恢复出厂才该重置。
             {"key": "reset_freq", "type": "number", "label": "重置频控",
-             "value": 0, "min": 0, "max": 1, "unit": "（1=清计数）"},
+             "value": 0, "min": 0, "max": 1, "unit": "（1=清计数并重启引擎）"},
         ],
         "specs": [
             {"k": "规则", "v": "10098 · 孟加拉礼拜模式"},
             {"k": "国家", "v": "OOBE 必须选孟加拉（BD）"},
             {"k": "额度", "v": "总共 3 次 · 30 天 2 次 · 间隔 7 天"},
+            {"k": "第几次", "v": "1=当天 · 2=+8 天 · 3=+38 天 · 自动=依次试",
+             "from": "trigger_no"},
+            {"k": "礼拜", "v": "自动 / 晨礼 / 晌礼 / 晡礼 / 昏礼 / 宵礼",
+             "from": "prayer"},
         ],
     },
     {
@@ -1306,6 +1737,36 @@ SCENARIOS = [
         ],
     },
 ]
+
+
+def _wire_freq_params() -> None:
+    """给带频控的卡片补上「第几次触发」「没出卡时」两个参数。
+
+    为什么不在每张卡的注册表里手写：带频控的卡有二十多张（重要日 8 张 +
+    生活卡 + 闹钟/火车/路况/快递/航班/礼拜……），手写一份就有一份漏的风险，
+    而「哪些卡有频控」这件事 freq_control.SCENARIO_FREQ 已经是唯一事实源。
+    这里按它统一注入：登记过的场景一定有这两个参数，没登记的不注入（避免
+    给「每次都派发」的卡加一个没意义的次数选择）。
+
+    参数顺序也统一：插在 params 最前面 —— 用户最先要回答的就是「测第几次」，
+    排在「找卡超时」这类细项前面更符合点开的顺序。
+    """
+    for sce in SCENARIOS:
+        sid = str(sce.get("id") or "")
+        if freq_control.freq_of(sid) is None:
+            continue
+        params = list(sce.get("params") or [])
+        keys = {str(p.get("key") or "") for p in params}
+        extra: list[dict] = []
+        if TRIGGER_NO_PARAM["key"] not in keys:
+            extra.append(dict(TRIGGER_NO_PARAM))
+        if AUTO_RETRY_PARAM["key"] not in keys:
+            extra.append(dict(AUTO_RETRY_PARAM))
+        if extra:
+            sce["params"] = extra + params
+
+
+_wire_freq_params()
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
 
 # 已确认存在的常见位置；找不到就在 SEARCH_ROOTS 下按 scrcpy*/scrcpy.exe 扫一层。
@@ -1370,7 +1831,11 @@ class Session:
         self.prev_run = {"id": None, "ok": False}
         self.ctrl = {"paused": False, "stop": False}
         self.confirm_evt = threading.Event()
-        self.confirm_state = {"pending": False, "ok": None}
+        # reason / reason_text：自动识别失败时，为什么没出卡（见 freq_control
+        # .classify_failure）。它是「先报原因、再自动切时间重试」的输入 ——
+        # 没有它，前端只能报一句「没找到卡片」，用户不知道该重跑还是等下个月。
+        self.confirm_state = {"pending": False, "ok": None,
+                              "reason": "", "reason_text": ""}
         self.ask_evt = threading.Event()
         self.ask_state = {"pending": False, "ok": None, "prompt": ""}
         self.thread: threading.Thread | None = None
@@ -1884,6 +2349,13 @@ def _scenarios_json() -> list[dict]:
         item["group"] = s.get("group") or (
             "节日祝福卡片" if s["id"].startswith("festival_") else "重要日卡片")
         item["retryable"] = bool(s.get("retryable", not s["id"].startswith("festival_")))
+        # 频控元信息：前端据此说明「这张卡多久能再触发一次」，并在失败弹窗里
+        # 说清「已经自动顺延了多久」。freq 为 None 的卡没有自动重试。
+        _freq = freq_control.freq_of(s["id"])
+        if _freq is not None:
+            item["freq"] = {"unit": _freq[0], "step": _freq[1],
+                            "max": _freq[2],
+                            "label": freq_control.unit_label(_freq[0], _freq[1])}
         # 所有场景统一追加「触发语言」——共 25 张卡片，逐个写进 params 会漏，
         # 而且以后新增场景又要记得补。这里集中注入，参数校验那边也自动放行。
         keys = [p["key"] for p in item["params"]]
@@ -1919,6 +2391,10 @@ def _allowed_params(sce: dict, params: dict) -> dict:
     keys.add("retry")
     keys.add("locale")     # 触发语言：跑之前把系统语言切过去
     keys.add("festival")   # 节日场景可指定单个节日（如 "duanwu"），留空遍历全部
+    # 频控相关（_wire_freq_params 只注入给登记过频控的场景，但这里一律放行：
+    # 老前端/脚本仍可能带着这两个键来，直接丢掉会让「第 2 次触发」静默失效）。
+    keys.add("trigger_no")
+    keys.add("auto_retry")
     hidden = sce.get("hidden", {})
     keys.update(hidden)
     out = {k: params[k] for k in keys if k in params}
@@ -1968,12 +2444,14 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
       和以前「不调用就是通过」的行为一致，不能因为识别不了就判失败。
     * **自动识别失败也不弄死整轮流程**：返回 False 只会让前端显示「未触发」，
       场景本身的步骤都跑完了。真正的报错仍然走异常。
-    * **找不到就清缓存重来**：每轮识别前若上一轮没命中，执行三条
-      `pm clear`（launcher3 / atomicbrain / atomiccore，见
-      `Device.clear_atomic_services()`），和网页点「没出卡重试」完全同一套
-      命令；这条规则对**所有**卡片生效。节日卡片（festival_*）因为要联网
-      拉节日数据、生成最慢，亮屏后先安静等 7 分钟再决定要不要清；其它
-      卡片仍是 90 秒快速失败，不跟着干等。
+    * **找不到就清桌面状态重来**：每轮识别若上一轮没命中，只 `pm clear
+      com.transsion.launcher3`（小部件布局/轮播位置，清了会自己重建）。
+      **绝不清 atomicbrain / atomiccore**：实测清一次 atomiccore 会让 TACS 的
+      `getImportantCardConfig` 从 cardsCount=5 掉到 0，之后所有卡都发不出来、
+      只能重启手机恢复（详见 freq_control 模块注释）。以前这里清三条，
+      结果就是「跑失败一次之后连着几轮全失败」。节日卡片（festival_*）因为
+      要联网拉节日数据、生成最慢，亮屏后先安静等 7 分钟再决定要不要清；
+      其它卡片仍是 90 秒快速失败，不跟着干等。
     * 可被暂停/结束打断：识别期间穿插检查，点了「结束」能立刻停。
 
     多设备并发下它不再读任何全局：设备句柄、场景 id、事件出口、控制开关
@@ -2052,6 +2530,12 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
     ROUND_GAP = 12 if is_festival else 6   # 清数据后给 launcher 重建的时间
     started = time.time()
     round_no = 0
+    # 每一轮识别时「看到过、但不是我们要的卡」的最新文案（见下面循环里的
+    # last_texts 参数）：失败原因判定优先用它，比失败后补一次 dump 可靠。
+    seen_texts: list[str] = []
+    # 整轮识别里最多只重启一次桌面进程（见下面循环）：每轮都重启等于把刚
+    # 渲染出来的卡反复刷掉，还会让 launcher 长时间停在重建态。
+    launcher_restarted = False
     quiet_until = started + FESTIVAL_QUIET_SEC if is_festival else started
 
     if is_festival:
@@ -2075,9 +2559,14 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
         # 先花 ~2.5s 只看**当前这一屏**的卡片：实测绝大多数情况下卡就在眼前，
         # 而 find_card_anywhere 要从头翻满轮播，单次要 6.7~10.5s。
         # 先快后全，命中就立刻收工（用户要求：识别到了马上报成功）。
-        hit = card_probe.find_card_fast(dev, keywords, log=log)
+        # seen_texts 全程收集「渲染出来了但不是目标卡」的文案：失败之后
+        # 那一刻再 dump 经常读到空屏（轮播正在切换），只能靠这里留下的线索
+        # 判断是早安卡占位、还是素材根本没就绪。
+        hit = card_probe.find_card_fast(dev, keywords, log=log,
+                                        last_texts=seen_texts)
         if hit is None:
-            hit = card_probe.find_card_anywhere(dev, keywords, log=log)
+            hit = card_probe.find_card_anywhere(dev, keywords, log=log,
+                                                last_texts=seen_texts)
         if hit:
             break
 
@@ -2103,95 +2592,113 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
                     raise UiError("用户结束场景")
                 time.sleep(1)
             continue
-        log("本轮没找到，执行三条 pm clear（launcher3 / atomicbrain / atomiccore）后重试")
-        try:
-            dev.clear_atomic_services()
-        except Exception as exc:  # noqa: BLE001 —— 清缓存失败也要继续等
-            log(f"清缓存失败（继续重试）：{exc}")
-        # 清完 launcher 后桌面要重建，期间别急着 dump
+        # ⚠ 这里原来跑的是 clear_atomic_services()（三条 pm clear，含 atomiccore）。
+        # 实测它是有毒的：清一次 atomiccore，TACS 的 getImportantCardConfig 就从
+        # cardsCount=5 掉到 0，之后所有卡都发不出来，只有整机重启才恢复。
+        # 后来退一步改成只清 launcher3 —— **一样有毒**：清完智慧建议小部件会退化
+        # 成 2x2 的 app_icon 图标格，卡片文案全空，还是得重启手机。「一键运行」
+        # 失败一次就把设备搞成后续全失败的状态，正是用户反馈的「前端总能报些
+        # 奇奇怪怪的错、再也触发不出卡」的主因。
+        #
+        # 现在改成「重启桌面进程」：保留 SharedPreferences 里的小部件布局与绑定，
+        # 只让 launcher 重建视图，实测不会掉进图标格。而且一次识别最多只重启
+        # 一次 —— 每轮都重启等于每轮都在把刚渲染出来的卡刷掉。
+        if not launcher_restarted:
+            launcher_restarted = True
+            log("本轮没找到，重启桌面进程刷新小部件（保留布局，不动原子服务）后重试")
+            freq_control.apply_clear(dev, "launcher", log=log)
+        else:
+            log("本轮没找到，桌面已经刷新过，再等一轮（不再反复重启桌面）")
         for _ in range(ROUND_GAP // 3):
             if ctrl["stop"]:
                 raise UiError("用户结束场景")
             time.sleep(3)
 
     if not hit:
-        # ── 锁屏兜底 ──────────────────────────────────────────────
-        # 重要日卡片（生日/纪念日/考试/观演/重要日提醒）是**锁屏卡片**，
-        # 桌面智慧建议小部件可能不展示（被 buddy 晨报卡占位、轮播未转到等）。
-        # 之前这里直接 return False 导致卡片「出现了但采集不到」。
-        # 现在：若锁屏截图存在且含关键词，用锁屏图入库，不再死等桌面。
+        # ── 锁屏诊断（只记日志，不入库）────────────────────────────
+        # 重要日卡片（生日/纪念日/考试/观演/重要日提醒）在锁屏上确实也有一张
+        # 原子卡片，但那是 systemui 的另一套版式，**和桌面智慧建议小部件不是
+        # 同一个 UI**。以前这里拿整屏锁屏截图当卡片图入库（顺带 _art 没 import
+        # → 圆角/裁切全部抛异常被吞），落进卡片库的是 1208x2644 全屏壁纸原图，
+        # 前端「卡片实拍」里就出现几张看不清的锁屏截图（用户实测反馈）。
+        # 现在只把锁屏文案记进日志当诊断证据，图片一律只认桌面智慧建议紧框；
+        # 桌面确实没出卡就如实报失败，让采集脚本重跑，而不是拿锁屏图凑数。
         lockshot = _last_lockscreen_shot(_session(getattr(dev, "serial", "") or "").events)
         if lockshot:
-            try:
-                from io import BytesIO as _BIO
-                from PIL import Image as _Im
-                _im = _Im.open(_BIO(lockshot))
-                _txt = ""
-                # 从事件流里取本轮锁屏卡片文案做关键词校验
-                _sess = _session(getattr(dev, "serial", "") or "")
-                for _e in reversed(_sess.events):
-                    if _e.get("t") == "log" and "锁屏卡片文案" in (_e.get("msg") or ""):
-                        _txt = _e["msg"]
-                        break
-                if any(k in _txt for k in keywords):
-                    log(f"桌面小部件没找到卡片，但锁屏卡片文案命中关键词，用锁屏图入库")
-                    png = lockshot
-                    try:
-                        import numpy as _np
-                        rgb = _np.asarray(_im.convert("RGB")).astype(_np.float32)
-                        h, w, _ = rgb.shape
-                        art = _art._render_boxed(
-                            rgb, (0, 0, w, h), min(w, h) * 0.14, 0, _art.OUT_SIZE)
-                        buf = _BIO()
-                        art.save(buf, format="PNG", optimize=True)
-                        png = buf.getvalue()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    entry = card_gallery.record(
-                        sid, title=sce.get("title") or sid, png=png,
-                        text=_txt[:200], keyword="lockscreen",
-                        where="锁屏卡片",
-                        serial=getattr(dev, "serial", "") or None)
-                    log(f"锁屏卡片已入库（{entry.get('file')}）")
-                    emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
-                          "text": _txt[:200], "keyword": "lockscreen",
-                          "where": "锁屏卡片", "has_shot": bool(entry)})
-                    with _lock:
-                        sess = _session(getattr(dev, "serial", "") or "")
-                        sess.confirm_state["ok"] = True
-                    return True
-            except Exception as exc:  # noqa: BLE001
-                import traceback as _tb
-                log(f"锁屏兜底失败（继续走桌面识别失败路径）：{exc}\n{_tb.format_exc()}")
-        # ── 锁屏兜底结束 ──────────────────────────────────────────
+            _txt = ""
+            _sess = _session(getattr(dev, "serial", "") or "")
+            for _e in reversed(_sess.events):
+                if _e.get("t") == "log" and "锁屏卡片文案" in (_e.get("msg") or ""):
+                    _txt = _e["msg"]
+                    break
+            if any(k in _txt for k in keywords):
+                log(f"锁屏上出现了目标卡片（{_txt[:80]}），但锁屏原子卡片与桌面"
+                    f"智慧建议不是同一个版式，不作为卡片实拍图入库 —— 本轮按"
+                    f"「桌面小部件没出卡」处理，重跑即可")
+            else:
+                log("锁屏截图未命中关键词（仅诊断，不入库）")
+        # ── 锁屏诊断结束 ──────────────────────────────────────────
         log(f"等了 {int(time.time() - started)}s（{round_no} 轮）仍未找到智慧建议卡片"
             f"（关键词 {tuple(keywords)}）")
-        # 节日卡失败后**只清 launcher3，绝不清 atomicbrain / atomiccore**：
+        # ── 失败原因：先给结论，再决定怎么重试 ──────────────────────
+        # 这一层是「自动重试」的前提：光知道「没出卡」选不了动作（是等一会儿、
+        # 推时间、还是清缓存？），必须先把频控 / 占位窗口 / 渲染没跟上分开。
+        # 判定失败绝不能连累重试流程，整段兜住异常。
+        _reason, _reason_text = "", ""
+        try:
+            # 优先用识别过程中已经看到的文案（失败那一刻 dump 常常是空屏）；
+            # 没有才现 dump 一次。两条都拿不到就降级成 not_rendered。
+            _widget_texts: list[str] = [t for t in seen_texts if t]
+            if not _widget_texts:
+                try:
+                    _nodes = dev.dump()
+                    _wbox = card_probe.find_widget(_nodes)
+                    if _wbox:
+                        _widget_texts = card_probe.card_area_texts(_nodes, _wbox)
+                except Exception as _exc:  # noqa: BLE001 —— 拿不到桌面文案就少一条线索
+                    log(f"读桌面小部件文案失败（原因判定会降级）：{_exc}")
+            if _widget_texts:
+                log(f"识别过程中看到过的小部件文案：{' / '.join(_widget_texts[:4])}")
+            _reason, _reason_text = freq_control.classify_failure(
+                dev, keywords,
+                lock_texts=getattr(r, "lock_texts", None),
+                morning_texts=_widget_texts)
+            log(f"没出卡的原因：{_reason_text}")
+        except Exception as _exc:  # noqa: BLE001 —— 原因判定是锦上添花
+            log(f"原因判定失败（不影响重试）：{_exc}")
+        # 节日卡失败后**绝不清 atomicbrain / atomiccore，也不再 pm clear launcher3**：
         #
         # 节日卡的配置和素材是 atomicbrain 联网下载的（logcat 里
         # `TAB.CardDataManager: getHolidayCardConfig ... cardsCount=11` 之后
         # `TAB.CardDownloader` 把每张 HOLIDAY_*_bg.png / _effect.mp4 存到
         # files/cards/）。`pm clear atomicbrain` 会把这份刚下好的素材一起删掉，
         # 下一张卡就得重新联网下载 —— 表现就是「越清越不出」，一张接一张失败。
-        # launcher3 只存小部件布局/轮播位置，清它是安全的。
+        #
+        # launcher3 以前被认为「只存小部件布局，清它安全」，实测**不安全**：清完
+        # 智慧建议小部件会退化成 2x2 的 app_icon 图标格，卡片文案全空，得重启
+        # 手机才恢复。节日卡一轮要重试七分钟，清一次就再也认不到卡，反而更差。
+        # 所以这里只重启桌面进程（保留布局，让视图重建）。
         if is_festival:
-            log("只清 launcher3 的小部件状态（保留 atomicbrain 已下载的节日卡素材）")
+            log("重启桌面进程刷新小部件（保留布局，不去动 atomicbrain 已下载的素材）")
             try:
-                dev.shell("pm clear com.transsion.launcher3")
+                dev.restart_launcher()
             except Exception as exc:  # noqa: BLE001
-                log(f"清 launcher3 失败（不影响翻下一张）：{exc}")
+                log(f"重启桌面进程失败（不影响翻下一张）：{exc}")
             for _ in range(max(1, ROUND_GAP // 3)):
                 if ctrl["stop"]:
                     raise UiError("用户结束场景")
                 time.sleep(3)
-        emit({"t": "card", "no": r._no, "ok": False, "scenario": sid})
-        # 自动识别失败也要落进 confirm_state：前端「卡片没出来 → 要不要把
-        # 目标日期平移一个月重试」的弹窗，判据是 result.confirmed_ok === false。
+        emit({"t": "card", "no": r._no, "ok": False, "scenario": sid,
+              "reason": _reason, "reason_text": _reason_text})
+        # 自动识别失败也要落进 confirm_state：判据是 result.confirmed_ok === false，
+        # 后端据此决定要不要自动换时间重跑、前端据此报原因。
         # 以前这里只发 card 事件、不写 confirm_state，导致自动识别路径下
-        # confirmed_ok 恒为 None，重试弹窗永远不弹（用户实测反馈）。
+        # confirmed_ok 恒为 None，重试逻辑永远不触发（用户实测反馈）。
         with _lock:
             sess = _session(getattr(dev, "serial", "") or "")
             sess.confirm_state["ok"] = False
+            sess.confirm_state["reason"] = _reason
+            sess.confirm_state["reason_text"] = _reason_text
         return False
     log(f"第 {round_no} 轮命中，共用时 {int(time.time() - started)}s")
 
@@ -2318,6 +2825,40 @@ def _ask_impl(serial: str, r, prompt: str, emit, ctrl) -> bool:
     return True
 
 
+def _module_takes(module, name: str) -> bool:
+    """场景的 run() 是否自己认这个参数。
+
+    main._run_scenario 会在把参数交给场景之前，先消费掉几个「框架级」参数
+    （retry / locale / trigger_no / auto_retry …）。但有的场景自己就实现了
+    同名参数，且语义更强（worship_mode 的 trigger_no 直接对应它自己的三条
+    频控 ability，1/2/3 分别是 +0/+8/+38 天）。那种参数必须原样下传，否则
+    框架一 pop，场景就退回默认值，用户在表单里选的东西静默失效。
+
+    用 inspect 看签名而不是维护一个硬编码名单：新增场景时不需要同步改这里。
+    """
+    try:
+        import inspect
+        return name in inspect.signature(module.run).parameters
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _pause_sec(ctrl: dict, seconds: float) -> None:
+    """可被「结束」打断的短等待。
+
+    重试的几档里都要等 2~4 秒（launcher 重建小部件的时间）。直接 time.sleep
+    会让用户在这几秒里点「结束」没反应 —— 那是假死感，体验上比等待本身更糟。
+    这里按 0.2s 切片，一直盯着 ctrl["stop"]。
+    """
+    left = float(seconds or 0)
+    while left > 0:
+        if ctrl.get("stop"):
+            raise UiError("用户结束场景")
+        step = min(0.2, left)
+        time.sleep(step)
+        left -= step
+
+
 def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     """在某台设备上跑一个场景（线程体）。
 
@@ -2362,6 +2903,44 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # 触发语言只在这里消费（切系统语言 + 可能重启），不下传给场景 run()。
         # 空值表示「不切语言，用手机当前语言」，这是老调用方的行为，保持不变。
         want_locale = str(kwargs.pop("locale", "") or "").strip()
+        # ── 频控兜底的两个参数：只在这里消费，同样不下传给场景 run() ──
+        #
+        # trigger_no = 第几次触发。频控计数（ability 21/22/35/43）存在设备里，
+        # 同一张卡一个周期只投一次，而这个「已经用过一次」的状态用户看不见也
+        # 清不掉。选「第 2 次」的含义就是：假定这个周期已经用过一次，开局先把
+        # 设备日期推过一个周期，让场景算出来的目标日直接落到下一个窗口里。
+        # 这样用户不必等到下个月，也不必手工拨手机时间。
+        #
+        # auto_retry = 没出卡时是否自动顺延 + 清桌面再跑。以前这一步是弹窗问
+        # 用户「要不要下个月再试」，等于把重试交回给人；现在默认自动做完，
+        # 用户点「一键运行」就得到最终结果（成功，或者带原因的失败）。
+        #
+        # 但有的场景自己就实现了 trigger_no（目前只有 worship_mode：1=当天、
+        # 2=+8 天、3=+38 天、0=自动，每条都对应它自己的三条频控 ability）。
+        # 那种情况必须原样下传、由场景自己算顺延，否则这里会把它 pop 掉，
+        # 场景退回默认值，用户选的「第 3 次」静默失效。
+        native_trigger = sce is not None and _module_takes(sce["module"], "trigger_no")
+        raw_trigger = str(kwargs.get("trigger_no", "1") or "1").strip()
+        try:
+            trigger_no = int(float(raw_trigger))
+        except (TypeError, ValueError):
+            trigger_no = 1
+        if not native_trigger:
+            kwargs.pop("trigger_no", None)
+        else:
+            # 场景自己管顺延，这里不能再推一次设备日期（会叠加成双倍顺延）
+            trigger_no = 1
+        auto_retry = str(kwargs.pop("auto_retry", "1") or "").strip().lower() in (
+            "1", "true", "yes", "on")
+        if trigger_no == 0:
+            # 「自动」挡：不知道这是第几次，所以开局不动时间，让后端在没出卡时
+            # 自己按阶梯顺延。它等价于「第 1 次触发 + 必须自动重试」。
+            trigger_no = 1
+            auto_retry = True
+        freq = freq_control.freq_of(scenario_id)
+        # freq 为 None 的卡片（节日卡）没有可顺延的周期：既不支持「第 N 次」，
+        # 也不自动重试 —— 它们的日期是联网拉来的节日窗口，推走就彻底不匹配了。
+        max_attempts = 1 if (freq is None or not auto_retry) else max(1, int(freq[2]))
         kwargs["control"] = ctrl
         # 闭包把「这台设备」焊死：场景侧签名一个字都不用改
         kwargs["confirm_fn"] = (
@@ -2403,16 +2982,133 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                       "msg": f"重新触发（{why}）：总结类卡片不清缓存，直接重跑"
                              f"（清 launcher 会让智慧建议小部件消失）"})
             else:
+                # 这一支在「上次没触发成功」时会自动触发。以前它清 atomiccore，
+                # 后来退成清 launcher3 —— 两种都会把智慧建议小部件打坏（前者
+                # cardsCount 归零，后者退化成 2x2 图标格），只能重启手机恢复，
+                # 于是「一次失败之后连着几轮全失败」。现在只重启桌面进程：
+                # 小部件布局保留，视图重建，卡还能正常渲染。
                 emit({"t": "log", "no": 0,
-                      "msg": f"重新触发（{why}）：先清空 launcher3 / atomicbrain / atomiccore"})
+                      "msg": f"重新触发（{why}）：先重启桌面进程刷新小部件"
+                             f"（保留布局，不动原子服务）"})
                 dev.log = lambda m: emit({"t": "log", "no": 0, "msg": m})
-                dev.clear_atomic_services()
-        result = sce["module"].run(dev, emit=emit, **kwargs)
+                freq_control.apply_clear(dev, "launcher", log=dev.log)
+        # 「第 N 次触发」：开局先把设备日期推过 N-1 个频控周期。
+        # 放在 locale 切换和 pre-clear 之后 —— 那两步会重启设备 / 重建小部件，
+        # 先把时间推好再去折腾它们，推过的日期会被重启后的校时抹回去。
+        if freq is not None and trigger_no >= 2:
+            _unit0, _step0, _ = freq
+            _jump = _step0 * (trigger_no - 1)
+            emit({"t": "log", "no": 0,
+                  "msg": f"按「第 {trigger_no} 次触发」起跑：先把设备日期顺延 "
+                         f"{freq_control.unit_label(_unit0, _jump)}"
+                         f"（等价于这个周期已经用过 {trigger_no - 1} 次）"})
+            freq_control.advance(
+                dev, _unit0, _jump,
+                log=lambda m: emit({"t": "log", "no": 0, "msg": m}))
+            _pause_sec(ctrl, 1.0)
+
+        # ── 执行 + 自动重试 ────────────────────────────────────────────
+        # 每一轮都完整重跑场景（种事件 → 设时间 → 息屏 → 解锁 → 自动识别），
+        # 失败就按 freq_control.RETRY_LADDER 换一档再试：
+        #   第 2 次：不顺延，只重新触发一次（很多失败是渲染慢，不是频控）
+        #   第 3 次：顺延一个频控周期 + 重启桌面进程
+        #   第 4 次：再顺延一个周期（上一次可能撞上早安卡独占的曝光窗口）
+        # **绝不 pm clear 任何包**：清 atomiccore 会让 cardsCount 归零；清
+        # launcher3 会让智慧建议小部件退化成 2x2 图标格。两者都只能重启手机
+        # 恢复（实测见 freq_control 模块注释）。「刷新桌面」只重启进程。
+        attempt = 0
+        shifted = 0
+        last_reason = ""
+        last_reason_text = ""
+        result: dict = {}
+        while True:
+            attempt += 1
+            if attempt > 1:
+                # 看门狗按「一轮」计时，不是按「整个重试链」：否则第二轮刚开跑
+                # 就被上一轮残留的 40 分钟计时器杀掉。每轮重挂一次。
+                _wd_timer.cancel()
+                _wd_timer = threading.Timer(SCENARIO_MAX_SEC, _watchdog)
+                _wd_timer.daemon = True
+                _wd_timer.start()
+                # 按上一次的原因挑档位：已经判明是频控就跳掉「原地重来」那一档
+                # （原因没变，原地再来一次结果也不会变），直接顺延时间。
+                rung = freq_control.rung_for(attempt - 2, last_reason)
+                emit({"t": "log", "no": 0,
+                      "msg": f"第 {attempt}/{max_attempts} 次尝试：{rung['why']}"
+                             + (f"（上次没出卡的原因：{last_reason_text}）"
+                                if last_reason_text else "")})
+                # 小部件被别的卡占着（早安卡 / 使用引导 / 新闻晨报）时，只顺延
+                # 日期是徒劳的 —— 场景每次都会把时间设回同一个时辰，还是上午。
+                # 必须把场景自己的时辰参数挪到下午才轮得到重要日卡（实测把
+                # greeting 放到 14:10 一次就出卡）。
+                if last_reason in ("morning_window", "slot_occupied") and "hour" in kwargs:
+                    _old = f"{kwargs.get('hour')}:{kwargs.get('minute')}"
+                    try:
+                        _h = int(float(kwargs.get("hour")))
+                    except (TypeError, ValueError):
+                        _h = 0
+                    # 只在本来还在上午时才有意义：用户直接选了 14:10，
+                    # 再「挪到 14:10」就是空转 —— 日志会写成「从 14:10 挪到
+                    # 14:10」，白烧一轮时间（实测见过）。
+                    if _h < 14:
+                        kwargs["hour"] = 14
+                        kwargs["minute"] = 10
+                        emit({"t": "log", "no": 0,
+                              "msg": f"上次小部件被别的卡占着，这次把目标时辰从 "
+                                     f"{_old} 挪到 14:10 再触发"})
+                    else:
+                        emit({"t": "log", "no": 0,
+                              "msg": f"上次小部件被别的卡占着，但目标时辰已经是 "
+                                     f"{_old}（下午），不再挪时辰，直接换日期/重触发"})
+                if ctrl["stop"]:
+                    raise UiError("用户结束场景")
+                freq_control.apply_clear(
+                    dev, str(rung.get("clear") or "none"),
+                    log=lambda m: emit({"t": "log", "no": 0, "msg": m}))
+                if rung.get("shift") and freq is not None:
+                    if freq_control.advance(
+                            dev, freq[0], freq[1],
+                            log=lambda m: emit({"t": "log", "no": 0, "msg": m})):
+                        shifted += freq[1]
+                _pause_sec(ctrl, float(rung.get("settle") or 0))
+            with _lock:
+                # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
+                sess.confirm_state.update(ok=None, reason="", reason_text="")
+            result = sce["module"].run(dev, emit=emit, **kwargs)
+            with _lock:
+                _ok = sess.confirm_state["ok"]
+                last_reason = str(sess.confirm_state.get("reason") or "")
+                last_reason_text = str(sess.confirm_state.get("reason_text") or "")
+            # ok 是 None 表示这个场景根本没走自动识别（例如图像卡没登记文案），
+            # 这种情况重试也没意义 —— 按成功结算，保持老行为。
+            if _ok is not False:
+                break
+            if attempt >= max_attempts:
+                emit({"t": "log", "no": 0,
+                      "msg": f"已经试了 {attempt} 次都没出卡，不再重试。"
+                             f"原因：{last_reason_text or '未知'}"})
+                break
+            if ctrl["stop"]:
+                raise UiError("用户结束场景")
         _wd_timer.cancel()
         _watchdog_fired.set()
         # 场景中途是否有过卡片确认（ok=True/False）；没有则为 None
         with _lock:
             result["confirmed_ok"] = sess.confirm_state["ok"]
+            if attempt > 1:
+                result["retry_rounds"] = attempt - 1
+            if shifted:
+                result["shifted"] = shifted
+                result["shift_unit"] = freq[0] if freq else "day"
+            if result["confirmed_ok"] is False:
+                result["reason"] = last_reason
+                result["reason_text"] = last_reason_text
+                _tip = freq_control.unit_label(
+                    freq[0] if freq else "day", freq[1] if freq else 1)
+                result["summary"] = (
+                    f"试了 {attempt} 次都没出卡（{last_reason_text or '原因未知'}）。"
+                    + ("这张卡没有自动重试。" if max_attempts <= 1
+                       else f"可以把「第几次触发」调到下一次，或隔 {_tip}再试。"))
             sess.prev_run.update(id=scenario_id,
                                  ok=(result["confirmed_ok"] is not False))
             sess.run.update(running=False, result=result, error=None,

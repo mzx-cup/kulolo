@@ -361,20 +361,6 @@ def _percept_alive(dev: Device) -> bool:
         return False
 
 
-def _newest_sms(dev: Device) -> tuple[int, str] | None:
-    """短信库里最新一条的 (date 毫秒, address)。空库返回 None。"""
-    out = _run(dev, f"content query --uri {SMS_PROVIDER} "
-                    "--projection _id:date:address --sort 'date DESC'")
-    m = re.search(r"date=(\d+)", out)
-    if not m:
-        return None
-    addr = ""
-    a = re.search(r"address=(\S+)", out)
-    if a:
-        addr = a.group(1)
-    return int(m.group(1)), addr
-
-
 def _same_day_exists(dev: Device, target: dt.date, sender: str) -> bool:
     """target 那天是不是已经插过同一个号码的短信了（用来判断要不要顺延一天）。"""
     out = _run(dev, f"content query --uri {SMS_PROVIDER} "

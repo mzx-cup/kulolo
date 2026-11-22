@@ -217,6 +217,26 @@ adb -s $S shell pm disable-user --user 0 com.google.android.gms   # -> disabled-
 卡链路（atomicbrain / atomiccore / launcher3）不依赖 GMS，禁用后功能正常，重置再没发生。
 `v18.py`/`v19.py` 里有 `guard_gms()`，每轮 pm clear 前都会检查一次防止复活。
 
+### 7.1 disabled-user 会在重装 / OTA 后复活（2026-11-20 复现）
+
+同一台 LK7k（`1647125633004405`，`CP2A.260605.016`）复现：
+`persist.sys.boot.reason.history = reboot,factory_reset,...`、`sys.boot.reason=reboot,factory_reset`，
+logcat 两次 `START u0 {act=com.google.android.gms.enterprise.zerotouch.action.LAUNCH_RESET_ACTIVITY ...
+.enterprise.zerotouch.ui.FactoryResetActivity} from uid 10262 (com.google.android.gms)`，
+通知条 `ZeroTouchForcedFactoryResetNotification`（channel `ZeroTouchNotificationChannel`，importance 4）。
+说明**之前的 `pm disable-user` 状态丢了** —— 包状态写在 `/data`，重装/恢复出厂/某些 OTA 会把它重置回 `enabled`。
+
+所以只跑一次 `pm disable-user` 不够，需要一个常驻兜底：`tools/gms_guard.py`
+（GMS 复活就再禁一次 + 盯前台窗口命中 `FactoryResetActivity` 就按 BACK），
+开机自启用 `tools/install_gms_guard.ps1`（挂到当前用户启动文件夹，不需要管理员；
+`schtasks /sc onlogon` 在非管理员下报 `ERROR: Access is denied`）。
+实测：手动 `pm enable com.google.android.gms` 后约 15~20s 内守护自动禁回，日志 `_gms_guard/guard.log`。
+
+坑：守护用 `pythonw.exe` 起（无控制台），子进程如果不带 `CREATE_NO_WINDOW`，
+Windows 会给每一次 `adb` 调用分配一个新控制台窗口 —— 屏幕上每 3 秒闪一个黑框、抢鼠标焦点。
+所有外部命令必须经 `_run()`（`creationflags=0x08000000` + `STARTF_USESHOWWINDOW`/`SW_HIDE` + `stdin=DEVNULL`）。
+实测对照：无控制台的父进程下，裸 `subprocess.run` 每次调用产生 1 个新控制台窗口，加 `CREATE_NO_WINDOW` 后为 0。
+
 ## 8. 失败后的救援：不可行
 
 节日卡丢了首曝光后**无法事后补**（v9 实测）：
@@ -285,3 +305,50 @@ R31 zhongqiu 2026-09-25 13:41  READY 136s  cfgHit=1 applyFirst=1 exp=1 ellaE=0 a
 `D:\代码\.dsh-tmp\v19.py`（工具的前身，逻辑等价），用法
 `python v19.py <ROUNDS> <START> <READY_DEADLINE> [ORDER] [HOUR]`。
 产物：`v19_results.json`、`v19_progress.log`、`v19/r<N>/<card>.png`、`seg_v19_r<N>_<card>.txt`。
+
+## 12. 前端卡片素材（场景中心缩略图）
+
+场景中心的缩略图走 `web-src/src/actions/cards.ts` 的 `artFor(scenarioId)`：
+**实拍优先**（`/api/cards` 里有这台设备的记录就用它）→ 退到 `web-src/src/lib/cardArt.ts`
+的 `ART` 静态素材 → 都没有则显示 SVG 图标。
+
+这三张卡原本在 `cardArt.ts` 里是**注释掉**的（理由写的是「每张卡基本只出一次，机会用掉了，
+登记了会指向不存在的 png，页面上显示成裂图」）。现在 `tools/festival_card_repeat.py` 可以重复出卡，
+所以补齐了：
+
+| 场景 id | 素材文件 | 卡面 |
+|---------|----------|------|
+| `festival_xinnian` | `web-src/public/cards/festival_xinnian.png` | 金色渐变底 + 青绿礼盒礼花「新年快乐 / 喜悦、安宁与成功，引领未来一整年」 |
+| `festival_duanwu` | `web-src/public/cards/festival_duanwu.png` | 竹林龙舟「端午佳节 / 共庆和谐传统」 |
+| `festival_zhongqiu` | `web-src/public/cards/festival_zhongqiu.png` | 满月桂花夜空「团圆佳节 / 月圆人团圆，岁岁安康」 |
+
+出图方式（复用仓库既有模块 `tools/make_card_art.py`）：
+
+```python
+import sys; sys.path.insert(0, ".")
+from pathlib import Path
+from tools import make_card_art
+
+BOX = (572, 221, 1006, 655)   # 1080x2364 屏上智慧建议 2*2 部件里卡片本体的固定框，434x434
+png = make_card_art.cutout_png(Path(src_png).read_bytes(), box=BOX)   # -> 512x512 透明圆角 RGBA
+```
+
+源截图就是 §11.1 冒烟那三张：`festival_rep/r21/xinnian.png`、`r30/duanwu.png`、`r31/zhongqiu.png`。
+
+**坑：不要用亮度自动探测卡片边界。** 用 `lum > 120` 掩码自动找框时，新年 / 端午能得到正确的
+(572,221,1006,655)，但中秋卡上半张是深蓝夜空、亮度不够，框会缩成 (572,268,1006,655)
+即 434x387，**把卡片顶部切掉 47px**。三张卡在 1080x2364 屏上几何完全一致，直接硬编码这一个框。
+
+改完素材要重新构建前端（PowerShell 执行策略禁止跑 .ps1，必须直接调 node）：
+
+```powershell
+cd phone-remote/web-src
+node node_modules/vue-tsc/bin/vue-tsc.js --noEmit
+node node_modules/vite/bin/vite.js build      # outDir: ../web，产物直接进 web/
+```
+
+验证：`http://127.0.0.1:8765/cards/festival_xinnian.png` 等三个 URL 返回 200，
+场景中心「节日祝福卡片」分类里三张缩略图显示的是真机卡面（不再是 SVG 图标）。
+
+**改完 `main.py` 必须重启 phone-remote 服务**：它是 `python main.py --no-open` 长驻进程，
+改文件不会热更新。本次就因为没重启，UI 上还显示着旧的「2026-01-01 / 9:00~22:00」文案。

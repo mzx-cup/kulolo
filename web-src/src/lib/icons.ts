@@ -47,6 +47,14 @@ export const ICONS = {
     '<rect x="6" y="3.2" width="12" height="13.2" rx="3.4"/><path d="M6 9.6h12"/><path d="M9.4 6.8h.01M14.6 6.8h.01"/><path d="m8.4 16.4-2 4.4M15.6 16.4l2 4.4"/><path d="M8 20.8h8"/>',
   battery:
     '<rect x="2.8" y="7.2" width="15.2" height="9.6" rx="2.4"/><path d="M21.2 10.6v2.8"/><path d="M6.2 10.4v3.2M9.8 10.4v3.2"/>',
+  plane:
+    '<path d="M12 2.6c1.4 0 2.3 1.5 2.3 3.6v3.9l6.5 3.9v2.1l-6.5-2v3.4l2.4 1.8v1.5L12 21l-4.7-1.2v-1.5l2.4-1.8v-3.4l-6.5 2v-2.1l6.5-3.9V6.2c0-2.1.9-3.6 2.3-3.6z"/>',
+  shield:
+    '<path d="M12 2.8 20 6v6.4c0 4.4-3.2 7.6-8 8.9-4.8-1.3-8-4.5-8-8.9V6z"/><path d="m8.4 12.2 2.5 2.5 4.7-4.9"/>',
+  suitcase:
+    '<rect x="4.4" y="7.6" width="15.2" height="12.6" rx="2.4"/><path d="M9.2 7.6V5.4a1.6 1.6 0 0 1 1.6-1.6h2.4a1.6 1.6 0 0 1 1.6 1.6v2.2M9.6 20.2v1.6M14.4 20.2v1.6M10 11.4h4"/>',
+  transit:
+    '<rect x="5.6" y="3.6" width="12.8" height="12.4" rx="3"/><path d="M5.6 10h12.8M9.2 6.6h.01M14.8 6.6h.01"/><circle cx="8.6" cy="13.4" r=".9"/><circle cx="15.4" cy="13.4" r=".9"/><path d="m8.8 16-1.6 4.4M15.2 16l1.6 4.4"/>',
 } as const;
 
 export type IconKey = keyof typeof ICONS;
@@ -57,6 +65,7 @@ const RULES: ReadonlyArray<readonly [RegExp, IconKey]> = [
   [/traffic|路况/, "road"],
   [/train|火车|高铁|12306/, "train"],
   [/courier|parcel|快递|取件/, "parcel"],
+  [/flight|plane|航班|登机|机票|airport/i, "plane"],
   [/outage|power|kplc|停电|电力/, "bolt"],
   [/navigation|navi|导航|amap|高德|百度地图|腾讯地图/, "navigation"],
   [/audiobook|听书|headphone|喜马拉雅|ximalaya/, "headphones"],

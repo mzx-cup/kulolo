@@ -23,6 +23,7 @@ from scenario_birthday import (
     device_date,
     disconnect_network,
     ensure_home_before_confirm,
+    restart_brain,
     restore_network,
     set_system_datetime,
 )
@@ -126,6 +127,9 @@ def _run_trigger(dev: Device, r: Runner, *, wait_sec: int, method: str) -> dict:
 
     today = device_date(dev)
     day = _next_friday(today)
+    # 把时间拨到过去/未来之前，先重启 brain 清空内存态窗口桶，防止上一轮
+    # 拨时间留下的未来时间戳污染窗口桶（导致 screen_status 事件被 drop）。
+    restart_brain(dev, r)
     # 换语言连跑时，上一种语言已经把系统时间留在「周五 19:09」，
     # 这时 _next_friday 会原样返回同一天 —— 而云端「明天是休息日」这张卡
     # 一个周五只下发一次，第二次必空。所以如果今天已经是周五（说明是上一轮

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """批量测试剩余卡片场景，收集成功率。"""
-import urllib.request, json, time, sys, os
+import urllib.request, json, time, os
 
 BASE = "http://127.0.0.1:8765"
 
@@ -9,7 +9,9 @@ SCENARIOS = [
     ("alarm_early_prompt",  {"wait_sec": 600}),
     ("alarm_early_close",   {"wait_sec": 600}),
     ("courier_parcel",      {}),
-    ("cross_region",        {"method": "mock_country"}),
+    ("cross_country_apps",    {}),   # 跨国三张轮播 · 第 1 张
+    ("cross_country",         {}),   # 跨国三张轮播 · 第 2 张
+    ("cross_country_translate", {}), # 跨国三张轮播 · 第 3 张
     # power_outage_* 需要 root 设备，非 root 跳过
 ]
 

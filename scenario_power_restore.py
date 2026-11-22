@@ -27,6 +27,7 @@ import time
 
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
+import card_inject
 from scenario_atomic_mock import ensure_installed
 from scenario_birthday import (
     Runner,
@@ -41,6 +42,7 @@ from scenario_power_saving import (
     DEFAULT_MONTH,
     DEFAULT_YEAR,
     KPLC_AREA,
+    PAGE_RESTORE,
     SETUP_HOUR,
     SETUP_MIN,
     check_kplc_fields,
@@ -65,16 +67,99 @@ RESTORE_HINTS_EN = ("power restoration", "power restored", "restoration time",
 RESTORE_HINTS_AR = ("استعادة الكهرباء", "عودة الكهرباء", "وقت الاستعادة",
                     "تم استعادة", "الكهرباء", "استعادة")
 
+# ── 直投主路（mode=mock）──────────────────────────────────────────────
+# 电力恢复是 TPK 64379 的 `pages/index_v3.json`（页里 tvTitle 默认就写
+# 「电力恢复时间」），所以只要在载荷顶层带 `cardData.pageId` 就能跳过
+# KPLC 公告 / root / 时区 / 息屏解锁，直接出卡。
+RESTORE_TEXTS: dict[str, dict[str, str]] = {
+    "zh": {
+        "tvTitle": "电力恢复时间",
+        "tvTimeRange": "17:00",
+        "tvSubtitle": "请耐心等候",
+        "tvSource": "基于KPLC官方渠道",
+    },
+    # 英文标题必须与 RESTORE_HINTS_EN 里的词对得上：`Power restored` 里的
+    # "restored" 确实在 hints 里，但真机上被截断成 `Power restore…` 就命中不了，
+    # 所以标题改成 hints 里最稳的 `Restoration` 短语。
+    "en": {
+        "tvTitle": "Power restoration",
+        "tvTimeRange": "17:00",
+        "tvSubtitle": "Please wait",
+        "tvSource": "Based on KPLC",
+    },
+    "ar": {
+        "tvTitle": "استعادة الكهرباء",
+        "tvTimeRange": "17:00",
+        "tvSubtitle": "يرجى الانتظار",
+        "tvSource": "بناءً على KPLC",
+    },
+}
+
+
+def restore_texts(lang: str) -> dict[str, str]:
+    """按语言取直投用的渲染字段（大小写/缺省都落英文）。"""
+    key = (lang or "").strip().lower()
+    if key.startswith("zh"):
+        return dict(RESTORE_TEXTS["zh"])
+    if key.startswith("ar"):
+        return dict(RESTORE_TEXTS["ar"])
+    return dict(RESTORE_TEXTS["en"])
+
+
+def _run_mock(dev: Device, r: Runner, *, lang: str, wait_sec: int) -> dict:
+    """主路：直接把 `index_v3.json` 页投给 TACS。
+
+    与 KPLC / 时区 / 电量 / 息屏解锁全都无关 —— 唯一可能失败的是
+    `am start-service` 本身，以及小部件被别的高优先级卡占满。
+    """
+    r.step(f"清掉原子化缓存（当前语言 {lang}）")
+    card_inject.clear_atomic(dev, r)
+
+    r.step("直投停电恢复卡片（MockIntentEvent → TACS / TPK 64379 的 index_v3 页）")
+    out = card_inject.inject(dev, r, card_inject.INTENT_OUTAGE, restore_texts(lang),
+                             tag="restore", page_id=PAGE_RESTORE)
+    if not card_inject.dispatch_ok(out):
+        raise UiError(
+            "直投失败：" + (out or "（无输出）")
+            + "。常见原因：①包里没有 .debug.DebugService（release 包，"
+              "需要 adb install -r -d 装 full 包）；"
+              "②用了 start-foreground-service（会 5 秒后崩）。")
+    r.ok("已投递 intent")
+
+    found, kw, box = card_inject.wait_card(
+        dev, r, card_inject.INTENT_OUTAGE,
+        (*RESTORE_HINTS_ZH, *RESTORE_HINTS_EN, *RESTORE_HINTS_AR),
+        wait_sec=min(int(wait_sec), 60), shot_tag="停电恢复卡片")
+    if found is None or box is None:
+        raise UiError(
+            "直投的 intent 被接住了，但桌面上没滑出电力恢复卡片。"
+            "常见原因：①小部件被别的高优先级卡占满（先 pm clear launcher3 + "
+            "atomicbrain 再来）；②当前语言不在中/英/阿三语里，文案对不上；"
+            "③TPK 64379 没在运行时注册表里（pm clear com.transsion.atomiccore 重建一次）。")
+    return {
+        "card_text": found,
+        "card_keyword": kw or "",
+        "card_box": box,
+        "lang": lang,
+        "path": "mock",
+        "dispatch": out,
+    }
+
 
 def run(dev: Device | None = None, emit=None, *,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
-        unlock_retries: int = 3, control: dict | None = None,
+        unlock_retries: int = 3, mode: str = "auto",
+        control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    mode = (mode or "auto").strip().lower()
+    if mode not in ("auto", "mock", "real"):
+        raise UiError(f"mode 只能是 auto / mock / real，收到 {mode!r}")
 
     if not (10 <= off_sec <= 300):
         raise UiError("off_sec（息屏等待）必须在 10~300 秒之间")
@@ -99,6 +184,34 @@ def run(dev: Device | None = None, emit=None, *,
         "country": COUNTRY,
     }
 
+    # ── 主路：直投（不用 root / 不用 KPLC / 不用改时区 / 不用息屏解锁）──
+    if mode in ("auto", "mock"):
+        lang = card_inject.device_lang(dev)
+        try:
+            mock = _run_mock(dev, r, lang=lang, wait_sec=int(wait_sec))
+        except UiError as exc:
+            if mode == "mock":
+                raise
+            r.log(f"直投没成功（{exc}），退回真实链路")
+        else:
+            result.update({
+                "path": "mock",
+                "lang": lang,
+                "card_text": mock["card_text"],
+                "card_box": mock["card_box"],
+                "steps": r._no,
+                "ok": True,
+            })
+            dev.stayon(False)
+            result["device_time_after"] = dev.shell(
+                "date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+            result["summary"] = (
+                f"完成（直投）。把 TPK 64379 的 index_v3 页直接投给 TACS，"
+                f"绕开 KPLC 公告 / root / 时区 / 息屏解锁四重依赖，"
+                f"桌面出现电力恢复时间卡片：{mock['card_text']}。")
+            return result
+
+    # ── 备路：真实链路 ──
     ensure_installed(dev, r)
     _ensure_network(dev, r)
     _set_timezone(dev, r)
@@ -150,7 +263,15 @@ def run(dev: Device | None = None, emit=None, *,
 
     r.step("确认智慧建议卡片")
     ensure_home_before_confirm(dev, r)
-    ok = bool(hit) or r.confirm()
+    # 与 scenario_power_saving 同一个坑：没有 confirm_fn 时 `Runner.confirm()`
+    # 恒返回 True，`bool(hit) or r.confirm()` 会在没出卡时造假成功。
+    # 只有真的拿到确认回调（前端一键运行那条路）才允许它兜底。
+    if hit:
+        ok = True
+    elif r.confirm_fn is not None:
+        ok = bool(r.confirm())
+    else:
+        ok = False
     if not ok:
         raise UiError(
             f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到电力恢复卡片，"
@@ -158,7 +279,7 @@ def run(dev: Device | None = None, emit=None, *,
             "常见原因：①电量 mock 没清掉，省电卡抢了同一个 conflict_group；"
             f"②{KPLC_AREA} / {target.isoformat()} 当天没有停电公告；"
             "③恢复卡需要落在公告结束前 2 小时内，时间点不对就不会触发。")
-    r.ok(f"已确认停电恢复卡片：{hit or '人工确认'}")
+    r.ok(f"已确认停电恢复卡片：{hit or '自动识别确认'}")
 
     dev.stayon(False)
     result["device_time_after"] = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
@@ -174,12 +295,20 @@ def run(dev: Device | None = None, emit=None, *,
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
 
-    off = int(sys.argv[1]) if len(sys.argv) > 1 else OFF_SECONDS
-    wait = int(sys.argv[2]) if len(sys.argv) > 2 else WAIT_CARD_SEC
+    ap = argparse.ArgumentParser(description="停电恢复卡片")
+    ap.add_argument("off_sec", nargs="?", type=int, default=OFF_SECONDS)
+    ap.add_argument("wait_sec", nargs="?", type=int, default=WAIT_CARD_SEC)
+    ap.add_argument("--mode", default="auto", choices=("auto", "mock", "real"),
+                    help="auto=先直投、失败后退真实链路（默认）；mock=只直投；real=只走真实链路")
+    ap.add_argument("--serial", default="", help="接了两台机器时必填")
+    ns = ap.parse_args()
     try:
-        out = run(emit=_cli_emit, off_sec=off, wait_sec=wait)
+        _dev = Device(serial=ns.serial) if ns.serial else None
+        out = run(dev=_dev, emit=_cli_emit, off_sec=ns.off_sec,
+                  wait_sec=ns.wait_sec, mode=ns.mode)
         print("\n完成：", out)
     except UiError as exc:
         print(f"\n失败：{exc}", file=sys.stderr)

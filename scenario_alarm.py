@@ -34,6 +34,7 @@ from scenario_birthday import (
     device_date,
     disconnect_network,
     ensure_home_before_confirm,
+    restart_brain,
     restore_network,
     set_system_datetime,
 )
@@ -102,6 +103,9 @@ def _set_daily_alarm(dev: Device, r: Runner,
             f"的闹钟（logcat 里没有 addAlarm status=1），时钟 App 可能未响应 SET_ALARM")
     r.ok(f"每日闹钟已启用，时钟 App 确认创建 {hour:02d}:{minute:02d}（每天）")
     return f"{hour:02d}:{minute:02d}"
+
+
+_restart_brain = restart_brain  # 向后兼容：历史引用保留
 
 
 def _warm_up(dev: Device, r: Runner, day: _dt.date, minutes: int) -> None:
@@ -210,7 +214,7 @@ def _wait_card(dev: Device, r: Runner, day: _dt.date, wait_sec: int,
     return "通知栏"
 
 
-def run(dev: Device | None = None, emit=None, *, warmup_min: int = 10,
+def run(dev: Device | None = None, emit=None, *, warmup_min: int = 0,
         wait_sec: int = 450, unlock_retries: int = 3, method: str = "real",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
@@ -240,15 +244,23 @@ def _run_trigger(dev: Device, r: Runner, *, warmup_min: int, wait_sec: int,
     if method != "real":
         raise UiError(f"未知触发方式 {method!r}，只能是 real / mock")
 
-    if not (10 <= warmup_min <= 30):
-        raise UiError("warmup_min 必须在 10~30 分钟之间：≥10 分钟是 QA 原配方、"
-                      "唯一验证出卡的配置（warmup<10 的批次 10 轮 0 出卡），不要设 0")
+    # 预热 0 分钟（跳过预热）是新配方：日常已有使用数据的设备不需要再刷机预热，
+    # 实测 23:33 窗口内做一次息屏/亮屏/解锁转换就能拿到 screen 感知记录，照样出卡。
+    if not (0 <= warmup_min <= 30):
+        raise UiError("warmup_min 必须在 0~30 分钟之间："
+                      "0 表示跳过预热（适用于已正常使用过的设备），"
+                      "10~30 是 QA 原配方")
     if not (450 <= wait_sec <= 900):
         raise UiError("wait_sec（活跃保持）必须在 450~900 秒之间，"
                       "至少覆盖 23:33→23:40:30 的评估窗口")
 
     today = device_date(dev)
     day = _next_wednesday(today)
+
+    # 设时间拨到过去之前，先重启 brain 清空内存态窗口桶，否则 screen_status
+    # 事件会被 `drop out-of-order event` 丢弃（未来时间戳污染，见 _restart_brain）。
+    _restart_brain(dev, r)
+
     result = {
         "device_today": today.isoformat(),
         "test_date": day.isoformat(),

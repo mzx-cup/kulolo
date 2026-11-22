@@ -57,6 +57,9 @@ export interface Scenario {
   params?: ScenarioParam[];
   specs?: ScenarioSpec[];
   retryable?: boolean;
+  /** 频控周期（后端 freq_control.SCENARIO_FREQ 下发）。有值才说明这张卡会
+   *  自动顺延时间重试；label 形如「1 个月」「2 小时」，直接拼进文案。 */
+  freq?: { unit: string; step: number; max: number; label: string };
 }
 
 /** 前端渲染时给场景补上的派生字段 */
@@ -159,6 +162,12 @@ export interface CardEvent extends EventBase {
   where?: string;
   /** 有没有把截图存进卡片库 */
   has_shot?: boolean;
+  /** 没出卡时的机器码：freq_interval / freq_quota / freq_cooldown /
+   *  lock_only / morning_window / rule_blocked / not_rendered
+   *  （见后端 freq_control.classify_failure） */
+  reason?: string;
+  /** 上面那个代码的人话版本，可以直接显示给用户 */
+  reason_text?: string;
 }
 
 export type RunEvent =

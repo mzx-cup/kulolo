@@ -308,11 +308,6 @@ def _run_as_cat(dev: Device, path: str) -> bytes:
     return proc.stdout or b""
 
 
-def _run_as_put(dev: Device, path: str, data: bytes) -> None:
-    """把单个二进制塞进 App 私有目录（简单版，见 `_run_as_put_chain` 的说明）。"""
-    _run_as_put_chain(dev, [(path, data)])
-
-
 def _run_as_put_chain(dev: Device, items: list[tuple[str, bytes]]) -> None:
     """把多个二进制写进 App 私有目录 —— 关键是「先 push，再一条命令里 cp 完」。
 
@@ -754,33 +749,6 @@ def read_traffic_result(dev: Device, timeout: float = 8.0) -> str:
             return text
         time.sleep(0.6)
     return text
-
-
-def self_check(dev: Device, r: Runner) -> dict:
-    """点「查看智能路况前置条件自检」并解析关键字段。
-
-    返回 {"raw", "abnormal", "type", "day_count", "latch"}，
-    `abnormal` 就是 `isAbnormalFromMemory`，判断天气记忆是否写成功的唯一权威信号。
-    """
-    r.step("点「查看智能路况前置条件自检」，读当前前置条件")
-    tap_traffic_button(dev, r, RID_QUERY_TRAFFIC, "查看智能路况前置条件自检")
-    raw = read_traffic_result(dev)
-    if not raw:
-        raise UiError(
-            "点了自检按钮但没读到结果文本（text_smart_traffic_mock_result 是空的），"
-            "调试页可能已经滚走，请重试。")
-
-    info: dict = {"raw": raw}
-    m = re.search(r"abnormalWeatherType=(\w+)", raw)
-    info["type"] = m.group(1) if m else "?"
-    info["abnormal"] = "isAbnormalFromMemory=true" in raw
-    m = re.search(r"count=(\d+)", raw)
-    info["day_count"] = int(m.group(1)) if m else -1
-    info["latch"] = "未 arm" not in raw
-    r.log(f"自检结果：abnormalWeatherType={info['type']} "
-          f"isAbnormalFromMemory={info['abnormal']} "
-          f"日计数={info['day_count']} 末闹latch={'已arm' if info['latch'] else '未arm'}")
-    return info
 
 
 # ══════════════════════════════════════════════════════════════════════════

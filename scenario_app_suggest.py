@@ -20,12 +20,10 @@ import subprocess
 import tempfile
 import time
 import zipfile
-from pathlib import Path
 
 import card_probe
 from phone_ctl import KEY_HOME, Device, UiError
 
-from scenario_alarm import DESKCLOCK_PKG  # noqa: F401  (仅保持同目录导入习惯)
 from scenario_birthday import (
     Runner,
     _cli_emit,
@@ -42,13 +40,18 @@ FOOD_PACKAGE = "com.global.foodpanda.android"
 TAXI_APK = r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk\yango_full.apk"
 FOOD_APK = r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk\foodpanda.apk"
 
-# 在其他设备上「adb install 成功过」的完整版本大小（字节），用于识别没传完的文件。
+# 其他设备上「adb install 成功过」的完整版本大小（字节），**只当参考值用**。
+#
+# 早先这里是硬白名单：size 不等于它就判「疑似没传完」并拦下安装。问题是共享盘
+# 上的包被重新上传过（或换了构建），字节数就会变，从此永远报错、再也装不上。
+# 现在这些数字只在安装失败时用于组织提示，装不装得下去一律交给 adb 自己判断
+# （传 ok_sizes=None 给 _zip_broken 即表示不做大小门槛）。
 # yango_full.apk 2026-10-30 实测 329467629 字节，`adb install -r -t -d` 直接 Success；
 # foodpanda.apk 129913559 字节，其实是 XAPK（manifest.json + base + 19 个 config 分包），
 # 走 `adb install` 一定报 INSTALL_PARSE_FAILED_UNEXPECTED_EXCEPTION: AndroidManifest.xml，
 # 必须解包后用 install-multiple 一次装进同一个 session。
-TAXI_OK_SIZES = (329467629,)
-FOOD_OK_SIZES = (129913559,)
+TAXI_REF_SIZE = 329467629
+FOOD_REF_SIZE = 129913559
 
 # 点餐卡片允许的时段（分钟数）
 LUNCH = (10 * 60 + 45, 13 * 60)
@@ -107,12 +110,16 @@ def _adb(dev: Device, *args: str) -> tuple[int, str]:
         return 1, f"{type(exc).__name__}: {exc}"
 
 
-def _zip_broken(path: str, ok_sizes: tuple[int, ...]) -> str | None:
+def _zip_broken(path: str, ok_sizes: tuple[int, ...] | None = None) -> str | None:
     """本地预检：共享上的文件可能是没传完的 APK，或其实是被改名的 XAPK。
 
     返回问题描述（None 表示可以交给 adb install）。
     注意：XAPK 不算「坏文件」——它只是不能走 adb install，_install_local 会改用
     install-multiple 拆包装，所以这里只在真正装不下去（截断/无清单）时返回。
+
+    `ok_sizes` 传 None（默认）表示**不比对文件大小**。共享盘上的包会被重新上传，
+    把某个具体字节数当白名单，遇到任何一次重新上传就会永远报「疑似没传完」，
+    所以默认不再这么干；只有历史调用方仍可显式传入一组大小做严格比对。
     """
     try:
         size = os.path.getsize(path)
@@ -212,14 +219,15 @@ def _install_xapk(dev: Device, r: Runner, path: str, package: str,
 
 def _install_local(dev: Device, r: Runner, package: str) -> bool:
     if package == TAXI_PACKAGE:
-        path, ok_sizes, label = TAXI_APK, TAXI_OK_SIZES, "Yango"
+        path, ref_size, label = TAXI_APK, TAXI_REF_SIZE, "Yango"
     elif package == FOOD_PACKAGE:
-        path, ok_sizes, label = FOOD_APK, FOOD_OK_SIZES, "foodpanda"
+        path, ref_size, label = FOOD_APK, FOOD_REF_SIZE, "foodpanda"
     else:
         return False
 
     r.log(f"从网络共享安装 {label}：{path}")
-    problem = _zip_broken(path, ok_sizes)
+    # 传 None：不拿历史字节数当门槛，包完整性与可装性交给 adb 判断
+    problem = _zip_broken(path, None)
     if problem:
         r.log(f"预检不通过：{problem}")
         r.log("先按原命令试装一次，报错原样回传")
@@ -255,8 +263,7 @@ def _ensure_app(dev: Device, r: Runner, package: str) -> None:
         return
 
     path = TAXI_APK if package == TAXI_PACKAGE else FOOD_APK
-    sizes = TAXI_OK_SIZES if package == TAXI_PACKAGE else FOOD_OK_SIZES
-    problem = _zip_broken(path, sizes)
+    problem = _zip_broken(path, None)   # 失败原因按真实问题给，不拿字节数当门槛
     hint = f"根因：{problem}" if problem else "共享路径可能不可访问"
     raise UiError(f"从网络共享路径安装 {package} 失败，{hint}。共享路径：{path}")
 

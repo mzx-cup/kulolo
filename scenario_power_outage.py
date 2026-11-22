@@ -243,15 +243,33 @@ def _ensure_network(dev: Device, r: Runner) -> None:
 
 
 def _set_timezone(dev: Device, r: Runner) -> None:
+    """改时区 + OOBE 国家。
+
+    2026-11-21 实测：`setprop persist.sys.timezone` 在 uid=2000(shell) 下
+    **直接被 SELinux 拒绝**（adb 侧报 `Failed to set property ... See dmesg`），
+    读回永远是原值 —— 于是这里原本的「读回不一致就抛错」会让省电卡/恢复卡
+    一点运行就失败。改用 `cmd alarm set-timezone`（走 AlarmManager 服务端
+    接口，shell 有 `android.permission.SET_TIME_ZONE`，当场生效、实测可读回）。
+
+    setprop 留作兜底：万一某些机型 `cmd alarm` 不可用，再试一次老路径。
+    """
     r.step(f"时区改到内罗毕（{TIMEZONE}）、国家改到 {COUNTRY}")
     dev.shell("settings put global auto_time_zone 0")
     dev.shell(f"setprop persist.tr_oobe.country {COUNTRY}")
-    dev.shell(f"setprop persist.sys.timezone {TIMEZONE}")
-    time.sleep(0.6)
+    dev.shell(f"cmd alarm set-timezone {TIMEZONE}")
+    time.sleep(0.8)
     tz = dev.shell("getprop persist.sys.timezone").strip()
+    if tz != TIMEZONE:
+        # 兜底：老的 setprop 路径（部分机型上 shell 反而有写权限）
+        dev.shell(f"setprop persist.sys.timezone {TIMEZONE}")
+        time.sleep(0.6)
+        tz = dev.shell("getprop persist.sys.timezone").strip()
     country = dev.shell("getprop persist.tr_oobe.country").strip()
     if tz != TIMEZONE:
-        raise UiError(f"persist.sys.timezone 写入后读回是 {tz!r}，期望 {TIMEZONE!r}")
+        raise UiError(
+            f"时区设置失败：读回是 {tz!r}，期望 {TIMEZONE!r}。"
+            "`cmd alarm set-timezone` 与 `setprop persist.sys.timezone` 都没生效，"
+            "这台机器可能禁用了 shell 的 SET_TIME_ZONE 权限。")
     r.ok(f"timezone={tz} country={country}")
 
 
@@ -685,7 +703,14 @@ def run(dev: Device | None = None, emit=None, *,
 
     r.step("确认智慧建议卡片")
     ensure_home_before_confirm(dev, r)
-    ok = bool(mock.get("card_texts")) or r.confirm()
+    # `bool(card_texts) or r.confirm()` 会假成功：没有 confirm_fn 时
+    # `Runner.confirm()` 恒返回 True，没出卡也判 ok。见 README「假成功」一节。
+    if mock.get("card_texts"):
+        ok = True
+    elif r.confirm_fn is not None:
+        ok = bool(r.confirm())
+    else:
+        ok = False
     if not ok:
         raise UiError(
             f"等了 {int(wait_sec)} 秒，既没在桌面看到停电预警卡片，"

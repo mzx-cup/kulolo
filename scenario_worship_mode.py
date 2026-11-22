@@ -33,6 +33,21 @@
 频控说明：ability 15=3 / 43=2 / 21=7 天的计数在 atomicbrain 的持久存储里，
 `pm clear com.transsion.atomicbrain` 能清（但用户要求「只有恢复出厂才能重置」，
 所以本场景默认**不**清频控；只有显式传 reset_freq=True 才清）。
+
+2026-11-19 前端三项优化：
+  1. trigger_no「第几次触发」：ability 21（间隔 7 天）和 43（30 天 2 次）都是按
+     「上次展示」算的，同一天重复触发必被拦。前端选「第 2 次」自动顺延 8 天、
+     「第 3 次」顺延 38 天；选「自动」时按 今天 → +8 → +38 依次试，被频控拦下
+     就自动往后顺延（拦的是 59/29/2 就不顺延，那属于前置条件没满足）。
+  2. prayer「礼拜时段」：可选 晨礼/晌礼/晡礼/昏礼/宵礼，选中就把系统时间拨到
+     该礼拜前 lead_min 分钟（15~30）。auto = 取最早落在 10:00~23:59 出卡窗口的
+     那个礼拜。礼拜名-时刻表直接从时钟主页控件树读（clockname_N / time_N 成对
+     出现，N=1..6 依次是 晨礼/日出/响礼/晡礼/昏礼/宵礼），语言无关。
+  3. 缩短流程：时钟 App **只启动一次**，同一次 logcat + 控件树同时给出「礼拜
+     时间表」和「穆斯林时钟是否已开」，已开就完全跳过设置页（旧流程要 force-stop
+     + 两次 dump + 点两下 ≈ 20 秒）；礼拜模式开关改走设置 App 导出的专用
+     Activity `com.android.settings.PRAYER_MODE`（2.5 秒到位），旧的「声音与
+     振动页逐行试」只作兜底。
 """
 from __future__ import annotations
 
@@ -41,9 +56,6 @@ import re
 import time
 
 import card_probe
-import fast_clock
-import locale_kit as lk
-import locale_switch
 from phone_ctl import (
     KEY_BACK,
     KEY_HOME,
@@ -113,6 +125,68 @@ MORE_RID = "toolbar_right_icon_container"
 # 礼拜前的提前量：用户口径「礼拜前 15~30 分钟」出卡，默认 18 分钟
 LEAD_MIN = 18
 LEAD_MIN_RANGE = (15, 30)
+
+# 礼拜模式开关的专用 Activity（设置 App 导出，2026-11-19 用
+# `dumpsys package com.android.settings | grep -i prayer` 挖出来的）：
+#   action com.android.settings.PRAYER_MODE
+#   → com.android.settings/.Settings$PrayerModeActivity
+# 比「声音与振动页逐行点进去试」快 10 秒以上，且不用猜页面结构。
+PRAYER_MODE_ACTION = "com.android.settings.PRAYER_MODE"
+
+# 时钟主页「穆斯林」标签的六个时刻：控件树里 clockname_N 与 time_N 成对出现，
+# N=1..6 **固定**是下面这个顺序（2026-11-19 X6765 实测，语言切换后顺序不变，
+# 只换文字）。第 2 项是日出，不是礼拜，但占着下标，所以整表照抄。
+# 元组：(N, 内部 key, 中文名, 英文/其它语种别名, 阿语别名)
+PRAYER_SLOTS = (
+    (1, "fajr", "晨礼", ("Fajr", "Fajr prayer", "الفجر")),
+    (2, "sunrise", "日出", ("Sunrise", "الشروق")),
+    (3, "dhuhr", "晌礼", ("Dhuhr", "Zuhr", "Duhr", "الظهر")),
+    (4, "asr", "晡礼", ("Asr", "العصر")),
+    (5, "maghrib", "昏礼", ("Maghrib", "المغرب")),
+    (6, "isha", "宵礼", ("Isha", "العشاء")),
+)
+# 中文名在真机上有两套写法（「响礼」/「晌礼」、「晡礼」/「脯礼」），都收。
+PRAYER_CN_ALIAS = {
+    "晌礼": ("晌礼", "响礼"),
+    "晡礼": ("晡礼", "脯礼", "哺礼"),
+}
+# 前端「礼拜时段」下拉可选项（不含日出——它不属于五次礼拜）
+PRAYER_KEYS = ("auto", "fajr", "dhuhr", "asr", "maghrib", "isha")
+PRAYER_SEQ = ("fajr", "dhuhr", "asr", "maghrib", "isha")
+PRAYER_CN = {key: cn for _i, key, cn, _a in PRAYER_SLOTS}
+PRAYER_LABEL = {
+    "auto": "自动（取当天最早可用的一次礼拜）",
+    "fajr": "晨礼",
+    "dhuhr": "晌礼",
+    "asr": "晡礼",
+    "maghrib": "昏礼",
+    "isha": "宵礼",
+}
+
+# 规则 10098 的 ability 判定顺序（AND 短路：sb 里是「已通过」的 ability，
+# 第一个不在 sb 里的就是被拦下的那一个）。日志原文：
+#   I/TAB.RuleManager: isRuleMatch AND not match:sb=2,29,15,43,21, ruleId=10098
+ABILITY_ORDER = ("2", "15", "21", "29", "43", "59")
+ABILITY_NAMES = {
+    "2": "时间窗不在 10:00~23:59",
+    "15": "总共 3 次的额度已用满",
+    "21": "距上次展示不足 7 天",
+    "29": "OOBE 国家不是孟加拉（BD）",
+    "43": "30 天内 2 次的额度已用满",
+    "59": "礼拜模式还开着（ability 59 要求关闭）",
+}
+
+# 「第几次触发」→ 日期顺延天数。
+# 频控（ability 21 间隔 7 天 / 43 三十天 2 次）都是按「上次展示」算的，
+# 所以第 2 次必须顺延 ≥8 天、第 3 次要等首秀满 30 天（≈38 天）。
+TRIGGER_NO_SHIFT = {1: 0, 2: 8, 3: 38}
+# auto：从当天开始试，被频控拦下再逐级顺延
+AUTO_SHIFTS = (0, 8, 38)
+# 这些 ability 失败才值得「顺延日期重试」：
+#   21 = MinTimeIntervalAbility（距上次展示不足 7 天）
+#   43 = MonthMaxCountAbility（30 天 2 次用满，顺延到 30 天后可能过）
+# 15（总共 3 次用满）顺延也没用，直接报错让用户知道。
+RETRY_BLOCK_ABILITIES = ("21", "43")
 
 # 智慧建议卡片区（1080x2364 基准）
 CARD_BOX = (546, 189, 1032, 717)
@@ -188,19 +262,6 @@ def _by_rid(ns, suffix):
     return next((n for n in ns if (n.rid or "").endswith(suffix)), None)
 
 
-def _unlock(dev: Device) -> None:
-    """亮屏 + 关通知栏 + 解锁。注意必须先 wm dismiss-keyguard，只按 BACK 不够。"""
-    dev.stayon(True)
-    dev.key(KEY_WAKEUP)
-    time.sleep(0.8)
-    dev.shell("wm dismiss-keyguard")
-    time.sleep(1.0)
-    for _ in range(3):
-        if "NotificationShade" in dev.focus():
-            dev.key(KEY_BACK)
-            time.sleep(0.4)
-
-
 def _country(dev: Device) -> str:
     return (dev.shell(f"getprop {COUNTRY_PROP}") or "").strip().upper()
 
@@ -239,18 +300,12 @@ def _ensure_location_permission(dev: Device, r: Runner) -> None:
     missing = [p for p in (PERM_FINE, PERM_COARSE) if not _permission_granted(dev, p)]
     if missing:
         r.log(f"定位权限仍缺失：{missing}，卡片可能因为「未知城市」不出，继续尝试")
-    else:
-        r.ok("ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION 均已授予")
-        # 授完权限后时钟需要重新拉一次城市与礼拜时间
-        _restart_deskclock(dev, r)
-
-
-def _restart_deskclock(dev: Device, r: Runner) -> None:
-    r.log("重启时钟 App 让它重新拉取城市与礼拜时间")
-    dev.shell(f"am force-stop {DESKCLOCK_PKG}")
-    time.sleep(1.0)
-    dev.shell(f"monkey -p {DESKCLOCK_PKG} -c android.intent.category.LAUNCHER 1")
-    time.sleep(3.0)
+        return False
+    r.ok("ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION 均已授予")
+    # 不在这里重启时钟：下一步 _read_clock_home 会 force-stop 后显式启动一次，
+    # 同一次启动就足够让时钟重新拉城市与礼拜时间（省一次 3 秒的 monkey 启动，
+    # 也避开 monkey 恢复上次 Activity 的坑）。
+    return bool(need)
 
 
 def _switches(ns) -> list:
@@ -270,7 +325,10 @@ def _sound_rows(dev: Device) -> list:
 
 
 def _open_worship_mode_page(dev: Device, r: Runner):
-    """进 设置 / 声音与振动 / 礼拜模式 详情页，返回 (是否成功, 页内 switchWidget 列表)。
+    """兜底路径：进 设置 / 声音与振动 / 礼拜模式 详情页。
+
+    只在专用 Activity（`_open_prayer_mode_page` 的快路径）打不开时才会用到，
+    所以这里不再追求速度，只要能命中就行。
 
     这个开关不在 settings 数据库里（`settings list global|secure|system`
     grep worship/muslim 全空；toggle 前后 diff 只有 `global:zen_mode 0→1`），
@@ -286,7 +344,7 @@ def _open_worship_mode_page(dev: Device, r: Runner):
     for idx, row in enumerate(rows[:6]):
         dev.tap_node(row)
         time.sleep(2.0)
-        switches = _switches(_dump_retry(dev))
+        switches = _switches(_dump_retry(dev, tries=3))
         if len(switches) >= 6:
             r.log(f"礼拜模式详情页命中（声音与振动页第 {idx + 1} 个条目，"
                   f"{len(switches)} 个开关）")
@@ -299,18 +357,45 @@ def _open_worship_mode_page(dev: Device, r: Runner):
     return False, []
 
 
-def _worship_mode_on(dev: Device, r: Runner) -> bool | None:
-    """读「声音与振动 / 礼拜模式」的开关状态；读不到返回 None。"""
-    r.step("读取「礼拜模式」开关状态（设置 / 声音与振动）")
+def _open_prayer_mode_page(dev: Device, r: Runner) -> list:
+    """打开「礼拜模式」详情页，返回页内 switchWidget 列表（按 y 排序，[0]=主开关）。
+
+    快路径：设置 App 导出的专用 Activity —— action `com.android.settings.PRAYER_MODE`
+    → `com.android.settings/.Settings$PrayerModeActivity`。2026-11-19 X6765 实测
+    `am start` 后 2.5 秒 dump 就能拿到完整 80 个节点（主开关在 y≈459、
+    6 个礼拜行在 y≥839），比原来「声音与振动页挨行点进去试」快 10 秒以上，
+    也不用猜页面结构。
+
+    注意：`am start -W` 版本在页面还没渲染完时就返回，dump 只有 2 个节点，
+    所以这里不用 -W，统一依赖 `_dump_retry` 的多次重试。
+    """
+    dev.shell(f"am start -a {PRAYER_MODE_ACTION}")
+    time.sleep(2.5)
+    switches = _switches(_dump_retry(dev, tries=4))
+    if len(switches) >= 6:
+        return switches
+    r.log("专用 Activity 没拿到礼拜模式页，回退「声音与振动」逐行查找")
     ok, switches = _open_worship_mode_page(dev, r)
-    if not ok or not switches:
+    return switches if ok else []
+
+
+def _close_page(dev: Device) -> None:
+    """从详情页退回桌面（BACK 一次 + HOME，比连按 BACK 稳）。"""
+    dev.key(KEY_BACK)
+    time.sleep(0.6)
+    dev.key(KEY_HOME)
+    time.sleep(0.6)
+
+
+def _worship_mode_on(dev: Device, r: Runner) -> bool | None:
+    """读「礼拜模式」开关状态；读不到返回 None。"""
+    r.step("读取「礼拜模式」开关状态（设置 · 礼拜模式）")
+    switches = _open_prayer_mode_page(dev, r)
+    if not switches:
         r.log("读不到礼拜模式开关状态（详情页没找到 6 个以上 switchWidget）")
         return None
     state = (switches[0].attrs.get("checked") or "").lower() == "true"
-    dev.key(KEY_BACK)
-    time.sleep(0.8)
-    dev.key(KEY_BACK)
-    time.sleep(0.6)
+    _close_page(dev)
     r.ok(f"礼拜模式当前：{'已开启' if state else '已关闭'}")
     return state
 
@@ -326,19 +411,16 @@ def _ensure_worship_mode_off(dev: Device, r: Runner) -> None:
         return
 
     r.step("关闭礼拜模式")
-    ok, switches = _open_worship_mode_page(dev, r)
-    if not ok or not switches:
+    switches = _open_prayer_mode_page(dev, r)
+    if not switches:
         raise UiError("找不到礼拜模式详情页，无法关闭礼拜模式")
     if (switches[0].attrs.get("checked") or "").lower() == "true":
         dev.tap_node(switches[0])
         time.sleep(1.8)
-        now_switches = _switches(_dump_retry(dev))
+        now_switches = _switches(_dump_retry(dev, tries=3))
         if now_switches and (now_switches[0].attrs.get("checked") or "").lower() == "true":
             raise UiError("点了主开关，礼拜模式仍是开启状态")
-    dev.key(KEY_BACK)
-    time.sleep(0.8)
-    dev.key(KEY_BACK)
-    time.sleep(0.6)
+    _close_page(dev)
     r.ok("礼拜模式已关闭")
 
 
@@ -404,13 +486,53 @@ def _muslim_clock_on(dev: Device, r: Runner) -> bool | None:
     return state
 
 
-def _ensure_muslim_clock_on(dev: Device, r: Runner) -> None:
-    state = _muslim_clock_on(dev, r)
+def _muslim_clock_signal(dev: Device) -> bool | None:
+    """从 logcat 判「穆斯林时钟总开关」是开还是关（不进设置页）。
+
+    2026-11-19 X6765 对照实验（把开关关掉再重启时钟，见 _worship_logs/p6_probe.txt）：
+      · **已开启**：时钟主页一启动就打 6 条 MuslimAlarmFragment: alarmTime: HH:MM
+        + TAB.ClockDataProvider: checkMuslimClock:state=1
+      · **已关闭**：整段 logcat 只有一条 DeskClockApplication: refreshLandStatus
+        ... sIsAtomicLandMuslimAlarmEnable: true，**没有 alarmTime、没有
+        checkMuslimClock** —— 注意这一行恒为 true，不能拿来当判定依据。
+    返回 True / False；两条信号都没有（时钟没启动过）时返回 None，交回慢路径。
+    """
+    try:
+        out = dev.shell("logcat -d -b all") or ""
+    except Exception:                 # noqa: BLE001
+        return None
+    if "MuslimAlarmFragment: alarmTime" in out or "checkMuslimClock:state=1" in out:
+        return True
+    if "MuslimAlarmFragment" in out or "DeskClockApplication" in out:
+        return False
+    return None
+
+
+def _ensure_muslim_clock_on(dev: Device, r: Runner,
+                            state: bool | None = None) -> bool:
+    """确保穆斯林时钟总开关是开的。
+
+    state 由 _read_clock_home 在「重启时钟拿礼拜时间」的同一次启动里顺手带回
+    （_muslim_clock_signal）——**已开启就直接返回，不再进
+    时钟/更多/穆斯林时钟 设置页**。老版本每次都 force-stop 重启时钟 + 两次
+    dump + 两下点击（约 20 秒，且实测有四成概率 dump 拿不到 idle 白等），
+    这一条就是 2026-11-19 用户要的「已开就别再点进闹钟设置看」。
+    判定为关、或判不出来时才走慢路径去设置页读/点 UI。
+    """
     if state is None:
-        r.log("无法确认穆斯林时钟开关，按已开启继续")
-        return
+        state = _muslim_clock_signal(dev)
     if state is True:
-        return
+        r.ok("穆斯林时钟已开启（时钟启动日志已打出礼拜时间，跳过设置页检查）")
+        return True
+
+    # 慢路径：进设置页读真实开关
+    real = _muslim_clock_on(dev, r)
+    if real is True:
+        r.log("按设置页实际状态为准：穆斯林时钟已开启")
+        return True
+    if real is None:
+        r.log("无法确认穆斯林时钟开关，按已开启继续")
+        return True
     r.step("打开穆斯林时钟")
     # 已经停在穆斯林时钟页（上一步读状态时点进来了）
     sw = next((n for n in _dump_retry(dev, tries=3)
@@ -428,27 +550,79 @@ def _ensure_muslim_clock_on(dev: Device, r: Runner) -> None:
 
 # ── 礼拜时间 ────────────────────────────────────────────────────────────
 _TIME_RE = re.compile(r"alarmTime:\s*(\d{1,2}):(\d{2})")
+_CLOCKNAME_RE = re.compile(r"clockname_(\d+)")
+_TIME_RID_RE = re.compile(r"time_(\d+)$")
+
+# 时钟主页的 tab 顺序（底部 dock 栏从左到右），首页默认落在「闹钟」tab
+CLOCK_TAB_ALARM_PT = (145, 2233)
+CLOCK_TAB_MUSLIM_PT = (312, 2233)
+CLOCK_TAB_TEXT = {
+    "alarm": ("闹钟", "Alarm", "المنبه", "منبه"),
+    "muslim": ("穆斯林", "Muslim", "Muslims", "المسلمين", "مسلم"),
+}
 
 
-def _prayer_times(dev: Device, r: Runner) -> list[tuple[int, int]]:
-    """读时钟 App 打出的 `MuslimAlarmFragment: alarmTime: HH:MM`。
+def _clock_pairs_from_nodes(ns) -> dict[str, tuple[int, int]]:
+    """从时钟主页控件树里取「礼拜名 → 时刻」。
 
-    **不要走「更多选项 → 穆斯林时钟」设置页**：`alarmTime` 只在时钟 App 主页的
-    穆斯林标签渲染（`MuslimAlarmFragment.onStart`）时才打印，进设置页不会触发。
-    实测：同一轮里第 5 步（刚启动过时钟主页）能抓到 18 条，第 6 步再点进设置页
-    却 0 条 —— 因为时钟主页没重建、fragment 没重新 onStart。
+    时钟主页穆斯林标签里 clockname_N 与 time_N 成对出现，N=1..6 **固定**是
+    晨礼/日出/响礼/晡礼/昏礼/宵礼（2026-11-19 X6765 实测，换语言只换文字、
+    顺序不变）。同时命中中文名与英文/阿语别名，命中不了再退回下标。
 
-    所以这里只做「force-stop + 显式 LAUNCHER 启动时钟主页」，并用重试兜住
-    偶发漏打（实测三次里两次 18 条、一次 6 条，去重后都是同一组 6 个时刻）。
-
-    **只取时刻、不猜礼拜名**：logcat 里这一组的顺序不稳定（实测两次分别是
-    `07:16/12:38/15:37/17:59/19:15/05:56` 和 `05:47/.../19:20`，首位有时是日出
-    有时是晨礼），按下标对应礼拜名会把昏礼叫成晡礼。所以这里只返回去重后的时刻
-    集合（按时间升序），由 `_next_prayer_target` 挑一个可用的。
+    返回 {"fajr": (5, 58), "dhuhr": (12, 39), ...}；没解析出任何一对时返回 {}。
     """
-    r.step("读取今天的礼拜时间（时钟 App logcat）")
+    times: dict[int, tuple[int, int]] = {}
+    names: dict[int, str] = {}
+    for n in ns:
+        rid = n.rid or ""
+        m = _TIME_RID_RE.search(rid)
+        if m:
+            raw = (n.text or "").strip()
+            tm = re.fullmatch(r"(\d{1,2}):(\d{2})", raw)
+            if tm and 0 <= int(tm.group(1)) <= 23 and 0 <= int(tm.group(2)) <= 59:
+                times[int(m.group(1))] = (int(tm.group(1)), int(tm.group(2)))
+            continue
+        m = _CLOCKNAME_RE.search(rid)
+        if m:
+            names[int(m.group(1))] = (n.text or "").strip()
 
-    pairs: set[tuple[int, int]] = set()
+    out: dict[str, tuple[int, int]] = {}
+    for idx, key, cn, aliases in PRAYER_SLOTS:
+        if idx not in times:
+            continue
+        name = names.get(idx, "")
+        want_cn = PRAYER_CN_ALIAS.get(cn, (cn,))
+        if name and not (any(w in name for w in want_cn)
+                         or any(a.lower() in name.lower() for a in aliases)):
+            continue                    # 名字对不上说明这一次的页面结构变了
+        out[key] = times[idx]
+
+    # 名字全没解析出来（比如换了别的语言）时，退回下标对应：只要 1..6 全在
+    # 就按固定顺序填，日出也留着（run() 里会跳过它，它不属于五次礼拜）。
+    if not out and all(i in times for i, _k, _c, _a in PRAYER_SLOTS):
+        for idx, key, _cn, _aliases in PRAYER_SLOTS:
+            out[key] = times[idx]
+    return out
+
+
+def _read_clock_home(dev: Device, r: Runner):
+    """重启一次时钟主页，同时拿「礼拜名 → 时刻」和「穆斯林时钟总开关」。
+
+    一次启动就能拿到两样东西：
+      * 控件树里的 clockname_N / time_N（带礼拜名，N=1..6 顺序语言无关）
+      * logcat 里的 6 条 MuslimAlarmFragment: alarmTime: HH:MM 与
+        TAB.ClockDataProvider: checkMuslimClock:state=1（= 总开关已开）
+    2026-11-19 实测：把总开关关掉再重启，这两类信号一条都不打
+    （_worship_logs/p6_probe.txt），所以「有没有 alarmTime」就是开关状态判据。
+    老实现要分两次启动（先点进设置页读开关、再重启读时刻），合并后省掉进
+    设置页的那 20 秒，也就是「已开就别再点进设置看」的落地方式。
+
+    返回 (pairs, muslim_on)：pairs 是 {"fajr": (5, 58), ...}，
+    muslim_on 是 True / False / None（判不出来）。
+    """
+    r.step("启动时钟主页，读取礼拜时间与穆斯林时钟开关")
+    pairs: dict[str, tuple[int, int]] = {}
+    signal: bool | None = None
     for attempt in range(3):
         dev.shell("logcat -c")
         time.sleep(0.4)
@@ -457,56 +631,186 @@ def _prayer_times(dev: Device, r: Runner) -> list[tuple[int, int]]:
         dev.shell(f"am start -a android.intent.action.MAIN "
                   f"-c android.intent.category.LAUNCHER -n {DESKCLOCK_PKG}/.DeskClock")
         time.sleep(4.0)
-        out = dev.shell(
-            "logcat -d -b all | grep 'MuslimAlarmFragment: alarmTime'") or ""
-        for m in _TIME_RE.finditer(out):
-            h, mi = int(m.group(1)), int(m.group(2))
-            if 0 <= h <= 23 and 0 <= mi <= 59:
-                pairs.add((h, mi))
+        pairs = _clock_pairs_from_nodes(_dump_retry(dev, tries=4))
+        signal = _muslim_clock_signal(dev)
         if len(pairs) >= 5:
             break
-        r.log(f"第 {attempt + 1} 次只抓到 {len(pairs)} 个时刻，重启时钟再试")
+        if signal is False:
+            r.log("穆斯林时钟总开关是关的，时钟不会产出礼拜时刻，先交给开关修复")
+            break
+        r.log(f"第 {attempt + 1} 次只解析到 {len(pairs)} 个礼拜时刻，重启时钟再试")
 
-    seen = sorted(pairs)
+    if len(pairs) < 5:
+        # 兜底：控件树 dump 偶尔拿不全（时钟 App 有动画时 uiautomator 取不到
+        # idle，实测同一台设备手动跑能拿到 6 个、批量跑偶尔 0 个）。logcat 的
+        # alarmTime 六行与 clockname_1..6 同序（晨礼/日出/晌礼/晡礼/昏礼/宵礼），
+        # 拿它补齐，避免整轮白跑。
+        filled = _pairs_from_logcat(dev)
+        if len(filled) > len(pairs):
+            r.log(f"控件树只给了 {len(pairs)} 个，改用 logcat 的 alarmTime 补齐到 "
+                  f"{len(filled)} 个")
+            pairs = filled
 
     dev.key(KEY_BACK)
     time.sleep(0.8)
     dev.key(KEY_BACK)
     time.sleep(0.8)
 
-    if len(seen) < 5:
-        raise UiError(
-            f"只从 logcat 抓到 {len(seen)} 个礼拜时间 {seen}，需要至少 5 个。"
-            "常见原因：①时钟 App 没有定位权限（城市显示「未知城市」、"
-            "礼拜时间是 --:--，logcat 会打 addMuslimsAlarms fail calendars null）；"
-            "②穆斯林时钟总开关没开；③网络不通拿不到城市。"
-            f"可先执行 adb shell pm grant {DESKCLOCK_PKG} {PERM_FINE} 再重试。")
-    r.ok("礼拜时间：" + " / ".join(f"{h:02d}:{m:02d}" for h, m in seen))
-    return seen
+    if pairs:
+        r.ok("礼拜时刻：" + " / ".join(
+            f"{PRAYER_CN.get(k, k)} {h:02d}:{mi:02d}" for k, (h, mi) in pairs.items()))
+    return pairs, signal
 
 
-def _next_prayer_target(times: list[tuple[int, int]],
-                        lead_min: int) -> tuple[int, int, str, str]:
-    """从礼拜时刻里挑一个「提前 lead_min 分钟、且落在出卡时间窗内」的目标。
+_ALARM_TIME_RE = re.compile(r"MuslimAlarmFragment: alarmTime:\s*(\d{1,2}):(\d{2})")
 
-    **不要用宿主机当前时间做「是否已过」的判断**：这个场景最后会把设备时间
-    直接改成目标时刻（`set_system_datetime`），所以宿主几点跑的都一样。早先
-    版本加了 `target <= now: continue`，结果下午跑必然报「今天剩下的礼拜都不在
-    10:00~23:59 的出卡时间窗内」——而 logcat 里其实还有 12:38 这种可用时刻。
-    现在只按「目标时刻的钟点在 10:00~23:59」筛，取最早的一个。
 
-    返回 (hour, minute, 时刻文案, 说明)；没有可用时刻时返回 (0, 0, "", "")。
+def _pairs_from_logcat(dev: Device) -> dict[str, tuple[int, int]]:
+    """兜底：从 logcat 的 alarmTime 六行推「礼拜名 → 时刻」。
+
+    时钟 App 每次启动都会按 clockname_1..6 的顺序打 6 条
+    "MuslimAlarmFragment: alarmTime: HH:MM"（同日多轮打印会重复，按首次出现去重）。
+    顺序与 PRAYER_SLOTS 一致：晨礼 / 日出 / 晌礼 / 晡礼 / 昏礼 / 宵礼。
     """
-    for h, mi in sorted(set(times)):
-        target = _dt.datetime(2000, 1, 1, h, mi) - _dt.timedelta(minutes=lead_min)
-        if target.hour < WINDOW_HOUR_MIN:
-            continue          # 太早，规则 ability 2 会在 10:00 前拦掉
-        if target.day != 1:
-            continue          # 跨到前一天了（凌晨的礼拜减 18 分钟）
-        label = f"{h:02d}:{mi:02d}"
-        return (target.hour, target.minute, label,
-                f"礼拜 {label} 前 {lead_min} 分钟")
+    try:
+        out = _logcat_all(dev)
+    except Exception:                     # noqa: BLE001
+        return {}
+    seen: list[tuple[int, int]] = []
+    for m in _ALARM_TIME_RE.finditer(out):
+        hm = (int(m.group(1)), int(m.group(2)))
+        if hm not in seen:
+            seen.append(hm)
+        if len(seen) >= 6:
+            break
+    if len(seen) < 6:
+        return {}
+    return {key: seen[idx] for idx, (_n, key, _cn, _al) in enumerate(PRAYER_SLOTS)
+            if key in PRAYER_KEYS and idx < len(seen)}
+
+
+def _slot_target(pair: tuple[int, int], lead_min: int) -> tuple[int, int, int]:
+    """礼拜时刻往前推 lead_min 分钟，返回 (hour, minute, day)。
+
+    第三个是 datetime.day：等 1 表示没跨到前一天，调用方靠它判断跨天。
+    """
+    h, mi = pair
+    base = _dt.datetime(2000, 1, 1, h, mi) - _dt.timedelta(minutes=lead_min)
+    return base.hour, base.minute, base.day
+
+
+def _pick_prayer_target(pairs: dict[str, tuple[int, int]], prayer: str,
+                        lead_min: int) -> tuple[int, int, str, str]:
+    """按前端选的「礼拜时段」算目标时刻。
+
+    prayer="auto"（或空）时取当天最早一个「减掉 lead_min 仍落在 10:00~23:59」
+    的礼拜；指定了 fajr/dhuhr/asr/maghrib/isha 就只算那一个，算不出有效目标
+    时直接抛错说明原因（比让规则静默拦掉好定位）。
+
+    **不要用宿主机当前时间做「是否已过」的判断**：场景最后会把设备时间直接改成
+    目标时刻，宿主几点跑都一样（早先版本加过这个判断，下午跑必然失败）。
+    返回 (hour, minute, 礼拜时刻文案, 说明)；auto 没得选时返回 (0, 0, "", "")。
+    """
+    want = (prayer or "auto").strip().lower()
+    if want not in PRAYER_KEYS:
+        raise UiError(f"未知的礼拜时段 {prayer!r}，只能是 {'/'.join(PRAYER_KEYS)}")
+
+    if want != "auto":
+        pair = pairs.get(want)
+        if pair is None:
+            raise UiError(
+                f"时钟主页没读到「{PRAYER_LABEL.get(want, want)}」的时刻。"
+                f"读到的：{ {k: f'{v[0]:02d}:{v[1]:02d}' for k, v in pairs.items()} }。"
+                "常见原因：①时钟 App 没有定位权限（城市「未知城市」、礼拜时间 --:--）；"
+                "②穆斯林时钟总开关没开；③网络不通拿不到城市。")
+        h, mi, day = _slot_target(pair, lead_min)
+        label = f"{pair[0]:02d}:{pair[1]:02d}"
+        if day != 1:
+            raise UiError(
+                f"{PRAYER_LABEL.get(want, want)} {label} 减 {lead_min} 分钟会跨到前一天"
+                f"（{h:02d}:{mi:02d}），规则 ability 2 的时间窗算不出来，换个时段或调小提前量")
+        if h < WINDOW_HOUR_MIN:
+            raise UiError(
+                f"{PRAYER_LABEL.get(want, want)} {label} 前 {lead_min} 分钟是 "
+                f"{h:02d}:{mi:02d}，早于出卡时间窗 {WINDOW_HOUR_MIN}:00"
+                f"~{WINDOW_HOUR_MAX}:59（规则 ability 2），换一个靠后的礼拜时段")
+        return (h, mi, label,
+                f"{PRAYER_LABEL.get(want, want)} {label} 前 {lead_min} 分钟")
+
+    for key in PRAYER_SEQ:                 # 跳过日出，它不是礼拜
+        pair = pairs.get(key)
+        if pair is None:
+            continue
+        h, mi, day = _slot_target(pair, lead_min)
+        if day != 1 or h < WINDOW_HOUR_MIN:
+            continue
+        label = f"{pair[0]:02d}:{pair[1]:02d}"
+        return (h, mi, label,
+                f"{PRAYER_LABEL[key]} {label} 前 {lead_min} 分钟")
     return (0, 0, "", "")
+
+
+EVENT_LINE = 'onBusEvent:{"eventName":"WorshipModeEvent"}'
+_SB_RE = re.compile(r"not match:sb=([0-9,]*)\s*,?\s*ruleId=(\d+)")
+
+
+def _logcat_all(dev: Device) -> str:
+    """取全量 logcat，不拼接 grep。
+
+    在 adb shell 里拼上 "| grep xxx" 时整条命令行会被系统记进日志
+    （I adbd: adbd service requested 'shell:logcat -d -b all | grep ...'），
+    关键字因此出现在输出里，任何「输出里有这个字符串」的判断都会误判。
+    """
+    return dev.shell("logcat -d -b all") or ""
+
+
+def _blocked_ability(dev: Device) -> str | None:
+    """从 logcat 里解析本卡这次被哪个 ability 拦下（没有就返回 None）。
+
+    日志原文：I/TAB.RuleManager: isRuleMatch AND not match:sb=2,29,15, ruleId=10098
+    sb 是**本次评估经过**的 ability 序列，**最后一个是没通过的那个**。
+    实测（2026-11-19）：MaxCountAbility 打 "value=3 count=3" 的那次，
+    RuleManager 给的是 sb=2,29,15 —— 15 也在 sb 里且排在最后。早先误以为
+    "sb 只列已通过的、第一个不在 sb 里的是失败项"，于是把这条读成 ability 21，
+    让 run() 白白顺延日期重试（一次要 400+ 秒），实测踩过。
+    """
+    try:
+        # 不能写成 "logcat -d -b all | grep 'not match:sb='"：整条命令行会被系统
+        # 记进 logcat（I adbd: adbd service requested 'shell:...'），grep 的关键字
+        # 因此出现在输出里，_event_fired 会误判成「事件已派发」（2026-11-19 实测踩过）。
+        out = _logcat_all(dev)
+    except Exception:                     # noqa: BLE001
+        return None
+    # 规则一旦真的派发过（parseRuleEntity:sendIntent ruleId=10098），说明本次是成功的；
+    # 派发之后 RuleManager 往往还会再评估一次，那时「7 天间隔」必然不过，
+    # 打出 not match:sb=2,29,15,43,21。那是成功之后的正常回响，不能当成拦截原因。
+    if f"parseRuleEntity:sendIntent ruleId={RULE_ID}" in out:
+        return None
+    blocked = None
+    for m in _SB_RE.finditer(out):
+        if m.group(2) != RULE_ID:
+            continue
+        seq = [x.strip() for x in m.group(1).split(",") if x.strip()]
+        if seq:
+            blocked = seq[-1]               # 取最后一次评估的末位 = 失败项
+    return blocked
+
+
+def _event_fired(dev: Device) -> bool:
+    """本次拨时间后，规则 10098 到底有没有被评估过（看 logcat 有没有 WorshipModeEvent）。
+
+    为什么需要这个判定：ClockDataProvider 的 parseWorshipMode 用 MMKV
+    worship_mode_time 做去重——同一天、同一场礼拜、同一个 _id 算出的 time
+    与上次完全相同就**静默 return false**，不打任何日志、不发事件。于是
+    「当天已经评估/展示过一次」时重复点一键运行，规则一次都不会被评估，
+    _blocked_ability 也读不到 not match 行（返回 None），顺延重试就起不来。
+    实测 2026-11-19：连跑两次，第二次 logcat 里连 parseWorshipMode 都没有。
+    """
+    try:
+        out = _logcat_all(dev)
+    except Exception:                     # noqa: BLE001
+        return False
+    return EVENT_LINE in out
 
 
 # ── 出卡判定 ────────────────────────────────────────────────────────────
@@ -569,7 +873,8 @@ def _locate_card(dev: Device, r: Runner) -> "card_probe.CardHit | None":
 
 
 def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
-                  off_sec: int, wait_sec: int, day_shift: int = 0) -> dict:
+                  off_sec: int, wait_sec: int, day_shift: int = 0,
+                  base_date=None) -> dict:
     """把日期顺延 day_shift 天、时间拨到 hour:minute → 息屏 → 亮屏 → 解锁 → 判定出卡。
 
     day_shift 是绕开 ability 21（MinTimeInterval 间隔 7 天）的关键：同一天二次
@@ -578,7 +883,19 @@ def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
     "TAB.RuleManager: isRuleMatch AND not match:sb=2,29,15,43,21, ruleId=10098"
     （sb 里 2/29/15/43 都过了，唯独卡在 21）。把日期顺延 ≥8 天再拨时间才能过。
     """
-    target_date = device_date(dev) + _dt.timedelta(days=day_shift)
+    # base_date 由调用方固定：多候选日期重试时，第一次已经把设备日期改掉了，
+    # 若每次都重新读 device_date 再加 shift，偏移会累加（0→8→38 会变成 +46 天）。
+    if base_date is None:
+        base_date = device_date(dev)
+    target_date = base_date + _dt.timedelta(days=day_shift)
+    # ⚠️ 必须先清 logcat 再拨时间。TIME_SET 会让 deskclock 重算穆斯林闹钟行、
+    # 内容观察者随后触发 checkMuslimClock/onBusEvent，**1 秒内**就打出
+    # "parseWorshipMode:now=" + "WorshipModeEvent" + "isRuleMatch AND not match:sb=…"。
+    # 早先把 logcat -c 放在拨时间之后，正好把这段证据洗掉，_blocked_ability 读空
+    # 导致顺延重试不触发（2026-11-19 实测踩过）。
+    dev.shell("logcat -c")
+    time.sleep(0.3)
+
     r.step(f"把系统时间拨到 {target_date.isoformat()} {hour:02d}:{minute:02d}"
            + (f"（顺延 {day_shift} 天，绕开 7 天间隔频控）" if day_shift else ""))
     set_system_datetime(dev, r, target_date, hour, minute)
@@ -586,8 +903,6 @@ def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
     r.step("息屏后再亮屏解锁，检查智慧建议卡片")
     dev.key(KEY_HOME)
     time.sleep(0.6)
-    dev.shell("logcat -c")
-    time.sleep(0.4)
 
     dev.stayon(False)
     time.sleep(0.3)
@@ -608,8 +923,24 @@ def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
     hit = bool(texts) or show > 0 or exposed > 0
     if not texts and hit:
         r.log(f"控件树没文字，但 logcat 显示已派发（show={show} exposed={exposed}）")
+    blocked = None
+    fired = False
+    if not hit:
+        # 没出卡时把「被哪条 ability 拦下」解析出来，run() 才能判断这次失败
+        # 值不值得顺延日期重试（21/43 顺延能过，15 用满顺延也没用）。
+        fired = _event_fired(dev)
+        blocked = _blocked_ability(dev)
+        if blocked:
+            r.log(f"规则 {RULE_ID} 被 ability {blocked} 拦下："
+                  f"{ABILITY_NAMES.get(blocked, '未知原因')}")
+        elif not fired:
+            r.log(f"规则 {RULE_ID} 这次根本没被评估：logcat 里没有 WorshipModeEvent"
+                  "（同一场礼拜当天已经派发过，ClockDataProvider 用 worship_mode_time"
+                  " 去重后静默返回）")
     return {"hour": hour, "minute": minute, "date": target_date.isoformat(),
-            "texts": texts, "show": show, "exposed": exposed, "hit": hit}
+            "shift": day_shift,
+            "texts": texts, "show": show, "exposed": exposed, "hit": hit,
+            "blocked_ability": blocked, "event_fired": fired}
 
 
 # ── TACS 意图定义自愈 ──────────────────────────────────────────────────
@@ -693,20 +1024,64 @@ def _ensure_tacs_ready(dev: Device, r: Runner) -> bool:
 
 
 # ── 主入口 ──────────────────────────────────────────────────────────────
+ATOMIC_PKG = "com.transsion.atomicbrain"
+ATOMIC_ACT = "com.transsion.atomicbrain/.MainActivity"
+
+
+def _reset_freq_counter(dev: Device, r: Runner) -> bool:
+    """清掉 atomicbrain 的频控计数（ability 15 总 3 次 / 43 三十天 2 次 / 21 间隔 7 天）。
+
+    两步都不能省：
+      1. `pm clear` 清数据 —— 计数存在 App 私有 MMKV/SharedPreferences 里，只有清数据能归零；
+      2. 立刻 `am start -n .MainActivity` 把引擎重新拉起来 ——
+         清完数据进程被杀，规则不会被加载，此时直接触发一定「没反应」。
+         注意 `cmd package resolve-activity --brief com.transsion.atomicbrain`
+         会返回 'No activity found'，必须显式写 .MainActivity。
+
+    实测（2026-11-20）：清完拉起后 ability 15 的 count 立刻回 0，
+    首次评估直接 match:sb=2,29,15,43,21, —— 也就是「重置后第一次一定能过」。
+    正式环境只有恢复出厂才会重置，所以默认不走这条路。
+    """
+    dev.shell(f"pm clear {ATOMIC_PKG}")
+    time.sleep(2.0)
+    dev.shell(f"am start -n {ATOMIC_ACT}")
+    ok = False
+    for _ in range(10):
+        time.sleep(1.5)
+        if (dev.shell(f"pidof {ATOMIC_PKG}") or "").strip():
+            ok = True
+            break
+    if ok:
+        _prepare(dev, r)
+        r.ok("频控已重置并重新拉起原子化引擎（正式环境不建议，正常只有恢复出厂才重置）")
+    else:
+        r.log("pm clear 之后没能拉起 atomicbrain，继续跑可能不会触发（结果里会体现）")
+    return ok
+
+
 def run(dev: Device | None = None, emit=None, *,
         lead_min: int = LEAD_MIN,
         hour: int | None = None, minute: int | None = None,
         off_sec: int = OFF_SEC, wait_sec: int = WAIT_CARD_SEC,
-        day_shift: int = 8,
+        day_shift: int | None = None,
+        trigger_no: int = 1,
+        prayer: str = "auto",
         reset_freq: bool = False,
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """跑「开启礼拜模式」卡片。
 
-    hour / minute 留空则自动从时钟 App 读礼拜时间、取下一个礼拜提前 lead_min。
-    day_shift=触发日期顺延天数，默认 8：ability 21 要求距上次展示 ≥7 天，
-    同一天重触发必被短路（2026-11-19 实测首次出卡后 1.7 小时内重跑即报
-    「没等到卡片」），顺延 8 天过 21；ability 43（30 天 2 次）决定第 3 次
-    要等首秀 30 天后（day_shift≈38）或 pm clear。
+    hour / minute 留空则自动从时钟 App 读礼拜时刻，再按 prayer 参数算目标时间
+    （auto=当天最早可用的一次礼拜，也可指定 fajr/dhuhr/asr/maghrib/isha，
+    都取「该礼拜前 lead_min 分钟」）。
+
+    trigger_no 是前端「第几次触发」选项，直接把日期顺延到能过频控的位置：
+    1 → 当天；2 → +8 天（过 ability 21 的 7 天间隔）；3 → +38 天（过 ability 43
+    的 30 天 2 次）。day_shift 显式给了就优先用它（老接口/脚本兼容）。
+    trigger_no=0（自动）按 1→2→3 顺序试，直到某次不再被 21/43 拦下。
+
+    为什么需要这个参数：频控按「上次展示」累计，同一天再点「一键运行」
+    必然被 ability 21 短路（2026-11-19 实测首次出卡后 1.7 小时内重跑即报
+    「没等到卡片」）；前端把「第几次」交给用户选，就不会再撞同一个墙。
     触发窗口自带 TACS 意图定义自愈（_ensure_intent_definition）：云端清单
     整表替换会删掉 Worship 定义行、意图被 filter by intentDefinition 丢弃，
     自愈=语言翻转重启 TACS 从 assets 重建，每次都查、缺了才修。
@@ -729,18 +1104,36 @@ def run(dev: Device | None = None, emit=None, *,
         raise UiError("off_sec（息屏时长）必须在 3~60 秒之间")
     if not (3 <= wait_sec <= 90):
         raise UiError("wait_sec（解锁后等卡片）必须在 3~90 秒之间")
+    # 「第几次触发」→ 日期顺延：0=自动（依次试 1/2/3），其余必须是 1/2/3。
     try:
-        day_shift = int(day_shift)
+        trigger_no = int(trigger_no or 0)
     except (TypeError, ValueError):
-        raise UiError(f"day_shift={day_shift!r} 不是整数")
-    if not (0 <= day_shift <= 180):
-        raise UiError("day_shift（触发日期顺延）必须在 0~180 天之间")
+        raise UiError(f"trigger_no={trigger_no!r} 不是整数")
+    if trigger_no not in (0, 1, 2, 3):
+        raise UiError("第几次触发只能是 1 / 2 / 3（0=自动依次尝试）")
+    if day_shift is None or str(day_shift).strip() == "":
+        shifts = list(AUTO_SHIFTS) if trigger_no == 0 else [TRIGGER_NO_SHIFT[trigger_no]]
+    else:
+        try:
+            day_shift = int(day_shift)
+        except (TypeError, ValueError):
+            raise UiError(f"day_shift={day_shift!r} 不是整数")
+        if not (0 <= day_shift <= 180):
+            raise UiError("day_shift（触发日期顺延）必须在 0~180 天之间")
+        shifts = [day_shift]
+        trigger_no = next((k for k, v in TRIGGER_NO_SHIFT.items() if v == day_shift), 0)
     # 表单送过来的是数字字符串（"0" / "1"），不能直接 bool()：bool("0") 是 True
     reset_freq = str(reset_freq).strip().lower() in ("1", "true", "yes", "on")
 
+    prayer = (prayer or "auto").strip().lower()
+    if prayer not in PRAYER_KEYS:
+        raise UiError(f"未知的礼拜时段 {prayer!r}，只能是 {'/'.join(PRAYER_KEYS)}")
+
     result: dict = {
         "rule_id": RULE_ID, "intent": INTENT,
-        "lead_min": lead_min, "day_shift": day_shift,
+        "lead_min": lead_min, "day_shift": shifts[0],
+        "trigger_no": trigger_no, "shifts": shifts,
+        "prayer_slot": prayer,
         "reset_freq": bool(reset_freq),
     }
 
@@ -757,29 +1150,39 @@ def run(dev: Device | None = None, emit=None, *,
         # 3) 礼拜模式必须关闭（规则 59）
         _ensure_worship_mode_off(dev, r)
 
-        # 4) 穆斯林时钟必须打开（否则时钟不产出礼拜时间）
-        _ensure_muslim_clock_on(dev, r)
+        # 4) 时钟主页一次启动：拿「礼拜名→时刻」+ 穆斯林时钟总开关状态
+        pairs, muslim_on = _read_clock_home(dev, r)
+        result["prayer_times"] = {k: f"{h:02d}:{mi:02d}" for k, (h, mi) in pairs.items()}
 
-        # 5) 可选：清频控
+        # 5) 穆斯林时钟必须打开；**已经是开的就直接过，不再点进设置页**
+        _ensure_muslim_clock_on(dev, r, state=muslim_on)
+        if not pairs:
+            # 开关是关的时候时钟根本不产出时刻，开完再读一次
+            pairs, _muslim_on2 = _read_clock_home(dev, r)
+            result["prayer_times"] = {k: f"{h:02d}:{mi:02d}"
+                                      for k, (h, mi) in pairs.items()}
+        if not pairs:
+            raise UiError(
+                "时钟主页没解析出任何礼拜时刻。常见原因："
+                "①时钟 App 缺定位权限 → 城市「未知城市」、礼拜时间 --:--"
+                "（logcat: addMuslimsAlarms fail calendars null）；"
+                "②穆斯林时钟总开关没开；③网络不通拿不到城市。")
+
+        # 6) 可选：清频控
         if reset_freq:
             r.step("重置原子化频控计数（ability 15/21/43）")
-            dev.shell("pm clear com.transsion.atomicbrain")
-            time.sleep(3.0)
-            _prepare(dev, r)
-            r.ok("频控已重置（正式环境不建议，正常只有恢复出厂才重置）")
+            _reset_freq_counter(dev, r)
 
-        # 6) 定目标时间
+        # 7) 定目标时间：按 prayer 选的礼拜时段，往前推 lead_min 分钟
         if hour is None or minute is None:
-            times = _prayer_times(dev, r)
-            result["prayer_times"] = [f"{h:02d}:{m:02d}" for h, m in times]
-            hh, mm, label, why = _next_prayer_target(times, lead_min)
+            hh, mm, label, why = _pick_prayer_target(pairs, prayer, lead_min)
             if not hh and not mm:
                 raise UiError(
                     f"没有可用的礼拜时刻能算出落在 {WINDOW_HOUR_MIN}:00~"
-                    f"{WINDOW_HOUR_MAX}:59 出卡窗口内的目标（规则 ability 2）。"
+                    f"{WINDOW_HOUR_MAX}:59 出卡窗口内的目标（规则 ability 2），"
+                    f"时段选的是 {PRAYER_LABEL.get(prayer, prayer)}。"
                     f"读到的时刻：{result['prayer_times']}。"
-                    "常见原因：时钟 App 只吐出了凌晨那几个时刻（定位/时区没算全）。"
-                    "可以直接手动指定 hour/minute 绕过。")
+                    "换个靠后的礼拜时段（晌礼/晡礼/昏礼/宵礼）再试。")
             result["prayer"] = label
             r.log(f"目标：{why} → {hh:02d}:{mm:02d}")
         else:
@@ -798,14 +1201,40 @@ def run(dev: Device | None = None, emit=None, *,
         #    service not found）；触发窗口先断网防再次替换，再 pm clear
         #    atomiccore 让 TACS 启动时从 APK assets 整表重建（不动
         #    atomicbrain 的频控计数）。
+        # 基准日期只取一次：后面多候选顺延都基于它算，避免读回被改过的日期
+        # 导致偏移累加（0→8→38 会变成 +46 天）。
+        base_date = device_date(dev)
         disconnect_network(dev, r)
         try:
             result["tacs_ready"] = _ensure_tacs_ready(dev, r)
-            check = _trigger_once(dev, r, hh, mm, off_sec, wait_sec, day_shift)
+            checks: list[dict] = []
+            check: dict = {}
+            for idx, shift in enumerate(shifts):
+                check = _trigger_once(dev, r, hh, mm, off_sec, wait_sec, shift,
+                                      base_date=base_date)
+                checks.append(check)
+                if check["hit"]:
+                    break
+                blocked = check.get("blocked_ability")
+                more = idx + 1 < len(shifts)
+                if blocked in RETRY_BLOCK_ABILITIES and more:
+                    r.log(f"第 {idx + 1} 次（顺延 {shift} 天）被 ability {blocked} 拦下："
+                          f"{ABILITY_NAMES.get(blocked, '')} → 换下一个候选日期再试")
+                    continue
+                # 事件压根没派发（同日重复评估被 ClockDataProvider 的
+                # worship_mode_time 去重静默挡掉）同样要顺延：换到别的日期后
+                # getClockTime(h,m) 算出的毫秒必然不同，去重就失效、事件会派发。
+                if not check.get("event_fired") and more:
+                    r.log(f"第 {idx + 1} 次（顺延 {shift} 天）规则没被评估（同日重复），"
+                          "换下一个候选日期再试")
+                    continue
+                break
+            result["checks"] = checks
+            result["day_shift"] = check.get("shift", shifts[0])
+            result["trigger_date"] = check.get("date")
+            result["blocked_ability"] = check.get("blocked_ability")
         finally:
             restore_network(dev, r)
-        result["checks"] = [check]
-        result["trigger_date"] = check.get("date")
 
         # 收口：回桌面首页再判定（和智能路况一样，避免停在别的分页）
         ensure_home_before_confirm(dev, r)
@@ -843,6 +1272,33 @@ def run(dev: Device | None = None, emit=None, *,
             if not r.confirm():
                 r.log("确认环节返回 False，但卡片已出，仍按成功处理")
         if not hit_ok:
+            blocked = check.get("blocked_ability")
+            if blocked in RETRY_BLOCK_ABILITIES:
+                # 21/43 是「日期不够远」型频控：明确告诉用户该选第几次触发
+                cur = check.get("shift") or 0
+                want_no = next((k for k, v in sorted(TRIGGER_NO_SHIFT.items(),
+                                                     key=lambda kv: kv[1]) if v > cur), 3)
+                raise UiError(
+                    f"{hh:02d}:{mm:02d} 没等到「启用礼拜模式」卡片——规则 {RULE_ID} "
+                    f"被 ability {blocked} 拦下：{ABILITY_NAMES.get(blocked, '')}。"
+                    f"这是频控（不是链路问题）：频控按「上次展示」累计，"
+                    f"distance 不够就不会再派发。把前端的「第几次触发」改成 "
+                    f"{want_no}（日期顺延 {TRIGGER_NO_SHIFT.get(want_no, 38)} 天）"
+                    "再点一键运行即可；也可以先 pm clear com.transsion.atomicbrain "
+                    "重置计数，但正式环境不建议（正常只有恢复出厂才重置）。")
+            if blocked is None and not check.get("event_fired"):
+                raise UiError(
+                    f"{hh:02d}:{mm:02d}（顺延 {result.get('day_shift', 0)} 天）规则 {RULE_ID} "
+                    "根本没被评估：logcat 里没有 WorshipModeEvent。"
+                    "ClockDataProvider 用 MMKV worship_mode_time 去重——同一天、同一场礼拜、"
+                    "同一个闹钟 _id 算出的毫秒与上次完全相同时会静默不发事件。"
+                    "把前端的「第几次触发」改成下一个序号（或 0=自动）再点一键运行。")
+            if blocked == "15":
+                raise UiError(
+                    f"{hh:02d}:{mm:02d} 没等到「启用礼拜模式」卡片——规则 {RULE_ID} "
+                    "被 ability 15 拦下：总共 3 次的额度已经用满。这条顺延日期也过不了"
+                    "（它是总次数，不是间隔），只能换一台没触发过的设备、恢复出厂，"
+                    "或 pm clear com.transsion.atomicbrain 重置计数（正式环境不建议）。")
             raise UiError(
                 f"{hh:02d}:{mm:02d} 没等到「启用礼拜模式」卡片。常见原因："
                 "①礼拜模式没关（ability 59 要求 0）；"
@@ -875,7 +1331,9 @@ def run(dev: Device | None = None, emit=None, *,
         f"时间拨到 {result.get('trigger_date')} {result.get('target')}"
         f"（{result.get('prayer')}）→ "
         f"息屏亮屏解锁，智慧建议轮播出现「启用礼拜模式」卡片"
-        f"（规则 {RULE_ID}）。")
+        f"（规则 {RULE_ID}）。"
+        + (f"本次按「第 {trigger_no} 次触发」顺延 {result.get('day_shift')} 天。"
+           if trigger_no else ""))
     return result
 
 

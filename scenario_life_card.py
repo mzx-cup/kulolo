@@ -177,8 +177,6 @@ _TRIGGER_LABEL = {
 # 兜底的 adb 路径。PATH 里没有 adb 是这台机器的常态，不能只依赖 "adb"。
 ADB_CANDIDATES = (r"C:\Program Files\ADB\adb.exe", r"C:\adb\adb.exe")
 
-XIMALAYA_OK_SIZES = (124973695,)
-
 _RE_USAGE = re.compile(r"AppUsageTimeAbility: isAbilityMatch:usage=(\d+)")
 _RE_NOT = re.compile(r"not match:sb=([\d,]*)\s+ruleId=(\d+)")
 _RE_SEND = re.compile(r"sendIntent ruleId=(\d+)")

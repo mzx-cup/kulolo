@@ -37,10 +37,17 @@ def device_timezone(dev: Device) -> dt.tzinfo:
     return _tz_from_offset(raw) or dt.timezone.utc
 
 
-def epoch_ms_for(dev: Device, target: dt.date, hour: int, minute: int) -> int:
+def epoch_ms_for(dev: Device, target: dt.date, hour: int, minute: int,
+                 second: int = 0) -> int:
+    """second 默认 0；需要「让 TimeTick 自然跨过某个整分」时传 20~40。
+
+    规则引擎的 time ability 只认整分（如 10_00），而 `cmd alarm set-time`
+    的跳变不会补发被跳过的那个 TimeTick —— 精确设到 09:59:00 会让 10:00
+    这一格永远不被评估。设到 09:59:30 再等它自然走过去才行。
+    """
     tz = device_timezone(dev)
     value = dt.datetime(target.year, target.month, target.day,
-                        int(hour), int(minute), tzinfo=tz)
+                        int(hour), int(minute), int(second), tzinfo=tz)
     return int(value.timestamp() * 1000)
 
 
@@ -70,7 +77,8 @@ def _read_clock(dev: Device) -> tuple[dt.date, int, int] | None:
             int(m.group(4)), int(m.group(5)))
 
 
-def set_datetime(dev: Device, target: dt.date, hour: int, minute: int, log=None) -> bool:
+def set_datetime(dev: Device, target: dt.date, hour: int, minute: int,
+                 log=None, second: int = 0) -> bool:
     """直接设置系统日期/时间；成功返回 True。
 
     调用后保持 auto_time=0（与旧流程一致，卡片触发期间时间不会被网络覆盖）。
@@ -79,7 +87,7 @@ def set_datetime(dev: Device, target: dt.date, hour: int, minute: int, log=None)
     if not supported(dev):
         return False
     try:
-        epoch = epoch_ms_for(dev, target, hour, minute)
+        epoch = epoch_ms_for(dev, target, hour, minute, second)
         dev.shell("settings put global auto_time 0")
         # 先跳到前一天再跳回目标日：强制产生一次时间/日期变化广播。
         # 同一目标日期重复跑时，OEM 锁屏卡片可能复用上次的通知而不刷新；

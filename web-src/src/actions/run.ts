@@ -248,9 +248,18 @@ export function renderEvent(e: RunEvent, run: RunSnapshot | null): void {
           void refreshCards();
         }
       } else {
+        /* 失败一定要带上原因：用户看到的不能再是「没找到卡片」这种天书。
+           服务端已经从 logcat 的 sb= 能力号 / 锁屏文案 / 桌面占位卡反推出
+           是人话原因（见 freq_control.classify_failure），这里原样转述；
+           没有原因字段时（老后端）退回原来的兜底文案。 */
+        const why = (e.reason_text ?? "").trim();
         state.cardProbeOk = false;
-        state.cardProbeText = "翻完轮播没找到卡片";
-        appendLine("err", "自动识别：翻完智慧建议轮播仍未找到卡片");
+        state.cardProbeText = why
+          ? `没出卡：${why}`
+          : "翻完轮播没找到卡片";
+        appendLine("err", `自动识别：${state.cardProbeText}`);
+        if (e.reason) state.cardFailReason = e.reason;
+        if (why) state.cardFailText = why;
       }
       break;
     case "done":
@@ -404,12 +413,17 @@ export async function poll(): Promise<void> {
               settleOk();
             }, 900);
           } else if (run.result.confirmed_ok === false) {
+            /* 后端已经自动换时间+清缓存重试过了（run.result.retry_rounds 记录
+               试了几轮）。这时候再弹「要不要下个月再试」就是让用户干一份已经
+               干过的活 —— 直接报结果：失败 + 原因 + 下一步建议。
+               只有「后端明确没重试过」的旧路径才保留那个弹窗。 */
+            const autoTried = typeof run.result.retry_rounds === "number" && run.result.retry_rounds > 0;
             const sel = state.selected;
             const canRetry = Boolean(sel) && (typeof sel?.retryable === "boolean" ? sel.retryable : RETRYABLE.has(sel!.id));
             window.setTimeout(() => {
               if (token !== runToken() || wasRunning) return;
               if (state.selected?.id !== sid) return;
-              if (canRetry) showRetry();
+              if (!autoTried && canRetry) showRetry();
               else settleFail();
             }, 900);
           }
@@ -433,11 +447,21 @@ export async function poll(): Promise<void> {
           state.runStateText = text;
         }
       } else if (!suppressStaleResult && run.result) {
-        const text = run.result.summary || "完成。";
-        rememberRun(currentRunOwner(), { tone: "ok", text, progress: 1 });
+        /* 失败也是一种「结果」：以前这里一律按 ok 上色，确认没出卡时状态胶囊
+           还是绿的，用户以为成功了。按 confirmed_ok 决定色调，文案优先用失败
+           原因（后端在 result.reason_text 里给的是人话）。 */
+        const failed = run.result.confirmed_ok === false;
+        /* ScenarioResult 的索引签名是 unknown（后端会往里塞各种附加字段），
+           这里统一 String() 收口，免得 unknown 直接进模板。 */
+        const why = String(run.result.reason_text ?? "").trim();
+        const summ = String(run.result.summary ?? "").trim();
+        const text = failed
+          ? (why || summ || "卡片没出来。")
+          : (summ || "完成。");
+        rememberRun(currentRunOwner(), { tone: failed ? "fail" : "ok", text, progress: 1 });
         if (owned) {
           state.progress = 1;
-          state.runTone = "ok";
+          state.runTone = failed ? "fail" : "ok";
           state.runStateText = text;
         }
       }

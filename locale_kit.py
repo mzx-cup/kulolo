@@ -146,10 +146,6 @@ def to_ascii_digits(text: str) -> str:
     return text.translate(_DIGIT_MAP)
 
 
-def has_arabic_digits(text: str) -> bool:
-    return bool(_DIGIT_RE.search(text or ""))
-
-
 # ── 月份 / 星期名 ────────────────────────────────────────────
 
 MONTHS_ZH = ["一月", "二月", "三月", "四月", "五月", "六月",
@@ -211,24 +207,6 @@ def month_index_in(text: str) -> int | None:
     m = re.search(r"\b(\d{4})[-/.](\d{1,2})\b", norm)
     if m and 1 <= int(m.group(2)) <= 12:
         return int(m.group(2))
-    return None
-
-
-def weekday_index_in(text: str) -> int | None:
-    """从任意语言文本里认出星期（0=周一 .. 6=周日）。"""
-    raw = text or ""
-    for i, name in enumerate(WEEKDAYS_AR):
-        if name in raw:
-            return i
-    for i, name in enumerate(WEEKDAYS_EN_ABBR):
-        if name in raw:
-            return i
-    for i, name in enumerate(WEEKDAYS_EN):
-        if name.lower() in raw.lower():
-            return i
-    for i, ch in enumerate(WEEK_ZH):
-        if f"星期{ch}" in raw or f"周{ch}" in raw:
-            return i
     return None
 
 
@@ -351,28 +329,7 @@ def labels(key: str) -> tuple[str, ...]:
     return UI_LABELS.get(key, ())
 
 
-def merge_labels(*groups: tuple[str, ...]) -> tuple[str, ...]:
-    """把多组标签合并去重（保序）。"""
-    out: list[str] = []
-    seen: set[str] = set()
-    for grp in groups:
-        for item in grp:
-            if item and item not in seen:
-                seen.add(item)
-                out.append(item)
-    return tuple(out)
-
-
 # ── 方向 ────────────────────────────────────────────────────
-
-def forward_swipe(is_rtl_layout: bool) -> str:
-    """换到下一个月该往哪边滑。
-
-    LTR：左滑下一月（手指从右往左）；RTL：**右滑**才下一月——实测 ar-SA
-    下左滑得到的是上一个月。返回 'left' / 'right'。
-    """
-    return "right" if is_rtl_layout else "left"
-
 
 def swipe_points(width: int, y: int, direction: str,
                  half: int = 300) -> tuple[int, int, int, int]:

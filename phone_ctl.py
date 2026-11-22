@@ -14,7 +14,6 @@ UiDevice.getDisplaySizeDp() 会抛 ApplicationSharedMemory not initialized。
 """
 from __future__ import annotations
 
-import io
 import os
 import re
 import stat
@@ -390,6 +389,40 @@ class Device:
             self.shell(f"pm clear {pkg}")
             self.log(f"[info] 已清空 {pkg}")
 
+    def restart_launcher(self):
+        """重启桌面进程，不动任何数据 —— 重试时唯一安全的「刷新桌面」手段。
+
+        三档清理的实测毒性排序（LK7k，2026-11/12）：
+          * `pm clear com.transsion.atomiccore` —— **最毒**。清完
+            `getImportantCardConfig` 的 cardsCount 从 5 变 0，之后 8 轮
+            灭屏/亮屏 + 150 秒都没恢复，只能整机重启。
+          * `pm clear com.transsion.launcher3` —— **同样有毒**。清完智慧建议
+            小部件退化成 2x2 的 `app_icon_*` 图标格（布局和小部件绑定关系
+            一起被删），之后既没有卡片文案也没有 app 图标名，任何探针都
+            认不到卡，也只有重启手机才恢复。
+          * `am force-stop` + 回桌面 —— 保留 SharedPreferences 里的小部件
+            布局与绑定，只让进程重建视图。实测重启后小部件形态不变，
+            不会掉进图标格。
+
+        所以「重试前刷新一下桌面」只能用这一档。
+        """
+        self._ctl_gate()
+        self.shell(f"am force-stop {LAUNCHER_PKG}")
+        time.sleep(1.0)
+        self.key(3)                      # HOME：把桌面拉回前台重新 inflate
+        self.log(f"[info] 已重启 {LAUNCHER_PKG}（保留小部件布局，不清数据）")
+
+    def clear_launcher_only(self):
+        """清桌面数据 —— **会删掉智慧建议小部件的布局**，只在必要时用。
+
+        实测（LK7k，2026-12）：`pm clear com.transsion.launcher3` 之后
+        智慧建议小部件退化成 2x2 的 `app_icon_*` 图标格，卡片文案与图标名
+        全为空，只能重启手机恢复。重试场景请用 `restart_launcher()`。
+        """
+        self._ctl_gate()
+        self.shell(f"pm clear {LAUNCHER_PKG}")
+        self.log(f"[info] 已清空 {LAUNCHER_PKG}（只清桌面）")
+
     def key(self, keycode: int) -> None:
         self._ctl_gate()
         self.shell(f"input keyevent {keycode}")
@@ -644,10 +677,6 @@ class Device:
                 raise UiError(f"等待控件超时({timeout}s) {kw}。当前界面：{self.focus()}")
 
     def wait_node(self, timeout: float = 10.0, settle: float = 0.9, **kw) -> Node:
-        nodes = self.wait_nodes(timeout=timeout, settle=settle, **kw)
-        return self.find_opt(nodes=nodes, **kw)
-
-    def wait_for(self, timeout: float = 10.0, settle: float = 0.0, **kw) -> Node:
         nodes = self.wait_nodes(timeout=timeout, settle=settle, **kw)
         return self.find_opt(nodes=nodes, **kw)
 

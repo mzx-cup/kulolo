@@ -213,14 +213,6 @@ def _pick_day(dev: Device, r: Runner, day_offset: int) -> dt.date:
     return base + dt.timedelta(days=int(day_offset or 0))
 
 
-def _next_weekday(day: dt.date) -> dt.date:
-    """撞上 has cache 时往后挪一天（跳过周末，火车卡按工作日演示更像真实场景）。"""
-    nxt = day + dt.timedelta(days=1)
-    while nxt.weekday() >= 5:
-        nxt += dt.timedelta(days=1)
-    return nxt
-
-
 def _device_date(dev: Device) -> dt.date:
     raw = _run(dev, "date '+%Y-%m-%d'").strip()
     m = re.search(r"(\d{4})-(\d{2})-(\d{2})", raw)

@@ -171,18 +171,6 @@ class CardHit:
     shot: str = ""              # 截图文件路径（相对 workspace），没截就是空
     box: tuple[int, int, int, int] | None = None     # 卡片屏幕区域，用于裁实拍图
 
-    def as_dict(self) -> dict:
-        return {
-            "where": self.where,
-            "text": self.text,
-            "keyword": self.keyword,
-            "index": self.index,
-            "texts": self.texts,
-            "shot": self.shot,
-            "box": self.box,
-        }
-
-
 # ── 顶部灵动岛 ───────────────────────────────────────────────────
 
 def island_expanded(dev: Device) -> bool:
@@ -337,25 +325,6 @@ def _slug(text: str, limit: int = 40) -> str:
     return s[:limit] or "card"
 
 
-def save_shot(dev: Device, dest_dir, stem: str) -> str:
-    """截一张图存到 dest_dir，返回绝对路径字符串；失败返回空串。
-
-    截图失败不该让整条流程失败 —— 卡片已经认出来了才是关键证据，
-    图只是「顺手存一份」，前端看不到图也还能靠文本知道结果。
-    """
-    try:
-        png = dev.screenshot_png()
-    except Exception:  # noqa: BLE001
-        return ""
-    try:
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        p = dest_dir / f"{_slug(stem)}.png"
-        p.write_bytes(png)
-        return str(p)
-    except OSError:
-        return ""
-
-
 # ── 桌面：滑轮播找卡 ──────────────────────────────────────────────
 
 def _plate_of(nodes: list[Node], box) -> list[str]:
@@ -368,7 +337,8 @@ def _plate_of(nodes: list[Node], box) -> list[str]:
 
 
 def probe_home(dev: Device, keywords, *, swipes: int = MAX_SWIPES,
-               log=None, tag: str = "") -> CardHit | None:
+               log=None, tag: str = "",
+               last_texts: list | None = None) -> CardHit | None:
     """在桌面首页里翻智慧建议轮播，找包含关键词的那张卡。
 
     先看当前这一屏（省掉一次无谓的滑动），没命中再一张一张翻；
@@ -407,6 +377,11 @@ def probe_home(dev: Device, keywords, *, swipes: int = MAX_SWIPES,
                 return None
 
         texts = _plate_of(nodes, box)
+        if last_texts is not None and texts:
+            # 记下「最后一张真的渲染出内容、但不是我们要的卡」的文案。
+            # 识别失败时调用方要靠它判断是早安卡占位还是素材没就绪 ——
+            # 失败那一刻再 dump 一次经常读到空屏（轮播切换中），拿不到线索。
+            last_texts[:] = list(texts)
         fingerprint = tuple(sorted(texts))
         hit = match_any(texts, keywords)
         if hit:
@@ -540,26 +515,9 @@ def probe_lock(dev: Device, keywords, *, log=None) -> CardHit | None:
 
 # ── 组合：桌面翻一轮 + 锁屏看一眼 ────────────────────────────────
 
-def find_card(dev: Device, keywords, *, also_lock: bool = True,
-              log=None) -> CardHit | None:
-    """先找锁屏（如果现在正好在锁屏），再回桌面翻轮播。
-
-    顺序有讲究：调用方通常刚「亮屏」完，屏幕可能还停在锁屏 —— 这时候直接
-    按 HOME 会跳过去，白白错过锁屏上的卡片。所以先看锁屏，再看桌面。
-
-    注意：本函数**不会**自己解锁或按 HOME，界面状态由调用方保证。想让它
-    自己收尾，用下面带 `home_lock` 前缀的包装。
-    """
-    say = log or (lambda _m: None)
-    if also_lock:
-        hit = probe_lock(dev, keywords, log=say)
-        if hit:
-            return hit
-    return probe_home(dev, keywords, log=say)
-
-
 def find_card_fast(dev: Device, keywords, *, log=None,
-                   flips: int = FAST_FLIPS) -> CardHit | None:
+                   flips: int = FAST_FLIPS,
+                   last_texts: list | None = None) -> CardHit | None:
     """最快的一条认卡路径：先看当前屏，没命中再翻 `flips` 张。
 
     为什么需要它（真机 TECNO LK7k / 1080x2364 实测单次耗时）：
@@ -624,6 +582,8 @@ def find_card_fast(dev: Device, keywords, *, log=None,
                        box=card_box(nodes, box))
     if texts:
         say(f"当前屏不是目标卡：{' / '.join(texts[:4])}")
+        if last_texts is not None:
+            last_texts[:] = list(texts)
     else:
         say("当前屏小部件里还没有卡片文案")
 
@@ -691,6 +651,8 @@ def find_card_fast(dev: Device, keywords, *, log=None,
             continue
         empty_screens = 0
         say(f"第 {i} 屏不是目标卡：{' / '.join(texts[:4])}")
+        if last_texts is not None:
+            last_texts[:] = list(texts)
         fp = tuple(sorted(texts))
         if fp in seen:
             # 实测这个轮播是**动态**的：翻两屏又转回「早上好」很常见，
@@ -705,7 +667,8 @@ def find_card_fast(dev: Device, keywords, *, log=None,
     return None
 
 
-def find_card_anywhere(dev: Device, keywords, *, log=None) -> CardHit | None:
+def find_card_anywhere(dev: Device, keywords, *, log=None,
+                      last_texts: list | None = None) -> CardHit | None:
     """只找桌面首页的**智慧建议**卡片；不再把锁屏原子卡片算作命中。
 
     这是场景侧最常用的入口。`also_lock` 参数不再使用：锁屏上的
@@ -728,4 +691,4 @@ def find_card_anywhere(dev: Device, keywords, *, log=None) -> CardHit | None:
     ensure_home_before_confirm(dev, _R())
     # 顶部展开的灵动岛会压住智慧建议小部件的上半截，先收起再识别/截图。
     dismiss_dynamic_island(dev, log=say)
-    return probe_home(dev, keywords, log=say)
+    return probe_home(dev, keywords, log=say, last_texts=last_texts)

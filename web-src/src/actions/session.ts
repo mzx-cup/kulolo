@@ -189,6 +189,10 @@ export function resetRunUi(): void {
   state.stopOpen = false;
   state.pendingConfirm = false;
   state.pendingAsk = false;
+  state.cardProbeOk = null;
+  state.cardProbeText = "";
+  state.cardFailReason = "";
+  state.cardFailText = "";
   state.runTone = "idle";
   state.runStateText = "就绪。点按钮后全程自动，请勿拔线。";
   state.fxOpen = false;

@@ -19,6 +19,7 @@ from scenario_birthday import (
     _wait_screen_on,
     device_date,
     ensure_home_before_confirm,
+    restart_brain,
     set_system_datetime,
 )
 
@@ -60,6 +61,10 @@ def run(dev: Device | None = None, emit=None, *,
 
     now = device_date(dev)
     r.log(f"当前设备时间：{now}")
+
+    # 把时间拨到 +10 年之前，先重启 brain 清空内存态窗口桶，防止上一轮
+    # 拨时间留下的未来时间戳污染窗口桶（同 wake_alarm_delay 的根因）。
+    restart_brain(dev, r)
 
     if report_type == "monthly":
         target_date = _next_month_second_monday(now)

@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 # ── 配色：跟主题令牌对齐（库洛米午夜粉） ──────────────────────────
 DARK = (26, 18, 32, 255)        # 近黑的紫调（--panel-solid）

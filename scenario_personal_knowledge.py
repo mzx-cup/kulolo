@@ -35,6 +35,7 @@ from datetime import date, timedelta
 
 from PIL import Image
 
+import card_inject
 import fast_clock
 from phone_ctl import (
     Device, KEY_HOME, KEY_POWER, KEY_WAKEUP, UiError,
@@ -75,6 +76,12 @@ PK_TOGGLE_XY = (1028, 477)
 # 关闭后允许出卡的 6 个节点日（规则 ability 15 = 总共最多 6 次，
 # ability 22 = 每天 1 次；门控只在关闭后这 6 天放行）
 NODE_DAYS = (1, 4, 6, 36, 72, 108)
+
+# 「第几次触发」→ 节点日。ability 15 是「总共最多 6 次」，所以额度用一次
+# 就消耗掉一个节点日；选「第 N 次」就是直接跳到第 N 个节点日去验。
+# 这和 days 参数指向同一批日期，只是表达方式不同：days 要人自己填数字，
+# trigger_no 让人说「我要验第几次」，前端下拉框更好用。
+TRIGGER_NO_DAY = {1: 1, 2: 4, 3: 6, 4: 36, 5: 72, 6: 108}
 DEFAULT_HOUR, DEFAULT_MINUTE = 12, 35
 
 # 智慧建议卡片区（1208x2644 基准坐标；截图时按实际尺寸缩放）
@@ -142,8 +149,15 @@ def _blue_ratio(png: bytes) -> float:
     box = (int(x1 * sx), int(y1 * sy), int(x2 * sx), int(y2 * sy))
     crop = im.crop(box).resize((60, 60))
     blue = 0
-    for r, g, b in crop.getdata():
-        if b > r + 45 and b > g + 25 and b > 120:
+    # getdata() 在 Pillow 14 会删掉（DeprecationWarning 会混进 stderr，被
+    # PowerShell 当成 NativeCommandError 打红字，看起来像场景报错）。
+    # get_flattened_data() 是同一语义的新名字，老版本 Pillow 没有，回退。
+    try:
+        pixels = crop.get_flattened_data()
+    except AttributeError:
+        pixels = crop.getdata()
+    for r_, g, b in pixels:
+        if b > r_ + 45 and b > g + 25 and b > 120:
             blue += 1
     return round(blue / 3600.0, 3)
 
@@ -152,11 +166,16 @@ def _sample_blue(dev: Device, r: Runner, samples: int = 5,
                  gap: float = 3.5) -> tuple[float, bytes]:
     """连采几帧截图，返回「最大蓝色占比」和那一帧的 PNG。
 
-    蓝卡是 TPK 自绘卡，派发后可能落在智慧建议轮播的非首位（被早安卡挤到
-    index 3），单帧截图采到的会是别的白底卡；小部件自己会轮播，多采几帧
-    就能覆盖到它。采到足够蓝就提前收手，正常节点日只花一帧。
+    蓝卡是 TPK 自绘卡，派发后会落在智慧建议轮播的**任意一屏**（实测常在
+    第 5~6 屏，被早安卡 / 跨境流量 / 国家应用等挤到后面）。只连拍不动手
+    等于守着同一屏等轮播，实测 8 帧全是 0.03~0.12 的白卡，误判成没出卡。
+    所以这里每帧之间都**手动竖滑一次小部件**，把每一屏都看一遍。
+
+    注意：滑动只在「还没认到卡」时做，一旦命中就立刻收手并把那一帧发出去，
+    避免把已经露出来的卡又滑走。
     """
     best, best_png = 0.0, b""
+    box = card_inject._widget_box(dev) if hasattr(card_inject, "_widget_box") else None
     for i in range(samples):
         png = dev.screenshot_png()
         blue = _blue_ratio(png)
@@ -165,9 +184,13 @@ def _sample_blue(dev: Device, r: Runner, samples: int = 5,
         if best > BLUE_THRESHOLD:
             break
         if i < samples - 1:
-            time.sleep(gap)
+            # 换一屏再采：蓝卡不在首屏时，光等轮播大概率永远等不到
+            try:
+                card_inject.swipe_widget(dev, box)
+            except Exception:
+                time.sleep(gap)
     if samples > 1 and best <= BLUE_THRESHOLD:
-        r.log(f"连采 {samples} 帧，蓝色占比最高只有 {best}")
+        r.log(f"连采 {samples} 帧（每帧前竖滑小部件），蓝色占比最高只有 {best}")
     return best, best_png
 
 
@@ -285,6 +308,7 @@ def _trigger_one_day(dev: Device, r: Runner, t0: date, day: int,
 # ── 主入口 ──────────────────────────────────────────────────────────────
 def run(dev: Device | None = None, emit=None, *,
         days: str | int | None = None,
+        trigger_no: int | str = 0,
         hour: int = DEFAULT_HOUR, minute: int = DEFAULT_MINUTE,
         off_sec: int = OFF_SEC, wait_sec: int = WAIT_CARD_SEC,
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
@@ -292,6 +316,13 @@ def run(dev: Device | None = None, emit=None, *,
 
     days: 要验证的节点日，逗号分隔（如 "1,4,6,36,72,108"）或单个数字；
           留空则跑全部 6 个。非节点日（如 2）会被拒绝，因为规则门控不放行。
+
+    trigger_no: 前端「第几次触发」下拉。ability 15 是「总共最多 6 次」，
+          每触发一次消耗一个节点日，所以：
+            1..6 = 只验第 N 个节点日（1→D+1、2→D+4、3→D+6、4→D+36、
+                   5→D+72、6→D+108）；
+            0    = 自动，把 6 个节点日全跑一遍（等同 days 留空）。
+          它和 days 是同一件事的两种说法，同时传时 days 优先（更精确）。
     """
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
@@ -313,8 +344,22 @@ def run(dev: Device | None = None, emit=None, *,
     if not (3 <= wait_sec <= 60):
         raise UiError("wait_sec（解锁后等卡片）必须在 3~60 秒之间")
 
+    # 「第几次触发」→ 节点日。0=自动（全跑 6 天），1..6=只验那一天。
+    # 表单送过来的是数字字符串（"0" / "3"），不能直接 bool()：bool("0") 是 True。
+    try:
+        trigger_no = int(float(trigger_no or 0))
+    except (TypeError, ValueError):
+        raise UiError(f"trigger_no={trigger_no!r} 不是整数")
+    if trigger_no not in (0, *TRIGGER_NO_DAY.keys()):
+        raise UiError(
+            f"第几次触发只能是 1~6（对应 6 个节点日 {list(NODE_DAYS)}），"
+            f"0=自动全跑；收到 {trigger_no}")
+
     if days is None or str(days).strip() == "":
-        days_list = list(NODE_DAYS)
+        # days 没填时才看 trigger_no：0=全跑，N=只跑第 N 个节点日。
+        # days 显式填了就以 days 为准（用户明确指定了要验哪几天）。
+        days_list = (list(NODE_DAYS) if trigger_no == 0
+                     else [TRIGGER_NO_DAY[trigger_no]])
     else:
         try:
             days_list = [int(x) for x in str(days).replace("，", ",").split(",") if x.strip()]
@@ -327,6 +372,7 @@ def run(dev: Device | None = None, emit=None, *,
     result = {
         "rule_id": RULE_ID, "intent": INTENT, "service_id": SERVICE_ID,
         "days": days_list, "hour": hour, "minute": minute,
+        "trigger_no": trigger_no,
     }
 
     try:
@@ -388,7 +434,8 @@ def run(dev: Device | None = None, emit=None, *,
                 "②关闭时没点确认弹层的「关闭」，状态没落盘；"
                 "③当天额度已用掉（ability 22 每天 1 次 / 15 总共 6 次）；"
                 "④系统时间没落在 12:30~23:59。")
-        r.ok(f"已确认 {len(checks)} 个节点日全部出现蓝色底图卡片")
+        r.ok(f"已确认 {len(checks)} 个节点日全部出现蓝色底图卡片"
+             + (f"（第 {trigger_no} 次触发）" if trigger_no else "（自动全跑）"))
     finally:
         try:
             dev.stayon(True)
@@ -402,21 +449,36 @@ def run(dev: Device | None = None, emit=None, *,
     result["triggered"] = True
     day_str = "/".join(str(c["day"]) for c in checks)
     blue_str = "/".join(f"{c['blue']:.3f}" for c in checks)
+    # 「第几次触发」用一句话交代清楚：选 N 只验一个节点日，选自动才扫全部。
+    no_str = (f"按「第 {trigger_no} 次触发」只验关闭后第 {day_str} 天。"
+              if trigger_no else
+              f"按「自动」把 6 次额度全跑一遍（第 {day_str} 天）。")
     result["summary"] = (
         f"完成。DemoHost 云端配置 → 关闭个人知识库服务（T0={t0}）→ "
-        f"依次拨到关闭后第 {day_str} 天 {hour:02d}:{minute:02d} → "
+        f"拨到关闭后第 {day_str} 天 {hour:02d}:{minute:02d} → "
         f"息屏亮屏解锁，{len(result['triggered_days'])}/{len(checks)} 天在"
         f"智慧建议轮播出现蓝色底图卡片（blue={blue_str}，规则 {RULE_ID} / "
-        f"serviceId {SERVICE_ID}）。")
+        f"serviceId {SERVICE_ID}）。{no_str}")
     return result
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
 
-    d = sys.argv[1] if len(sys.argv) > 1 else ""
+    ap = argparse.ArgumentParser(
+        description="个人知识库授权卡片（规则 10061 / TPK 66071）")
+    ap.add_argument("days", nargs="?", default="",
+                    help='节点日，逗号分隔（如 "1,4,6,36,72,108"）；留空=全部')
+    ap.add_argument("--trigger-no", type=int, default=0,
+                    help="第几次触发：1~6=只验第 N 个节点日，0=自动全跑")
+    ap.add_argument("--serial", default="", help="设备序列号（接了两台时必填）")
+    ns = ap.parse_args()
+
+    dev = Device(serial=ns.serial) if ns.serial else None
     try:
-        out = run(emit=_cli_emit, days=d)
+        out = run(dev=dev, emit=_cli_emit, days=ns.days,
+                  trigger_no=ns.trigger_no)
         print("\n完成：", out)
     except UiError as exc:
         print(f"\n失败：{exc}", file=sys.stderr)

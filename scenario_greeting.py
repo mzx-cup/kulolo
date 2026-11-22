@@ -89,11 +89,6 @@ def find_important_day(dev: Device, ev_value: str) -> tuple[_dt.date, str, int] 
     return bday, ev[0].get("title", ""), eid
 
 
-def find_birthday(dev: Device) -> tuple[_dt.date, str, int] | None:
-    """兼容入口：按生日类型查找。"""
-    return find_important_day(dev, CAL_TYPE_BIRTHDAY)
-
-
 def _run_fast(dev: Device, r: Runner, *, today: _dt.date, hour: int, minute: int,
               wait_sec: int, unlock_retries: int, name: str | None,
               offset_months: int, desktop_wait_sec: int, second_off_sec: float,

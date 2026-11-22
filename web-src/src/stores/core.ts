@@ -177,6 +177,10 @@ export const state = reactive({
   /** 运行事件里最近一次「自动识别结果」，给 Steps 面板显示 */
   cardProbeText: "",
   cardProbeOk: null as boolean | null,
+  /** 最近一次失败的机器码（freq_interval / morning_window / lock_only…），
+   *  和它的人话版本。弹窗与状态胶囊都用这个，避免只报「没找到卡片」。 */
+  cardFailReason: "",
+  cardFailText: "",
 
   /* ── 底部 dock：页面切换 + 消失检测记录 ─────────────────────── */
   /** 当前页面："trigger"=卡片触发工作台 / "dismiss"=卡片消失检测台 */

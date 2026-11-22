@@ -1,0 +1,124 @@
+r"""易安检预约卡片（airport_security · 出行&快递服务组）。
+
+卡片是谁发出的
+--------------
+TPK ``01468``（``com.transsion.atomicbrain.aitips.easysecurity``），
+intentId ``transsion.intent.aitips.AITIPS_Airport_Security``。
+渲染字段（TPK ``pages/index.json`` 的 ``@data/*``）：
+
+    tvTitle / tvTerminal / tvSubtitle / btnReserve
+
+真机文案（``i18n/zh-CN.json``）：
+    标题「易安检预约」、副标题「查询到待出行航班，预约易安检，过检更快速」、
+    按钮「立即预约」；英文 ``Easy Security Check`` / ``Book Now``。
+
+为什么「装了支付宝才出」
+------------------------
+``assets/rule/AITIPS_Airport_Security.json`` 是这张卡的预置规则：
+
+    "rule_id": "10099", "active_abilities": [61], "abilities": [13, 61],
+    "logic_type": "AND", "conflict_policy": "DROP",
+    "rule_constraints": [
+      {"ability": 61, "description": "airport security empty ability",
+       "logic": "EQUAL", "value_type": "Int",    "values": ["0"]},
+      {"ability": 13, "description": "app installed check ability",
+       "logic": "EQUAL", "value_type": "String", "values": ["com.eg.android.AlipayGphone"]}
+    ]
+
+ability 13 就是 ``AppInstallCheckAbility`` —— 真机日志里没装支付宝时打的是
+
+    TAB.AppInstallCheckAbility: isAbilityMatch:values=[com.eg.android.AlipayGphone] not match.
+    TAB.RuleManager: isRuleMatch AND not match:sb=13, ruleId=10099
+
+**直投路径不经过规则引擎**，所以本机没装支付宝也能出卡（本页的素材就是这么采的）。
+
+和 fans 门槛的关系
+------------------
+``AirportSecurityIntent``（classes4.dex）的 8 个方法里**没有** ``IS_FANS_ROM``
+引用（只有 ``rule/engine/flight/FlightManager`` 有），所以这张卡不受
+``persist.sys.fans.support`` 限制。
+
+采图与识别
+----------
+卡片本体在 1208x2644 屏上占 ``(639,238)-(1125,724)``（486x486）。真机实测
+中文第 6 屏、英文第 3 屏、阿语第 7 屏露出（轮播位置每次不同，靠竖滑找）。
+"""
+
+from __future__ import annotations
+
+import scenario_aviation_common as common
+from phone_ctl import Device, UiError  # noqa: F401  (UiError 供调用方 except)
+
+INTENT_ID = "transsion.intent.aitips.AITIPS_Airport_Security"
+SERVICE_ID = "01468"
+
+# 三语文案，键名照抄 TPK 的 @data/*
+CARD_TEXTS: dict[str, dict[str, str]] = {
+    "zh": {
+        "tvTitle": "易安检预约",
+        "tvTerminal": "T2",
+        "tvSubtitle": "查询到待出行航班，预约易安检，过检更快速",
+        "btnReserve": "立即预约",
+    },
+    "en": {
+        "tvTitle": "Easy Check",
+        "tvTerminal": "T2",
+        "tvSubtitle": "Book fast screening for your flight",
+        "btnReserve": "Book Now",
+    },
+    "ar": {
+        "tvTitle": "فحص الأمن",
+        "tvTerminal": "T2",
+        "tvSubtitle": "احجز فحص الأمن السهل",
+        "btnReserve": "احجز الآن",
+    },
+}
+
+# 桌面识别关键词（中/英/阿）。main.py 的场景注册表直接引用。
+# 英文标题取 `Easy Check` 而不是 `Easy Security Check` —— 真机实测标题宽度
+# 只够 10 个字符左右，`Easy Security Check` 会被截成 `Easy Securit…`。
+CARD_KEYWORDS = (
+    "易安检预约", "易安检", "预约易安检",
+    "Easy Check", "Book Now",
+    "فحص الأمن", "احجز الآن",
+)
+
+CARD_TITLE = "易安检预约卡片"
+
+
+def card_texts(lang: str) -> dict[str, str]:
+    """取该语言的渲染字段，认不出的语言按英文出。"""
+    return dict(CARD_TEXTS.get(lang, CARD_TEXTS["en"]))
+
+
+def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
+    """直投一张易安检预约卡并等它露出来。"""
+    return common.run_generic(
+        dev, emit, intent_id=INTENT_ID, service_id=SERVICE_ID,
+        card_texts_map=CARD_TEXTS, keywords=CARD_KEYWORDS,
+        tag="security", title=CARD_TITLE, wait_sec=wait_sec,
+        control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+
+    ap = argparse.ArgumentParser(description="易安检预约卡片（mock 直投）")
+    ap.add_argument("--wait-sec", type=int, default=common.MOCK_WATCH_SEC)
+    ap.add_argument("--serial", default="",
+                    help="设备序列号。接了两台机器时必填 —— Device() 默认按字母序取第一台，"
+                         "很可能挑到没装 full 包的那台，直投会报 no service started")
+    ns = ap.parse_args()
+
+    dev = None
+    if ns.serial:
+        from phone_ctl import Device as _Device
+        dev = _Device(serial=ns.serial)
+    from scenario_birthday import _cli_emit
+    try:
+        print("\n完成：", run(dev=dev, emit=_cli_emit, wait_sec=ns.wait_sec))
+    except UiError as exc:
+        print(f"\n失败：{exc}", file=sys.stderr)
+        sys.exit(1)

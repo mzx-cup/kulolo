@@ -5,7 +5,13 @@
   2. `pm clear com.transsion.atomicbrain` 清理原子化模拟器
   3. 断开网络再重新连接
   4. 联网 3 天（>72h），且当地时间到 10:00
-     —— 场景把日期直接推到 +3 天、时间设 09:59，等到 10:00 触发
+     —— 场景把日期直接推到 +3 天、时间设 09:59:30，等它自然走到 10:00 触发
+
+关于 09:59:30（而不是 09:59:00）：规则 10003 的 time ability 值是 "10_00"，
+只认整分那一格。`cmd alarm set-time` 跳时会吃掉被跳过的那次 TimeTick，
+精确设到 09:59:00 的话 10:00 这一格永远不被评估（日志里连
+`isRuleMatch ... ruleId=10003` 都不会出现）。设到整分后再等 TimeTick 自然
+跨过去，规则才会被真正评估一次。
 
 卡片属于「玩机技巧卡片」分组。
 """
@@ -42,6 +48,10 @@ TRIGGER_HOUR = 10
 TRIGGER_MIN = 0
 PRESET_HOUR = 9
 PRESET_MIN = 59
+# 必须落在整分之后（不是 09:59:00）：TimeTick 要能自然跨过 10:00 那一格。
+PRESET_SEC = 30
+# 09:59:30 → 10:00:30 需要 60s，留 15s 给卡片渲染
+MIN_WAIT_SEC = 75
 
 
 def _check_support(dev: Device) -> str:
@@ -116,7 +126,7 @@ def _toggle_network(dev: Device, r: Runner) -> None:
 def _set_three_days_later(dev: Device, r: Runner) -> str:
     base = device_date(dev)
     target = base + _dt.timedelta(days=ONLINE_DAYS)
-    set_system_datetime(dev, r, target, PRESET_HOUR, PRESET_MIN)
+    set_system_datetime(dev, r, target, PRESET_HOUR, PRESET_MIN, PRESET_SEC)
     return target.isoformat()
 
 
@@ -147,7 +157,8 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 75,
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
     if not (65 <= wait_sec <= 300):
-        raise UiError("wait_sec 必须在 65~300 秒之间（9:59 要等到 10:00 之后）")
+        raise UiError(f"wait_sec 必须在 65~300 秒之间（{PRESET_HOUR:02d}:{PRESET_MIN:02d}"
+                      f":{PRESET_SEC:02d} 要等到 {TRIGGER_HOUR:02d}:{TRIGGER_MIN:02d} 之后）")
 
     result = {"wait_sec": wait_sec, "online_days": ONLINE_DAYS}
 
@@ -169,7 +180,8 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 75,
     target = _set_three_days_later(dev, r)
     result["target_date"] = target
     r.log(f"已模拟联网 {ONLINE_DAYS} 天（>{ONLINE_DAYS * 24}h），"
-          f"日期 {target}，时间 09:59，等待 10:00")
+          f"日期 {target}，时间 {PRESET_HOUR:02d}:{PRESET_MIN:02d}:{PRESET_SEC:02d}，"
+          f"等 TimeTick 自然跨过 {TRIGGER_HOUR:02d}:{TRIGGER_MIN:02d}")
 
     r.step("回桌面并保持亮屏，等待 10:00 正常触发")
     _prepare(dev, r)
@@ -199,8 +211,10 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 75,
     result["steps"] = r._no
     result["ok"] = True
     result["summary"] = (
-        "完成。已清理原子化模拟器、断网重连，并把日期推到 +3 天、"
-        "时间从 09:59 等到 10:00；桌面/锁屏应出现卫星通话玩机技巧卡片。")
+        f"完成。已清理原子化模拟器、断网重连，并把日期推到 +3 天、"
+        f"时间设到 {PRESET_HOUR:02d}:{PRESET_MIN:02d}:{PRESET_SEC:02d} 等 "
+        f"{TRIGGER_HOUR:02d}:{TRIGGER_MIN:02d} 自然触发；"
+        "桌面/锁屏应出现卫星通话玩机技巧卡片。")
     return result
 
 

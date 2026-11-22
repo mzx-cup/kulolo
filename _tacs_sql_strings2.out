@@ -1,6 +1,0 @@
------ cloud method strings -----
-'updateIntentDefinitionFromCloud'
-'updateIntentDefinitionFromCloud done. newVersion='
-'updateIntentDefinitionFromCloud failed'
-'updateIntentDefinitionFromCloud: no need to update cloudIntentDefinition.'
-'updateIntentDefinitionFromCloud: no need to update intentDefinition, newVersion='

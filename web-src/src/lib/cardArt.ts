@@ -38,9 +38,14 @@ const ART: Record<string, CardArt> = {
      再原样拷到 public/cards/。工程上比只依赖 /api/cards 稳：卡片库在
      %APPDATA%，清缓存 / 换机器就没了；这些是随仓库走的静态兜底图。
 
-     新年 / 端午 / 中秋这三张暂时**不登记**：它们没采到可用素材（每张卡基本
-     只出一次，机会用掉了），登记了反而会指向不存在的 png、在页面上显示成
-     裂图。缺省就是退回 SVG 图标 —— 等以后重新采到图再往这里加一行。 */
+     新年 / 端午 / 中秋三张来自 2026-11-19 那次 `tools/festival_card_repeat.py`
+     的实拍（r21 xinnian / r30 duanwu / r31 zhongqiu），按小部件里卡片本体的
+     固定像素框 (572,221)-(1006,655) 裁切 —— 三张卡在 1080x2364 屏上几何完全
+     相同，所以硬编码这一个框即可；不要改用亮度自动探测，中秋卡上半张是深蓝
+     夜空，亮度阈值会把卡顶切掉（实测切掉了 47px）。 */
+  festival_xinnian: { src: "./cards/festival_xinnian.png", alt: "新年祝福卡片：金色渐变底 + 青绿礼盒「新年快乐 · 喜悦、安宁与成功，引领未来一整年」" },
+  festival_duanwu: { src: "./cards/festival_duanwu.png", alt: "端午节祝福卡片：竹林龙舟「端午佳节 · 共庆和谐传统」" },
+  festival_zhongqiu: { src: "./cards/festival_zhongqiu.png", alt: "中秋节祝福卡片：满月桂花夜空「团圆佳节 · 月圆人团圆，岁岁安康」" },
   festival_chunjie: { src: "./cards/festival_chunjie.png", alt: "春节祝福卡片：红灯笼「春节 · 团圆、喜悦与祝福，共迎新年」" },
   festival_guoqing: { src: "./cards/festival_guoqing.png", alt: "国庆节祝福卡片：城楼「国庆节快乐 · 经典盛典，岁岁荣光」" },
   festival_dongzhi: { src: "./cards/festival_dongzhi.png", alt: "冬至祝福卡片：汤圆水饺「冬至日 · 岁寒向暖，顺遂无忧」" },
@@ -92,8 +97,8 @@ const ART: Record<string, CardArt> = {
      卡片真实像素边界裁好并画了圆角，512×512 透明底。
      文案固定为「车次号 / 出发站 / 火车图标 / 到达站 / 发车时间」，
      车次与时刻由短信里的 12306 内容决定。
-     接驳卡（train_transfer_ride）没有素材：它只由 TrainChinaCardPublisher 发出，
-     上游被 FANS ROM 判定拦掉，非 FANS ROM 上出不来，登记了就会裂图。 */
+     接驳卡（train_transfer_ride）走的是另一套单图 —— 它其实是接驳建议 TPK
+     40503 的火车变体，素材见上面 LANG_ART 里的三语版本。 */
   train_first_show: { src: "./cards/train_first_show_zh.png", alt: "火车卡片：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
   train_change: { src: "./cards/train_change_zh.png", alt: "火车卡片（改签）：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
 
@@ -152,7 +157,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   greeting: [
     { lang: "zh", label: "中文", src: "./cards/important_greeting_zh.png", alt: "生日祝福卡片（中文）：嗨，BdayNNNNNN快乐！" },
     { lang: "en", label: "English", src: "./cards/important_greeting_en.png", alt: "生日祝福卡片（英文）：Happy BdayNNNNNN！/ Generate Video" },
-    { lang: "ar", label: "العربية", src: "./cards/important_greeting_ar.png", alt: "بطاقة تهنئة عيد الميلاد (العربية)" },
+    { lang: "ar", label: "العربية", src: "./cards/important_greeting_ar.png", alt: "生日祝福卡片（阿拉伯语）：مرحبًا، / BdayNNNNNN سعيد! / إنشاء فيديو" },
   ],
   exam: [
     { lang: "zh", label: "中文", src: "./cards/important_exam_zh.png", alt: "考试策划案卡片（中文）：距离考试还有 3 天，愿幸运四叶草保佑你" },
@@ -166,8 +171,8 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   ],
   show_day: [
     { lang: "zh", label: "中文", src: "./cards/important_show_day_zh.png", alt: "观演日提醒卡片（中文）：今天是BdayNNNNNN" },
-    { lang: "en", label: "English", src: "./cards/important_show_day_en.png", alt: "Show day card (English): It's BdayNNNNNN today" },
-    { lang: "ar", label: "العربية", src: "./cards/important_show_day_ar.png", alt: "بطاقة يوم العرض (العربية)" },
+    { lang: "en", label: "English", src: "./cards/important_show_day_en.png", alt: "Show day card (English): It's BdayNNNNNN today / Nov NN, NNNN" },
+    { lang: "ar", label: "العربية", src: "./cards/important_show_day_ar.png", alt: "观演日提醒卡片（阿拉伯语）：إنه BdayNNNNNN اليوم / نوفمبر NN, NNNN" },
   ],
   important_day: [
     { lang: "zh", label: "中文", src: "./cards/important_important_day_zh.png", alt: "重要日提醒卡片（中文）：嗨，今天是BdayNNNNNN" },
@@ -177,12 +182,12 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   anniversary: [
     { lang: "zh", label: "中文", src: "./cards/important_anniversary_zh.png", alt: "纪念日策划案卡片（中文）：嗨，距离BdayNNNNNN还有 3 天" },
     { lang: "en", label: "English", src: "./cards/important_anniversary_en.png", alt: "纪念日策划案卡片（英文）：Hi, Your BdayNNNNNN is in / Generate Plan" },
-    { lang: "ar", label: "العربية", src: "./cards/important_anniversary_ar.png", alt: "بطاقة خطة الذكرى السنوية (العربية)" },
+    { lang: "ar", label: "العربية", src: "./cards/important_anniversary_ar.png", alt: "纪念日策划案卡片（阿拉伯语）：مرحبًا، BdayNNNNNN الخاص بك في / ٣ أيام / إنشاء خطة" },
   ],
   anniversary_greeting: [
     { lang: "zh", label: "中文", src: "./cards/important_anniversary_greeting_zh.png", alt: "纪念日祝福卡片（中文）：嗨，今天是BdayNNNNNN" },
     { lang: "en", label: "English", src: "./cards/important_anniversary_greeting_en.png", alt: "纪念日祝福卡片（英文）：It's BdayNNNNNN today" },
-    { lang: "ar", label: "العربية", src: "./cards/important_anniversary_greeting_ar.png", alt: "بطاقة تهنئة الذكرى السنوية (العربية)" },
+    { lang: "ar", label: "العربية", src: "./cards/important_anniversary_greeting_ar.png", alt: "纪念日祝福卡片（阿拉伯语）：مرحبًا، / إنه BdayNNNNNN اليوم" },
   ],
 
   /* 快递服务卡片（出行&快递服务组）：桌面智慧建议里的「快递到站/快递提醒 ·
@@ -211,26 +216,29 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "ar", label: "العربية", src: "./cards/power_outage_ar.png", alt: "停电预警卡片（阿拉伯语）：تحذير انقطاع التيار「غداً / ٠٩:٠٠-١٧:٠٠ / يرجى تجهيز مصدر طاقة احتياطي مسبقاً」" },
   ],
 
-  /* 停电省电建议卡片（停电建议组 / KPLC 64380 / AITIPS_Power_outage_saving）。
-   *  触发条件：电量 ≤ 49% + 不在充电 + 停电时段内 + 国家 KE。
-   *  中 省电建议「当前所在区域处于停电，建议您及时开启省电模式以保障日常使用」
-   *  英 Save Power「Power outage in your area. Enable power saving mode to extend battery life.」
-   *  阿 توفير الطاقة「انقطاع التيار في منطقتك. فعّل وضع توفير الطاقة ل延长 عمر البطارية」 */
+  /* 停电省电建议卡片（停电建议组 / TPK 64379 的 pages/index_v2.json）。
+   *
+   *  不是独立 TPK：省电卡就是停电预警 TPK 64379 换到 index_v2 页，
+   *  直投时在载荷顶层传 cardData.pageId="index_v2.json" 即可，
+   *  绕开「root + KPLC 公告 + 改时区 + mock 电量」四重依赖。
+   *  渲染字段：tvTitle / tvDescription / tvPowerSave。
+   *  文案照 TPK page 的 data 块定，英文标题必须短 —— TPK 标题行只容得下
+   *  约 10 个字符，写长了会被省略号吃掉。 */
   power_outage_saving: [
-    { lang: "zh", label: "中文", src: "./cards/power_outage_saving_zh.png", alt: "停电省电建议卡片（中文）：省电建议「当前所在区域处于停电，建议您及时开启省电模式以保障日常使用」" },
-    { lang: "en", label: "English", src: "./cards/power_outage_saving_en.png", alt: "停电省电建议卡片（英文）：Save Power「Power outage in your area. Enable power saving mode to extend battery life.」" },
-    { lang: "ar", label: "العربية", src: "./cards/power_outage_saving_ar.png", alt: "停电省电建议卡片（阿拉伯语）：توفير الطاقة「انقطاع التيار في منطقتك. فعّل وضع توفير الطاقة」" },
+    { lang: "zh", label: "中文", src: "./cards/power_outage_saving_zh.png", alt: "停电省电建议卡片（中文）：省电建议「当前所在区域处于停电，建议您及时开启省电模式以保障日常使用。」+ 按钮「开启省电模式」" },
+    { lang: "en", label: "English", src: "./cards/power_outage_saving_en.png", alt: "停电省电建议卡片（英文）：Power saving「Outage nearby. Turn on power saving.」+ 按钮「Turn on」" },
+    { lang: "ar", label: "العربية", src: "./cards/power_outage_saving_ar.png", alt: "停电省电建议卡片（阿拉伯语）：توفير الطاقة「انقطاع قريب. فعّل توفير الطاقة.」+ 按钮「تشغيل」" },
   ],
 
-  /* 停电恢复卡片（停电建议组 / KPLC restoration / AITIPS_Power_outage_restoration）。
-   *  触发条件：停电结束前 2 小时 + 国家 KE（不需要 mock 电量）。
-   *  中 电力恢复时间「您的电力预计将于 17:00 恢复，请做好用电安排」
-   *  英 Power Restoration「Your power is expected to be restored at 17:00. Plan accordingly.」
-   *  阿 استعادة الطاقة「يُتوقع استعادة التيار الساعة ١٧:٠٠. خطط استخدامك」 */
+  /* 停电恢复卡片（停电建议组 / TPK 64379 的 pages/index_v3.json）。
+   *  同样是换页：cardData.pageId="index_v3.json"。
+   *  渲染字段：tvTitle / tvTimeRange / tvSubtitle / tvSource。
+   *  英文标题用 Power restoration 而不是 Power restored —— 后者在真机上
+   *  会被截断成 "Power restore…"，识别时对不上。 */
   power_outage_restore: [
-    { lang: "zh", label: "中文", src: "./cards/power_outage_restore_zh.png", alt: "停电恢复卡片（中文）：电力恢复时间「您的电力预计将于 17:00 恢复，请做好用电安排」" },
-    { lang: "en", label: "English", src: "./cards/power_outage_restore_en.png", alt: "停电恢复卡片（英文）：Power Restoration「Your power is expected to be restored at 17:00. Plan accordingly.」" },
-    { lang: "ar", label: "العربية", src: "./cards/power_outage_restore_ar.png", alt: "停电恢复卡片（阿拉伯语）：استعادة الطاقة「يُتوقع استعادة التيار الساعة ١٧:٠٠」" },
+    { lang: "zh", label: "中文", src: "./cards/power_outage_restore_zh.png", alt: "停电恢复卡片（中文）：电力恢复时间「17:00 / 请耐心等候 / 基于KPLC官方渠道」" },
+    { lang: "en", label: "English", src: "./cards/power_outage_restore_en.png", alt: "停电恢复卡片（英文）：Power restoration「17:00 / Please wait / Based on KPLC」" },
+    { lang: "ar", label: "العربية", src: "./cards/power_outage_restore_ar.png", alt: "停电恢复卡片（阿拉伯语）：استعادة الكهرباء「١٧:٠٠ / يرجى الانتظار / بناءً على KPLC」" },
   ],
 
   /* 智能路况卡片（路况天气组 / TPK 90819 / AITIPS_Road_conditions）。
@@ -243,6 +251,108 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "zh", label: "中文", src: "./cards/smart_traffic_zh.png", alt: "智能路况卡片（中文）：智能路况「暴雨可能影响路况，请谨慎出行 / 暴雨 24°」" },
     { lang: "en", label: "English", src: "./cards/smart_traffic_en.png", alt: "智能路况卡片（英文）：Smart Traffic「Heavy rain may affect the fare, keep enough balance. / Heavy rain 24°」" },
     { lang: "ar", label: "العربية", src: "./cards/smart_traffic_ar.png", alt: "智能路况卡片（阿拉伯语）：حركة المرور الذكية「قد تؤثر الأمطار الغزيرة على الأجرة / أمطار غزيرة ٢٤°」" },
+  ],
+
+  /* 航班出行卡片（flight_reminder · 出行&快递服务组）：TPK 65376
+   *  （com.transsion.atomicbrain.aitips.flightreminder），渲染字段是
+   *  tvFlightNo / tvFromCityName / tvFromTerminal / tvToCityName /
+   *  tvToTerminal / tvDepartsTime / tvArrivesTime / tvCheckIn / tvSeparator。
+   *
+   *  三张图是真机实拍，裁切框 (639,238)-(1125,724)（1208x2644 屏上卡片本体
+   *  486x486）。注意阿语是 RTL：箭头渲染成反向「←」，文字整体靠右。 */
+  flight_reminder: [
+    { lang: "zh", label: "中文", src: "./cards/flight_reminder_zh.png", alt: "航班出行卡片（中文）：MU9191 → 办理值机「上海虹桥 T2 / 15:00 / 北京首都 T2 / 17:25」" },
+    { lang: "en", label: "English", src: "./cards/flight_reminder_en.png", alt: "航班出行卡片（英文）：MU9191 → Check in「Shanghai Hongqiao T2 / 15:00 / Beijing Capital T2 / 17:25」" },
+    { lang: "ar", label: "العربية", src: "./cards/flight_reminder_ar.png", alt: "航班出行卡片（阿拉伯语）：MU9191 ← تسجيل الوصول「شنغهاي هونغتشياو T2 / 15:00 / بكين العاصمة T2 / 17:25」" },
+  ],
+
+  /* 易安检预约卡片（airport_security · 出行&快递服务组）：TPK 01468
+   *  （com.transsion.atomicbrain.aitips.easysecurity），渲染字段是
+   *  tvTitle / tvTerminal / tvSubtitle / btnReserve。
+   *
+   *  真实规则 rule_id=10099 带 `app installed check ability`
+   *  （values=["com.eg.android.AlipayGphone"]）—— 这就是「装了支付宝才出易安检」
+   *  的代码级出处；直投路径不经过它，所以本机没装支付宝也能出卡。
+   *  三张图是真机实拍，裁切框 (639,238)-(1125,724)（1208x2644 屏上 486x486）。
+   *  阿语是 RTL，标题靠右、按钮居中偏右。 */
+  airport_security: [
+    { lang: "zh", label: "中文", src: "./cards/airport_security_zh.png", alt: "易安检预约卡片（中文）：易安检预约「查询到待出行航班，预约易安检，过检更快速 / 立即预约」" },
+    { lang: "en", label: "English", src: "./cards/airport_security_en.png", alt: "易安检预约卡片（英文）：Easy Check「Book fast screening for your flight / Book Now」" },
+    { lang: "ar", label: "العربية", src: "./cards/airport_security_ar.png", alt: "بطاقة فحص الأمن السهل (العربية)：فحص الأمن「احجز فحص الأمن السهل / احجز الآن」" },
+  ],
+
+  /* 行李转盘卡片（baggage_carousel · 出行&快递服务组）：TPK 22568
+   *  （com.transsion.atomicbrain.aitips.flightbaggage），渲染字段是
+   *  tvFlightNo / tvBaggageNo / tvBaggageLabel / tvFromCode / tvToCode /
+   *  tvDepartsTime / tvArrivesTime。转盘号是卡上最大的字（20dp）。
+   *  这张卡在 `assets/rule/` 81 个 json 里**没有对应规则**，真实链路只能靠
+   *  远程 regular 配置，所以只能用直投采图。 */
+  baggage_carousel: [
+    { lang: "zh", label: "中文", src: "./cards/baggage_carousel_zh.png", alt: "行李转盘卡片（中文）：MU9191「12 / 行李转盘 / 15:00 → 17:25 / SHA → PEK」" },
+    { lang: "en", label: "English", src: "./cards/baggage_carousel_en.png", alt: "行李转盘卡片（英文）：MU9191「12 / Baggage / 15:00 → 17:25 / SHA → PEK」" },
+    { lang: "ar", label: "العربية", src: "./cards/baggage_carousel_ar.png", alt: "بطاقة حزام الأمتعة (العربية)：MU9191「12 / حزام الأمتعة / 15:00 → 17:25 / SHA → PEK」" },
+  ],
+
+  /* 接驳建议卡片（transfer_ride · 出行&快递服务组）：TPK 40503
+   *  （com.transsion.atomicbrain.aitips.flightshuttle），渲染字段是
+   *  tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel，卡片底部是「打车」
+   *  与「公交地铁」两个并排方块按钮（各带车/地铁图标）。
+   *  TPK 里有三套 page：index（两种都显示）/ index_taxi_only / index_transit_only，
+   *  真实链路会按可用情况把另一侧 label 的 visibility 设成 gone。
+   *  规则 rule_id=10100 只有一条 `transfer ride empty ability`（恒满足），
+   *  但**只在航班抵达后才由 FlightManager 发出**，所以非 fans ROM 上也出不来。 */
+  transfer_ride: [
+    { lang: "zh", label: "中文", src: "./cards/transfer_ride_zh.png", alt: "接驳建议卡片（中文）：接驳建议「航班已抵达，可选择适合你的接驳方式 / 打车 · 公交地铁」" },
+    { lang: "en", label: "English", src: "./cards/transfer_ride_en.png", alt: "接驳建议卡片（英文）：Shuttle「Flight arrived. Pick a transfer. / Taxi · Transit」" },
+    { lang: "ar", label: "العربية", src: "./cards/transfer_ride_ar.png", alt: "بطاقة توصية النقل (العربية)：توصية النقل「اختر وسيلة النقل / سيارة أجرة · النقل العام」" },
+  ],
+
+  /* 火车待出行接驳卡片（train_transfer_ride · 出行&快递服务组）。
+   * **它跟上面的接驳建议卡是同一个 TPK 40503** —— 「火车将发车」这句文案
+   *  本来就写在 TPK 自己的 i18n 里（`train_arrived`），火车版只是把
+   *  tvTitle 换成它、tvSubtitle 换成 `choose_transfer_train`。
+   *  中「火车将发车 / 可选择适合你的抵达方式」、
+   *  英「The train will depart / Choose the arrival method that suits you」。
+   *  火车那条真实链路（AITIPS_Train_Reminder / 36092）被 fans 门槛挡死，
+   *  反编译里有 updateTrainInfo / refreshTrainStatus / saveTrainData 三处
+   *  `skip not fans rom.`，但直投 TransferRideIntent 不受影响。 */
+  train_transfer_ride: [
+    { lang: "zh", label: "中文", src: "./cards/train_transfer_ride_zh.png", alt: "火车待出行接驳卡片（中文）：火车将发车「可选择适合你的抵达方式 / 打车 · 公交地铁」" },
+    { lang: "en", label: "English", src: "./cards/train_transfer_ride_en.png", alt: "火车待出行接驳卡片（英文）：The train will depart「Choose the arrival method that suits you / Ride-Hailing · Transit」" },
+    { lang: "ar", label: "العربية", src: "./cards/train_transfer_ride_ar.png", alt: "بطاقة القطار قبل المغادرة (العربية)：سيغادر القطار「اختر وسيلة الوصول / سيارة أجرة · النقل العام」" },
+  ],
+
+  /* 火车检票口变更卡片（train_gate_change · 出行&快递服务组）。
+   *  不是新卡：TPK 49171（trainreminder_China）的另一个 page
+   *  `index_ticket_gate_change.json`。跟正常形态 `index_ticket_gate.json`
+   *  只差 data 块里的四个字段 ——
+   *    change: delayVisibility=visible / delay_bg_color=#33FF5F0F /
+   *            delay_text_color=#FF5F0F / delay_22_image=change.png
+   *    normal: delayVisibility=gone / 颜色全 #00000000 / 图片空串
+   *  黄方块控件 id 是 tvGateChangeChip（id 属性故意写成 "tvStatus"），
+   *  layout_constraintStart_toEndOf=@id/tvGateNo → 正好落在检票口号右边。
+   *  切页方式：直投载荷**顶层**发 cardData.pageId，这是
+   *  TrainChinaCardPublisher.sendGateTrainIntent(Z) 里 bool 为 true 的那条分支。 */
+  train_gate_change: [
+    { lang: "zh", label: "中文", src: "./cards/train_gate_change_zh.png", alt: "火车检票口变更卡片（中文）：D7923「09:30 重庆西 / B15 变更 / 检票口」" },
+    { lang: "en", label: "English", src: "./cards/train_gate_change_en.png", alt: "火车检票口变更卡片（英文）：D7923「09:30 Chongqing West / B15 Change / Ticket gate」" },
+    { lang: "ar", label: "العربية", src: "./cards/train_gate_change_ar.png", alt: "بطاقة تغيير بوابة التذكرة (العربية)：D7923「09:30 تشونغتشينغ الغربية / B15 تغيير / بوابة التذكرة」" },
+  ],
+
+  /* 航班延误卡片（flight_delay · 出行&快递服务组）。
+   *  同样不是新卡：TPK 65376（flightreminder）的另一个 page
+   *  `index_depart_delay.json`。与 `index.json` 的差别是
+   *    delayVisibility=visible / delay_bg_color=#33FF5F0F /
+   *    delay_text_color=#FF5F0F / delay_22_image=delay_22.png，
+   *  并且 checkInVisibility 与 separatorVisibility 都变成 gone
+   *  （延误了就不再给「办理值机」入口）。
+   *  黄方块控件是 tvStatus，layout_constraintStart_toEndOf=@id/tvDepartsTime，
+   *  所以「延误」两个字正好贴在起飞时间右边。
+   *  延误分支的真实链路同样被 IS_FANS_ROM 挡着，只有直投一条路。 */
+  flight_delay: [
+    { lang: "zh", label: "中文", src: "./cards/flight_delay_zh.png", alt: "航班延误卡片（中文）：MU9191「上海虹桥T2 15:00 延误 / 北京首都T2」" },
+    { lang: "en", label: "English", src: "./cards/flight_delay_en.png", alt: "航班延误卡片（英文）：MU9191「Shanghai Hongqiao T2 15:00 Delayed / Beijing Capital T2」" },
+    { lang: "ar", label: "العربية", src: "./cards/flight_delay_ar.png", alt: "بطاقة تأخير الرحلة (العربية)：MU9191「مطار شانغهاي هونغتشياو T2 15:00 مؤجل / مطار بكين العاصمة T2」" },
   ],
 
   /* 时间管理三张卡（起床闹钟延迟 / 提前打开 / 提前关闭提示）：文案同样跟着
@@ -312,6 +422,110 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "zh", label: "中文", src: "./cards/battery_zh.png", alt: "电量提醒卡片（中文）：预计还可使用 X 小时 Y 分钟，橙色「省电模式」胶囊按钮" },
     { lang: "en", label: "English", src: "./cards/battery_en.png", alt: "电量提醒卡片（英文）：Estimated time remaining, orange Battery Saver button" },
     { lang: "ar", label: "العربية", src: "./cards/battery_ar.png", alt: "电量提醒卡片（阿拉伯语）：الوقت المتبقي المقدر + زر توفير الطاقة البرتقالي" },
+  ],
+
+  /* ── 跨国卡片：一次触发轮播三张 ─────────────────────────────
+   * 场景 cross_country_apps / cross_country / cross_country_translate 共用
+   * 同一个 module 和同一个 method（scenario_cross_region.py --method mock_country，
+   * 投 LocationEvent，country_code=IN、city_code 留空），区别只是「认哪一张卡」。
+   * 投递后桌面智慧建议槽按固定顺序轮播三张，纵向 swipe 逐屏翻：
+   *   第 1 张 cross_country_apps     —— TPK AITIPS_COUNTRY_APPS（宿主 com.transsnet.store
+   *                                     / AppCenter），P=750100，白卡三行
+   *                                     「App Center / Local Apps / Top Recommended」
+   *   第 2 张 cross_country          —— TPK CROSS_BORDER_DATA_TRAFFIC（宿主
+   *                                     com.transtech.gotii / Roaming），P=750050
+   *   第 3 张 cross_country_translate —— TPK AITIPS_COUNTRY_TRANSLATE（宿主
+   *                                     com.zaz.translate / HiTranslate），P=750000
+   * 三张卡面都用裁切框 (571,220)-(1005,654) 从小部件整屏截图里抠（434x434 的
+   * cardView 精确边界，见 launcher 日志 cardView:vb5{...0,0-434,434}），再缩到 512。 */
+
+  /* 第 1 张 · 应用中心：整张白卡，顶部粗体大字「Local Apps」（另一种变体是
+   * 「App Center」），副标题「Top Recommen...」被卡片宽度截断，下半部是一圈
+   * 应用图标（Messenger / 1.1.1.1 / ChatGPT / X …）。
+   * 三语齐：zh（Local Apps 英文标题就是系统卡原文，中文系统下也显英文）、
+   * en（同 zh 版式，图标顺序不同）、ar（RTL，标题「التطبيقات المحلية…」靠右）。
+   * 阿语版在 locale=ar-EG 下投 LocationEvent(IN) 轮播第 6 屏截取，英语版在
+   * locale=en-US 下第 0 屏截取。 */
+  cross_country_apps: [
+    { lang: "zh", label: "中文", src: "./cards/cross_country_apps_zh.png", alt: "跨国卡片·应用中心（中文）：整张白卡，顶部粗体「Local Apps」，下面一行灰字副标题，右下半部 Messenger / 1.1.1.1 / ChatGPT / X 等应用图标" },
+    { lang: "en", label: "English", src: "./cards/cross_country_apps_en.png", alt: "跨国卡片·应用中心（英文）：整张白卡，顶部粗体「Local Apps」，下面一行灰字「Top Recommen…」被卡宽截断，下半部 Messenger / 1.1.1.1 / ChatGPT / X 等应用图标" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_country_apps_ar.png", alt: "跨国卡片·应用中心（阿拉伯语，RTL 靠右）：整张白卡，顶部粗体「التطبيقات المحلية…」，下面灰字「أعلى التوصيات」，下半部 Messenger / 1.1.1.1 / ChatGPT / X 等应用图标" },
+  ],
+
+  /* 第 2 张 · 漫游流量（TPK CROSS_BORDER_DATA_TRAFFIC）：桌面智慧建议里「漫游流量」白卡，
+   * 左上角是「📍 中国」定位胶囊 + 天际线插画缩略图，下方标题 + 副标题两行。
+   * **没有英文版**：en-US 下这条 intent 被 TACS intentDefinition 白名单永久过滤
+   * （白名单 213 条里没有它），日期/时间/区域/重启都试过，出不来。 */
+  cross_country: [
+    { lang: "zh", label: "中文", src: "./cards/cross_country_zh.png", alt: "跨国漫游流量卡片（中文）：白卡 + 左上「📍 中国」胶囊 + 天际线插画，「漫游流量 / 多档流量套餐，自由选择」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_country_ar.png", alt: "跨国漫游流量卡片（阿拉伯语，RTL 右对齐）：白卡 + 右上「📍 الصين」胶囊 + 天际线插画，「بيانات التجوال / باقات بيانات مرنة」" },
+  ],
+
+  /* 第 3 张 · 面对面翻译（TPK AITIPS_COUNTRY_TRANSLATE，宿主 com.zaz.translate）：
+   * 浅绿底卡 + 两张浅蓝圆角按钮，左侧青色（面对面）/ 紫色（拍照）图标。
+   * 三语齐：zh「面对面翻译 / 拍照翻译」、en「Face-to-face Translation /
+   * Image Translation」、ar「الترجمة وجها لوجه / ترجمة الصور」（RTL 图标靠右）。
+   * 阿语版 ar-EG 轮播第 2/7 屏、英语版 en-US 第 1 屏截取。 */
+  cross_country_translate: [
+    { lang: "zh", label: "中文", src: "./cards/cross_country_translate_zh.png", alt: "跨国卡片·面对面翻译（中文）：浅绿色卡 + 两张浅蓝圆角按钮，「面对面翻译 / 拍照翻译」+ 左侧青色、紫色图标" },
+    { lang: "en", label: "English", src: "./cards/cross_country_translate_en.png", alt: "跨国卡片·面对面翻译（英文）：浅绿色卡 + 两张浅蓝圆角按钮，「Face-to-face Translation / Image Translation」+ 左侧青色、紫色图标" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_country_translate_ar.png", alt: "跨国卡片·面对面翻译（阿拉伯语，RTL 靠右）：浅绿色卡 + 两张浅蓝圆角按钮，「الترجمة وجها لوجه / ترجمة الصور」+ 右侧青色、紫色图标" },
+  ],
+
+  /* 跨城卡片 · 德里（TPK CITY_INTRO，city_code=1148）：整张是德里航拍照片，
+   * 左上角两行白字「欢迎来到 / 德里」，左下角一朵白色小花图标。三语版式完全一致，
+   * 只有文案语言不同（阿语版 RTL，文字靠右）。触发用场景 cross_city_delhi
+   * （= scenario_cross_region.py --method mock_city_1148）。 */
+  cross_city_delhi: [
+    { lang: "zh", label: "中文", src: "./cards/cross_city_delhi_zh.png", alt: "跨城卡片·德里（中文）：德里城市航拍底图，左上白字「欢迎来到 德里」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_delhi_en.png", alt: "跨城卡片·德里（英文）：德里城市航拍底图，左上白字「Welcome to Delhi」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_delhi_ar.png", alt: "跨城卡片·德里（阿拉伯语，RTL 靠右）：德里城市航拍底图，白字「مرحبًا بكم في دلهي」" },
+  ],
+
+  /* 跨城卡片 · 新德里（TPK CITY_INTRO，city_code=1057）：莲花庙金顶 + 蓝天底图，
+   * 左上两行白字「欢迎来到 / 新德里」。触发用场景 cross_city_newdelhi
+   * （= scenario_cross_region.py --method mock_city_1057）。 */
+  cross_city_newdelhi: [
+    { lang: "zh", label: "中文", src: "./cards/cross_city_newdelhi_zh.png", alt: "跨城卡片·新德里（中文）：莲花庙金顶蓝天底图，左上白字「欢迎来到 新德里」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_newdelhi_en.png", alt: "跨城卡片·新德里（英文）：莲花庙金顶蓝天底图，左上白字「Welcome to New Delhi」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_newdelhi_ar.png", alt: "跨城卡片·新德里（阿拉伯语，RTL 靠右）：莲花庙金顶蓝天底图，白字「مرحبًا بكم في نيودلهي」" },
+  ],
+
+  /* BoomPlay「最近播放」卡片（TPK com.afmobi.boomplayer.recommend，serviceId 40690，
+   * 模板 dualImgTxt，P=200000）。卡面是**墨绿磨砂底 + 右上圆角 B logo +
+   * 左下两行文案**（标题 suggestion_title、副标题 suggestion_subTitle 由
+   * brand 侧（BoomPlayManager 读歌单）传入，不是 TPK 内置文案）。
+   * 因为封面图只由 brand 侧灌入，直投 mock 时拿不到真封面 → 卡面就是纯色渐变底，
+   * 这是真机在本机环境下的真实形态，不要另画插图。
+   * 文案三语由 mock 注入：zh「最近播放」/ en「Recently Played」/
+   * ar「تم تشغيله مؤخرًا」（RTL，文字与 logo 靠右）。
+   * 触发：场景 boomplay_recent_music，或用 MOCK_INTENT 直投 RuleMockService。 */
+  boomplay_recent_music: [
+    { lang: "zh", label: "中文", src: "./cards/boomplay_recent_zh.png", alt: "BoomPlay 最近播放卡片（中文）：墨绿磨砂渐变卡面，右上角圆角 B logo，左下「最近播放 / Lose Yourself - Eminem」" },
+    { lang: "en", label: "English", src: "./cards/boomplay_recent_en.png", alt: "BoomPlay recently played card (English): dark green frosted card, rounded B logo at top right, 「Recently Played / Lose Yourself - Eminem」" },
+    { lang: "ar", label: "العربية", src: "./cards/boomplay_recent_ar.png", alt: "بطاقة BoomPlay (العربية، RTL): خلفية خضراء داكنة، شعار B أعلى اليمين، «تم تشغيله مؤخرًا / Lose Yourself - Eminem»" },
+  ],
+
+  /* 卫星通话卡（TPK com.transsion.atomicbrain.aitips.skill，serviceId 00003，
+   * 模板 base，P=150000，intent AITIPS_SKILL + intent_sub_type=SATELLITE_CALL）。
+   * 卡面是**米色奶白渐变圆角卡**：左上 2~3 行灰字副标题（sub_title_sat），
+   * 下方一行橙色大字标题（title_sat），右下角一颗白色小卫星 + 信号波纹插画。
+   * 文案来自 TPK i18n：zh「卫星通信」/ en「Satellite Communication」/
+   * ar「الاتصال عبر الأقمار الصناعية」（RTL，文字靠右、卫星在左下）。
+   *
+   * 真实链路走不通：规则 SKILL_SATELLITE_CALL（ruleId 10003）绑 time ability
+   * 「10_00」，并要求 ability 15（max count EQUAL 3）+ ability 17（联网时长
+   * BIGGER 3 天）同时成立 —— 实测 10:00 那次 TimeTick 里规则被评估但报
+   * "isRuleMatch AND not match:sb=15,17"，卡从未真正下发。
+   * 所以卡面靠 **MOCK_INTENT 直投**取得（只有 X6766 的 atomicbrain 带
+   * .debug.DebugService，LK7k 没有）：payload 的 data 放
+   * suggestion_title/subTitle = "@tpk/strings/title_sat" 这类占位符，
+   * TACS 按当前 locale 解析成三语文案。截图后按 card_box
+   * (639,241,1125,727) 抠成 512。 */
+  satellite_call: [
+    { lang: "zh", label: "中文", src: "./cards/satellite_call_zh.png", alt: "卫星通话卡片（中文）：米白渐变圆角卡，左上两行灰字「无信号区域使用电话和短信。」，下方橙色大字「卫星通信」，右下角白色卫星 + 信号波纹插画" },
+    { lang: "en", label: "English", src: "./cards/satellite_call_en.png", alt: "卫星通话卡片（英文）：米白渐变圆角卡，左上灰字「Make calls and text messages in no-signal areas.」，下方橙色大字「Satellite Communication」，右下角卫星插画" },
+    { lang: "ar", label: "العربية", src: "./cards/satellite_call_ar.png", alt: "卫星通话卡片（阿拉伯语，RTL 靠右）：米白渐变圆角卡，灰字「إجراء مكالمات وإرسال رسائل نصية في مناطق لا توجد بها إشارة.」，橙色大字「الاتصال عبر الأقمار الصناعية」，下方卫星插画" },
   ],
 };
 

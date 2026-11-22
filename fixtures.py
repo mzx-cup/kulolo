@@ -15,7 +15,6 @@ import json
 import re
 import shlex
 import threading
-from pathlib import Path
 
 import runtime_paths
 from phone_ctl import Device
@@ -106,10 +105,6 @@ def get_event(dev: Device, event_id: int) -> dict | None:
                   "_id:title:calendar_id:dtstart:dtend:duration:allDay:rrule",
                   f"_id={int(event_id)}")
     return rows[0] if rows else None
-
-
-def event_exists(dev: Device, event_id: int) -> bool:
-    return get_event(dev, event_id) is not None
 
 
 def event_has_type(dev: Device, event_id: int, ev_value: str) -> bool:
@@ -213,49 +208,3 @@ def update_event(dev: Device, event: dict, title: str, day: dt.date) -> bool:
             and got.get("dtstart") == str(dtstart))
 
 
-def ensure_fixture(dev: Device, ev_value: str, *, title: str, day: dt.date,
-                   seed) -> tuple[dict, bool]:
-    """返回 (event, 是否本次新建 fixture)。
-
-    seed 是首次创建用的回调：它负责走一次原日历 UI 建事件，创建完成后
-    这里会自动查询并登记。之后所有运行都只做 content update。
-    """
-    fx = get(dev, ev_value)
-    if fx:
-        ev = get_event(dev, int(fx["event_id"]))
-        if ev and event_has_type(dev, int(ev["_id"]), ev_value):
-            return ev, False
-        clear(dev, ev_value)
-
-    seed()
-    ev = find_latest(dev, ev_value, title)
-    if not ev:
-        raise RuntimeError("fixture 创建后仍未在 CalendarProvider 中找到事件")
-    register(dev, ev_value, ev)
-    return ev, True
-
-
-# ── 健康检查 ───────────────────────────────────────────────────────
-def health_check(dev: Device) -> dict[str, dict]:
-    """逐项检查已登记 fixture 是否仍然可用。
-
-    返回 {ev_value: {"status": "healthy"|"missing"|"type_lost"|"unregistered",
-                     "event_id": int|None, "title": str}}。
-    """
-    data = _load()
-    per_dev = data.get("devices", {}).get(dev.serial, {}) or {}
-    result: dict[str, dict] = {}
-    for ev_value, fx in sorted(per_dev.items()):
-        eid = fx.get("event_id")
-        title = fx.get("title", "")
-        if eid is None:
-            result[ev_value] = {"status": "unregistered", "event_id": None, "title": title}
-            continue
-        ev = get_event(dev, int(eid))
-        if ev is None:
-            result[ev_value] = {"status": "missing", "event_id": eid, "title": title}
-        elif not event_has_type(dev, int(eid), ev_value):
-            result[ev_value] = {"status": "type_lost", "event_id": eid, "title": title}
-        else:
-            result[ev_value] = {"status": "healthy", "event_id": eid, "title": title}
-    return result

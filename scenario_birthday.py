@@ -293,6 +293,52 @@ def device_date(dev: Device) -> date:
     return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
 
+def _pid_alive(dev: Device, pkg: str) -> bool:
+    """进程是否在运行（pidof 非空）。"""
+    return bool((dev.shell(f"pidof {pkg}") or "").strip())
+
+
+def restart_brain(dev: Device, r: Runner | None = None) -> None:
+    """重启 atomicbrain，清空内存态窗口桶（WindowBucketTracker）。
+
+    根因：brain 内存里的 WindowBucketTracker 记录 lastStateUpdatedAt。之前场景
+    把系统时间拨到未来（如 2026-11-25 23:50），这个内存态时间戳也跟着变到未来。
+    之后再跑场景把时间拨回「过去」（相对该未来值），新产生的 screen_status 事件
+    eventTime 早于 lastStateUpdatedAt，被 WindowBucketTracker 判成
+    `drop out-of-order event` 丢弃 → 窗口桶没有 screen/screenLock 域 →
+    SleepLateMatchHelper 报 `no window data` → 依赖窗口桶的规则（如 wake_alarm_delay
+    的 SleepLate 能力）条件不满足，卡片不出。
+
+    force-stop 后重启 brain 会把内存态窗口桶清零。注意：force-stop 只杀进程、
+    清内存态，**不清持久态**（频控计数、MinTimeInterval 上次触发时间都在 MMKV /
+    SharedPreferences 里），所以对依赖频控的卡（worship / power / boomplay）无副作用。
+    """
+    if r is None:
+        class _NullR:
+            def step(self, *a, **k): pass
+            def ok(self, *a, **k): pass
+        r = _NullR()
+    r.step("重启 atomicbrain 清空内存态窗口桶（防止未来时间戳污染）")
+    dev.shell("am force-stop com.transsion.atomicbrain")
+    time.sleep(1.0)
+    # 拉起重启后的 brain。优先走 DebugService 的 INIT 广播（LK7K 等带调试入口
+    # 的机型会重新初始化规则引擎）；但有的机型（如 X6766 的 atomicbrain 17.00.00.117）
+    # 根本没注册 DebugService（query-services 返回 No services found），广播是空转，
+    # brain 会一直处于已杀状态。所以这里兜底：广播后若 brain 仍未起来，
+    # 改走 PushActivity 把进程拉起来。
+    dev.shell("am broadcast -a brain.intent.action.INIT -n "
+              "com.transsion.atomicbrain/.debug.DebugService")
+    time.sleep(3.0)
+    if not _pid_alive(dev, "com.transsion.atomicbrain"):
+        dev.shell("am start -n com.transsion.atomicbrain/"
+                  "com.transsion.pushui.activity.PushActivity")
+        time.sleep(3.0)
+    if not _pid_alive(dev, "com.transsion.atomicbrain"):
+        r.log("警告：atomicbrain 重启后仍不在运行，可能影响依赖它的卡片触发")
+    else:
+        r.ok("atomicbrain 已重启")
+
+
 class Runner:
     def __init__(self, dev: Device, emit=None, control: dict | None = None,
                  confirm_fn=None, ask_fn=None):
@@ -1373,7 +1419,7 @@ def _to_hm(hour, minute) -> tuple[int, int]:
 
 
 def set_system_datetime(dev: Device, r: Runner, target: date,
-                        hour: int, minute: int) -> str:
+                        hour: int, minute: int, second: int = 0) -> str:
     """关闭自动时间，把系统日期设为 target、时间设为 hour:minute。
 
     优先走极速路径：shell 有 SET_TIME 时直接 `cmd alarm set-time`，约几十毫秒；
@@ -1384,10 +1430,11 @@ def set_system_datetime(dev: Device, r: Runner, target: date,
     :02d 就会抛 ValueError: Unknown format code 'd' for object of type 'str'。
     """
     hour, minute = _to_hm(hour, minute)
-    r.step(f"系统日期改为 {target}、时间 {hour:02d}:{minute:02d}")
+    suffix = f":{int(second):02d}" if second else ""
+    r.step(f"系统日期改为 {target}、时间 {hour:02d}:{minute:02d}{suffix}")
     title = f"{target.year}年{target.month}月{target.day}日"
-    if fast_clock.set_datetime(dev, target, hour, minute, log=r.log):
-        r.ok(f"{title} {hour:02d}:{minute:02d}（极速直设）")
+    if fast_clock.set_datetime(dev, target, hour, minute, log=r.log, second=second):
+        r.ok(f"{title} {hour:02d}:{minute:02d}{suffix}（极速直设）")
         return title
 
     r.log("直设系统时间不可用，回退到设置界面")

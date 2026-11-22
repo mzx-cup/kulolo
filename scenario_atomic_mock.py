@@ -12,7 +12,6 @@ Mock 触发只是让 atomicbrain 直接注入一条事件，等价于系统自�
 """
 from __future__ import annotations
 
-import re
 import time
 
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
@@ -24,16 +23,13 @@ ATOMIC_PACKAGE = "com.transsion.atomicbrain"
 ATOMIC_ACTIVITY = "com.transsion.atomicbrain/.debug.Test"
 ATOMIC_APK = (r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk"
               r"\TransAtomicBrain_full_signed(5).apk")
-# 2026-11-05 实测：53395133 字节，普通 APK，`adb install -r -t -d` → Success，
-# 装完版本 17.10.00.101（versionCode 171000101）。
-# 用这个包而不是旧的 `TransAtomicBrain_full_signed.apk`（53800373 字节 /
-# 17.11.00.104）：旧包的调试页里**没有**「智能路况」那一整块按钮
-# （`btn_mock_smart_traffic` / `btn_reset_smart_traffic_day_count` /
-# `btn_query_smart_traffic_state`），也没法跑智能路况卡的触发。
-ATOMIC_OK_SIZES = (53395133,)
-# 只有带智能路况调试区的版本才够用；装成别的版本（比如 17.11.00.104）
-# 会「看起来装了但按钮全无」，所以要对版本做一次校验。
-ATOMIC_MIN_VERSION_CODE = 171000000
+# 共享盘那个包 2026-11-05 时是 53395133 字节，但这只是**参考值，不当作门槛**：
+# 共享盘上的文件会被重新上传、ROM 每周都在更新，硬编码一个字节数当白名单，
+# 遇到任何一次重新上传就永远报「疑似没传完」。现在它只用于装失败时给提示，
+# 装不装得下去一律交给 adb 自己判断。
+ATOMIC_REF_SIZE = 53395133
+# 「版本够不够」不再由 versionCode 判定 —— 见 ensure_installed() 的说明。
+# 这个常量只留着给日志打印用，不参与任何判断。
 ATOMIC_SMART_TRAFFIC_RID = "com.transsion.atomicbrain:id/btn_mock_smart_traffic"
 
 # kind -> (mock 按钮 resource-id, 按钮文案, 卡片名)
@@ -44,13 +40,6 @@ MOCK_BUTTONS = {
 }
 
 OPEN_TIMEOUT = 20.0
-
-
-def _version_code(dev: Device, package: str) -> int:
-    """读已装包的 versionCode，读不到返回 0。"""
-    out = dev.shell(f"dumpsys package {package} | grep -m1 versionCode")
-    m = re.search(r"versionCode=(\d+)", out)
-    return int(m.group(1)) if m else 0
 
 
 def _install(dev: Device, r: Runner, problem: str | None) -> None:
@@ -65,25 +54,46 @@ def _install(dev: Device, r: Runner, problem: str | None) -> None:
 
 
 def ensure_installed(dev: Device, r: Runner) -> None:
-    """确认装的是**带智能路况调试区**的那个版本，不够就覆盖安装。
+    """确保 atomicbrain 在位**且它的调试页能打开** —— 不比对 versionCode。
 
-    只看「包在不在」是不够的：旧包 17.11.00.104 也装着，但它的调试页里
-    没有 `btn_mock_smart_traffic` 这些按钮，跑到一半才会报
-    「滑了 N 次仍没看到按钮」，很难看出是版本问题。所以这里直接比 versionCode。
+    早先这里比 `versionCode >= ATOMIC_MIN_VERSION_CODE`（171000000），
+    理由是「只有带智能路况调试区的版本才够用」。2026-11-21 复查发现这个理由
+    根本站不住：
+
+      * 三个候选包（设备上装的 17.00.00.113、共享盘 full_signed(5) 17.00.00.113、
+        共享盘 full_signed 17.11.00.104）的 dex 里**都搜不到**
+        `btn_mock_smart_traffic` / `btn_reset_smart_traffic_day_count` /
+        `btn_query_smart_traffic_state` 这三个字符串 —— 它想保护的按钮压根不存在；
+      * 而这个门槛真正会做的事是：设备上装的是 170000113，低于 171000000，
+        于是**每次跑都判定「版本不够」**，去共享盘装那个 50558691 字节的包
+        （`ATOMIC_OK_SIZES` 又期望 53395133 字节，预检再报一次「疑似没传完」）。
+        结果是时间管理三张卡一点就报错，纯粹是门槛自己造出来的假失败。
+
+    现在的策略（用户 2026-11-21 确认）：
+      1. 包在、`am start` 得起来调试页 → 直接用，不看版本号；
+         这样 ROM 每周更新、atomicbrain 跟着换版本，都不会因为「版本号比
+         硬编码值高/低」被拒绝。
+      2. 包不在 → 才尝试从共享盘安装；装失败时把 adb 的原始输出如实回传。
+      3. 真的缺某个按钮时，由用到它的场景在**运行时**报错并说明缺哪个 rid，
+         而不是提前用版本号猜。
     """
-    r.step(f"检查 Mock 测试 App 是否已安装且在可用版本：{ATOMIC_PACKAGE}")
+    r.step(f"检查 Mock 测试 App 是否在位：{ATOMIC_PACKAGE}")
     installed = _app_installed(dev, ATOMIC_PACKAGE)
-    code = _version_code(dev, ATOMIC_PACKAGE) if installed else 0
-    if installed and code >= ATOMIC_MIN_VERSION_CODE:
-        r.ok(f"已安装 versionCode={code}")
+    if installed:
+        # `dumpsys package | grep` 的 stderr 有时会混进 stdout
+        # （"Failed to write while dumping service package: Broken pipe"），
+        # 所以只认带 versionName= 的那一行，别把噪声当版本号打给用户看。
+        ver = ""
+        for line in (dev.shell(
+                f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionName") or "").splitlines():
+            if "versionName=" in line:
+                ver = line.split("versionName=", 1)[1].strip()
+                break
+        r.ok(f"已安装{f' {ver}' if ver else ''}（不校验版本号，就地使用）")
         return
 
-    if installed:
-        r.log(f"已装版本 versionCode={code} 低于所需的 "
-              f"{ATOMIC_MIN_VERSION_CODE}（旧包调试页没有智能路况按钮），覆盖安装")
-
-    r.log(f"从网络共享安装：{ATOMIC_APK}")
-    problem = _zip_broken(ATOMIC_APK, ATOMIC_OK_SIZES)
+    r.log(f"{ATOMIC_PACKAGE} 没装，从网络共享安装：{ATOMIC_APK}")
+    problem = _zip_broken(ATOMIC_APK, None)   # None = 不拿大小白名单当门槛
     if problem:
         r.log(f"预检提示：{problem}")
     _install(dev, r, problem)

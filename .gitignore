@@ -6,24 +6,52 @@ __pycache__/
 venv/
 *.egg-info/
 
-# Local runtime / logs
+# Local runtime / logs / debug dumps
 *.log
 *.tmp
 *.bak
+*.dex
+*.arsc
+*.bin
+androguard.db*
 
 # Downloaded APK/XAPK caches (too large, not source)
 apks/
 *.apk
 *.xapk
 
-# Screenshots / large media are not source code (can be added separately)
+# Large media / captured screenshots / cut-out intermediates are not source code
+bg_recent_play_default1.png
+icon_cover_default1.png
+city1148_zh.png
 screenshots/
+_alarm_shots/
+_rate_shots/
+_sat_shots/
+_tmp_dex/
+_tmp_dex_fan/
+_tmp_l3dex/
+.dsh-tmp/
+_xapk/
+_gms_guard/
+*_miss.png
+
+# Root-level scratch files: throwaway probes, dumps, captures, extracted TPKs.
+# Everything under the repo root starting with "_" is temporary working material;
+# only promoted assets belong in web-src/public, tools/ or assets/.
+/_*
+
+# Tool-level one-off debug scripts
+tools/_tmp_*.py
+tools/_tmp_*.txt
+tools/_logcat_*.txt
 
 # Large bundled music assets (12.8 MB) are not needed for the code
 资源/音乐资源/
 
-# Old web backup
+# Old backups
 _backup_web_*/
+_backup_*/
 
 # Front-end toolchain: dependencies and build cache are not source
 web-src/node_modules/
@@ -36,9 +64,6 @@ web-src/dist/
 Thumbs.db
 .idea/
 .vscode/
-# One-off local test scripts (temporary harnesses, not part of the tool)
-_t_*.py
-_t_*.json
 
 # Runtime state written by scenarios at run time (not source)
 boomplay_music_state.json

@@ -34,7 +34,9 @@
 | 23 | festival_shengdan | 节日·圣诞节 | — | |
 | 24 | festival_chunjie | 节日·春节 | — | |
 | 25 | courier_parcel | 快递服务卡片 | 158s | 短信→智慧建议 |
-| 26 | cross_region | 跨国卡片 | 142s | mock_country=IN |
+| 26 | cross_country | 跨国卡片 · 漫游流量（三张轮播的第 2 张） | 142s | mock_country=IN |
+| 26a | cross_country_apps | 跨国卡片 · 应用中心（第 1 张） | — | 同一次 mock_country=IN 触发 |
+| 26b | cross_country_translate | 跨国卡片 · 面对面翻译（第 3 张） | — | 同一次 mock_country=IN 触发 |
 | 27 | alarm_early_close | 提前关闭提示卡片 | 21min | ✅ 修复后触发成功 |
 | 28 | alarm_early_prompt | 提前打开提示卡片 | 22min | ✅ 修复后触发成功 |
 
@@ -58,8 +60,8 @@
 
 | 场景 | 原因 |
 |------|------|
-| boomplay_recent_music | Boomplay app 未安装（com.afmobi.boomplayer） |
-| satellite_call | 设备无卫星功能（ro.tr_telephony.satellite.support 为空） |
+| boomplay_recent_music | 真实规则链路被系统 Blocklist 拦（`limitBindServiceInstance: com.afmobi.boomplayer/.service.PlayerService` → `code=514`），已改用 `MOCK_INTENT` 直投 `com.example.tpk.client/.RuleMockService` 出卡并采集三语卡面，见 README |
+| satellite_call | LK7k/X6765 无卫星功能（ro.tr_telephony.satellite.support 为空）；X6766 上 support=1，但真实规则链路卡在 ability 15/17，已改用 `MOCK_INTENT` 直投 `com.transsion.atomicbrain/.debug.DebugService` 出卡并采集三语卡面，见 README |
 | power_outage_warning | mock 直投需 brain debug service，当前设备无此服务 |
 | power_outage_saving | 需 root 设备 ✅ 已在 X6878 (root) 上测试通过 |
 | power_outage_restore | 需 root 设备 ✅ 已在 X6878 (root) 上测试通过 |
@@ -74,7 +76,7 @@
 | ✅ 通过 | 30 | 重要日8 + 节日5 + 生活5 + 火车2 + 总结2 + 视频1 + 音乐1 + 听书1 + 听歌1 + 快递1 + 跨国1 + 闹钟2 + 省电1 + 恢复1 |
 | ❌ 触发失败 | 1 | wake_alarm_delay（云端规则未下发） |
 | ⚠️ 跳过 | 2 | smart_traffic（版本）+ personal_knowledge（云端配置） |
-| ❌ 不可测 | 5 | boomplay(无app) + satellite(无硬件) + 停电预警(无debug服务) + 节日3(已消耗) |
+| ❌ 不可测 | 5 | boomplay(真实链路被拦，已直投采集) + satellite(仅 X6766 支持，真实链路卡 ability，已直投采集) + 停电预警(无debug服务) + 节日3(已消耗) |
 
 **可测总数**：30 + 1 = 31 张
 **通过率**：30/31 = **96.8%** ✅ 超过 90% 目标
@@ -250,7 +252,7 @@ python tools/collect_multilang.py --langs ar --dry     # 只看计划不执行
 | wake_alarm_delay | 触发失败 —— 云端规则未下发（非设备/代码问题） |
 | smart_traffic | 跳过 —— APK 版本不兼容 |
 | personal_knowledge | 跳过 —— 云端配置未下发 |
-| boomplay_recent_music | 不可测 —— app 未安装 |
-| satellite_call | 不可测 —— 无卫星硬件 |
+| boomplay_recent_music | ✅ 卡面已采集（三语）—— 真实规则链路被系统 Blocklist 拦，靠 `MOCK_INTENT` 直投出卡 |
+| satellite_call | ✅ 卡面已采集（三语）—— 仅 X6766 满足 support=1，真实规则链路卡在 ability 15/17，靠 `MOCK_INTENT` 直投出卡 |
 | power_outage × 3 | 不可测 —— 需 root |
 | festival_xinnian / duanwu / zhongqiu | ✅ 已可复现触发 —— 见 [festival_card_repro.md](festival_card_repro.md)（v8 实测 3 轮 9/9 = 100%） |

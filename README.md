@@ -89,8 +89,10 @@ Vite 需要 esbuild 起子进程，若在某些受限环境里报 `spawn EPERM`�
 
 **起床闹钟延迟卡片**（wake_alarm_delay · 时间管理）
 
-1. 刷机后首次：系统时间调到周三 22:00，保持亮屏 10 分钟，生成正常使用/窗口数据
-   （参数「刷机预热」，保持 ≥10 分钟——这是唯一验证出卡的配置，不要设 0）
+1. 预热（参数「刷机预热」）**默认 0 = 跳过**：日常已用过的设备不需要再刷机预热，
+   23:33 窗口内做一次息屏/亮屏/解锁转换就够（LK7k 实测 **3/3 = 100%**，每轮省 10 分钟）。
+   只有刷机后首次才需要「系统时间调到周三 22:00、保持亮屏 10 分钟」生成使用/窗口数据
+   —— 把参数改成 10~30 分钟即回到 QA 原配方（10/10）
 2. 通过系统 `SET_ALARM` intent 直接创建并启用每天 04:01 的闹钟（不打开时钟 App）
 3. 系统时间调到周三 23:33，先**做一次息屏/亮屏/解锁转换**（产生 screen_status
    感知记录），再**保持解锁亮屏活跃**（每 20 秒唤醒防息屏）到 23:40:30
@@ -103,6 +105,10 @@ Vite 需要 esbuild 起子进程，若在某些受限环境里报 `spawn EPERM`�
 
 > 闹钟会留在手机里，如不再需要请在时钟 App 里关闭；反复测试可能累积同一时间的
 > 闹钟，请定期清理。
+
+**预热 0 分钟（新默认值）实测（LK7k，2026-11-22）**：连跑 3 轮 **3/3 = 100%**，
+> 每轮约 8.5 分钟（含 450s 活跃保持），三张卡都确认在桌面命中、无重试。与预热 10 分钟
+> 的 10/10 等效 —— 预热只是「刷机后首次」建窗口数据用，日常设备可以省掉。
 
 **真实链路触发成功率实测（X6766，2026-11）**：新日期 **10/10 = 100%**，达成
 > 90% 目标。完整配方（mode c）批量验证：12 次真实触发 10 次出卡；2 次未出卡
@@ -366,15 +372,111 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 3. 确认 `settings get global os_island_play_card_switch` 为 **1**（玩机技巧卡片开关）
 4. `pm clear com.transsion.atomicbrain` 清理原子化模拟器
 5. 先把系统时间设到 **09:58**，再断开 Wi-Fi / 数据 6 秒并重新连接
-6. 把日期推到 **+3 天**、时间设为 **09:59**，保证从网络重连到 10:00 是 **>72h**
+6. 把日期推到 **+3 天**、时间设为 **09:59:30**（不是 09:59:00，见下方「卡在
+   ability 15 / 17」），保证从网络重连到 10:00 是 **>72h**
 7. 回桌面保持亮屏，等待 **10:00** 正常触发
 8. 桌面/锁屏出现卫星通话智慧建议卡片 → 截图确认
 
-> 实机结论：X6766 上 support=1、satellite_mode_enabled=1、
-> os_island_play_card_switch 原为 0 已置 1；清理 + 09:58 重连 + 日期 +3 天 +
-> 10:00 后，桌面智慧建议仍显示「17 XOS」/「早上好·新闻晨报」，锁屏和通知栏
-> 也没有卫星通话卡片。该卡片是桌面智慧建议，不是「玩机技巧」App 里的内容。
-> X6765 的 support 为空，不满足条件 1。
+> 只有 X6766 能做这张卡：`ro.tr_telephony.satellite.support` 只有它是 `1`，
+> LK7k（1647125633004405）与 X6765 都是空串。
+
+### 真实规则链路出不了卡：卡在 ability 15 / 17
+
+规则来自 `com.transsion.atomicbrain` 的 `assets/rule/SKILL_SATELLITE_CALL.json`
+（`ruleId=10003`，`intent_id=transsion.intent.aitips.AITIPS_SKILL`，
+`intent_sub_type=SATELLITE_CALL`）：
+
+```json
+{"active_abilities":[2],"abilities":[2,15,17,21,29,43],"logic_type":"AND","conflict_policy":"DROP",
+ "rule_constraints":[
+  {"ability":2,"description":"time ability","values":["10_00"]},
+  {"ability":15,"description":"max count ability","values":["3"]},
+  {"ability":17,"description":"net connect time ability","logic":"BIGGER","values":["3"]},
+  {"ability":21,"description":"7 day min interval after last show","logic":"SMALLER","values":["7"],"extra":{"type":"DAY"}},
+  {"ability":29,"description":"contry area ability","logic":"NOT_CONTAIN","values":["PK","TH","BD","ID","EG"]},
+  {"ability":43,"description":"thirty day max count ability","values":["2"]}]}
+```
+
+六个 ability 是 **AND**，其中 ability 2 要求时间**正好落在 10:00 那一格**。
+场景原来把时间精确设到 `09:59:00`，`cmd alarm set-time` 的跳变会把 10:00 这一次
+`TimeTick` 吃掉，规则根本不会被评估。**要喂到 TimeTick 必须设到整分后 20~40 秒**
+（如 `09:59:30`）再等它自然走到 10:00。
+
+按这个手法复测（X6766，2027-03-29 09:58 重连 → 09:59:30 → 2027-04-01 10:00），
+规则**确实被评估了**（`scenario_satellite.run()` 改完直接真机跑通这一段）：
+
+```
+2027-04-01 10:00:00.524 I/TAB.TimeTickDataProvider: dispatch event data, event type: TimeTickEvent
+2027-04-01 10:00:00.527 I/TAB.BrainEventManager: TimeTickEvent: currentTime=10_00
+2027-04-01 10:00:00.533 I/TAB.RuleSetting: isRuleSkip:ruleId=10003 key=atomic_switch_item_play_skill value=1
+2027-04-01 10:00:00.534 I/TAB.MaxCountAbility: isAbilityMatch:value=3 count=0
+2027-04-01 10:00:00.535 I/TAB.NetConnectedTimeAbility: isAbilityMatch:values=[3]
+2027-04-01 10:00:00.536 I/TAB.RuleManager: isRuleMatch AND not match:sb=15,17, ruleId=10003
+```
+
+ability 2（time `10_00`）、21、29、43 都过，**只卡在 15 与 17**：
+
+- **ability 15 `MaxCountAbility`**：`value=3 count=0` —— 要求「这张卡已经展示过
+  **正好 3 次**」，本机是 0 次。这是个自指的计数器，没有前 3 次就永远到不了 3。
+- **ability 17 `NetConnectedTimeAbility`**：要求联网时长 `BIGGER 3` 天，脚本
+  只能伪造系统时间、伪造不了系统的联网时长账本。
+
+两条都是硬性环境条件，脚本造不出来 —— 所以真实链路**从来没有下发过这张卡**。
+卡面因此只能靠直投 render data 采集（下一节）。
+
+### 直投 render data 出卡（卡面就是这么拿的）
+
+X6766 的 atomicbrain 带调试服务，可以绕开规则引擎直接灌渲染数据：
+
+```bash
+am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
+  -a brain.intent.action.DISPATCH_EVENT \
+  --es action_type mock_json --es data_type MOCK_INTENT \
+  --es request_id sat<ts> --es json_data <base64> --ez json_b64 true
+```
+
+载荷（`json_data` 解 base64 后）：
+
+```json
+{"intentId":"transsion.intent.aitips.AITIPS_SKILL","intentTimestamp":<ms>,"code":0,
+ "serviceInstanceId":"transsion.intent.aitips.AITIPS_SKILL",
+ "businessData":{"data":{"intentID":"transsion.intent.aitips.AITIPS_SKILL",
+   "suggestion_title":"@tpk/strings/title_sat",
+   "suggestion_subTitle":"@tpk/strings/sub_title_sat",
+   "image_suggestion_icon":"@tpk_res/images.icon_sat",
+   "image_suggestion_bg":"@tpk_res/images.bg_base",
+   "suggestion_bgColor":"#FFFFFF"}},
+ "dataVersion":1,"intentParams":{}}
+```
+
+关键点：**`suggestion_title` 填 TPK 占位符而不是写死文案**，TACS 会按当前
+locale 去 `com.transsion.atomicbrain.aitips.skill.tpk` 的 `i18n/*.json` 里解析，
+所以一条命令就能拿到三语卡面（切 `cmd locale set-device-locale` 再投即可）。
+
+命中日志：
+
+```
+TACS-ServiceDispatchManager: handleTpkIntent: return isVerify=0,
+  availableIntentInfo={AITIPS_SKILL, 00003, 0, ...}
+TACS-DynamicManager: withoutBuddy: {AITIPS_SKILL, S:00003, 0, suggestions_launcher, 2*2,
+  transsion.intent.aitips.AITIPS_SKILL, P:150000.0, 0}
+```
+
+回桌面后小部件区文本就是 `['无信号区域使用电话和短信。', '卫星通信', '操作按钮']`，
+按 `card_box (639,241,1125,727)` 抠成 512 就是前端那张卡面。
+
+> **LK7k 上这条路走不通**：`cmd package query-services --brief -a brain.intent.action.DISPATCH_EVENT`
+> 返回 `No services found`，没有 `.debug.DebugService`。
+
+### 卡面
+
+三张已在 `web-src/public/cards`，米白渐变圆角卡 + 右下角小卫星插画：
+
+| 语言 | 文件 | 字节 | 副标题 → 标题 |
+| --- | --- | --- | --- |
+| 中文 | `satellite_call_zh.png` | 176722 | 无信号区域使用电话和短信。 → **卫星通信** |
+| English | `satellite_call_en.png` | 217869 | Make calls and text messages in no-signal areas. → **Satellite Communication** |
+| العربية | `satellite_call_ar.png` | 207633 | إجراء مكالمات وإرسال رسائل نصية في مناطق لا توجد بها إشارة. → **الاتصال عبر الأقمار الصناعية** |
 
 **体验报告卡片**（monthly_summary / yearly_summary · 体验报告卡片）
 
@@ -382,16 +484,42 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 2. 年度总结：目标时间 = **当年 12 月 25 日 08:59**
 3. 极速直设系统时间 → **息屏 60 秒** → 上滑解锁 → 等待 **90 秒**让卡片渲染 → 截图确认
 
-**跨国 / 跨城卡片**（cross_region · 位置感知卡片）
+**跨国 / 跨城卡片**（位置感知卡片 · 一张卡一个场景）
 
-`method` 可选四种：
+> 这些卡以前挤在**一个** `cross_region` 里用 `method` 下拉切。但前端卡片库按
+> **场景 id** 查卡面（`web-src/src/actions/cards.ts` 的 `artFor` → `cardLangArts`），
+> 一个场景只能挂一张卡的图 —— 多张卡共用一个 id，其余的就永远显示不出卡面。
+> 所以按 `festival_*` 的做法拆成多个场景（共用 `scenario_cross_region` 模块，
+> 用 `hidden` 把 `method` 焊死），剩下 `cross_region` 只留真实定位链路。
 
-| method | 做法 | 结果 |
-|---|---|---|
-| `mock_country` | 直接发 LocationEvent，`json_data={"country_code":"IN","city_code":""}` | 跨国卡片 |
-| `mock_city_1148` | 同上，`city_code="1148"` | 跨城卡片 · 德里 |
-| `mock_city_1057` | 同上，`city_code="1057"` | 跨城卡片 · 新德里 |
-| `location` | 真实改定位：上海 (31.230416,121.473701) 亮屏 `wait_min` 分钟 → 新德里 (28.6139,77.209) 亮屏 `wait_min` 分钟 → 上滑回桌面 | 跨国 / 跨城卡片 |
+**跨国卡是「一次触发、三张轮播」**：下发一次 `country_code=IN`、`city_code` 留空的
+LocationEvent 后，桌面智慧建议槽会同时下发三张卡，纵向 swipe 逐屏翻就能依次看到。
+三张卡各有一个场景 id、各挂自己那张卡面：
+
+| 场景 id | 做法 | 出的卡 | 语言 |
+|---|---|---|---|
+| `cross_country_apps` | 发 LocationEvent，`country_code=IN`、`city_code` 留空 | 跨国 · 应用中心（**第 1 张**，`AITIPS_COUNTRY_APPS`，P=750100；卡上大字是 `Local Apps` / `App Center`，两张变体会交替出现） | 中 |
+| `cross_country` | 同上 | 跨国 · 漫游流量（**第 2 张**，`CROSS_BORDER_DATA_TRAFFIC`，P=750050） | 中 · 阿 |
+| `cross_country_translate` | 同上 | 跨国 · 面对面翻译（**第 3 张**，`AITIPS_COUNTRY_TRANSLATE`，P=750000） | 中 |
+| `cross_city_delhi` | 同上，`city_code="1148"` | 跨城 · 德里 | 中 · 英 · 阿 |
+| `cross_city_newdelhi` | 同上，`city_code="1057"` | 跨城 · 新德里 | 中 · 英 · 阿 |
+| `cross_region` | 真实改定位：上海 (31.230416,121.473701) 亮屏 `wait_min` 分钟 → 新德里 (28.6139,77.209) 亮屏 `wait_min` 分钟 → 上滑回桌面 | 上面几张任意一张 | 跟随系统 |
+
+> 三张卡的优先级：`CITY_INTRO` 750400 > `CITY_ATTRACTIONS` 750300 >
+> `CITY_FOOD_INTRO` 750200 > `COUNTRY_APPS` 750100 > `CROSS_BORDER` 750050 >
+> `COUNTRY_TRANSLATE` 750000。所以投 `city_code=1148/1057` 时，城际卡会盖在跨国卡前面
+> —— 想看跨国三张就别带 city_code。
+>
+> 翻轮播只能用**纵向** swipe（`input swipe 790 600 790 300 400`，落在小部件
+> 571-1005 × 220-654 内）；横向 swipe 会直接翻 launcher 页面。
+
+`cross_country`（漫游流量）**没有英文版**：`en-US` 下 `CROSS_BORDER_DATA_TRAFFIC` 这条
+intent 被 TACS 的 intentDefinition 白名单过滤（213 条白名单里没有它），改日期、改时段、
+换区域（US / GB / AE / SG）、重启都试过，出不来。应用中心 / 面对面翻译这两张卡面目前
+也**只有中文**素材（阿语、英语版同一次触发同样会轮播到，但没单独取证抠图）。
+
+也可以直接命令行跑（绕过后端）：`python scenario_cross_region.py --method mock_city_1148`，
+`--method` 仍认原来的四个值。
 
 - 发事件用 `am start-foreground-service -n <组件> -a core.intent.action.DISPATCH_EVENT`，
   组件由 `cmd package query-services --brief` 查出（XOS 17 的分块输出也认）
@@ -541,7 +669,33 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 
 **停电省电提醒卡片**（power_outage_saving · 停电建议）
 
-> 同样需要 **root 版设备**（要 `setprop persist.*`、`pm clear`、`dumpsys battery`）。
+> **主路 `mode=mock`（默认）：直投 TPK 64379 的 `pages/index_v2.json`，不需要 root。**
+
+省电卡不是独立 TPK —— 它就是**停电预警那张 TPK 64379 换到另一个 page**。TPK 包里一共
+三个 page：
+
+| page | 卡片 |
+|---|---|
+| `pages/index.json` | 停电预警（`tvDate` / `tvTimeRange` / `tvSubtitle`） |
+| `pages/index_v2.json` | **省电建议**（`tvDescription` / `tvPowerSave`） |
+| `pages/index_v3.json` | **电力恢复时间**（`tvTimeRange` / `tvSubtitle` / `tvSource`） |
+
+换页靠载荷**顶层**的 `cardData.pageId`，`card_inject.build_payload()` 的第四个参数就是它：
+
+```python
+ci.inject(dev, r, ci.INTENT_OUTAGE,
+          {"tvTitle": "省电建议",
+           "tvDescription": "当前所在区域处于停电，建议您及时开启省电模式以保障日常使用。",
+           "tvPowerSave": "开启省电模式"},
+          page_id="index_v2.json")
+```
+
+这条路绕开「root + 联网查 KPLC 公告 + 改时区 + mock 电量」四重依赖，几秒出卡。
+`mode=auto` 先直投、失败才退真实链路；`mode=real` 才是下面的老流程。
+
+#### 真实链路（mode=real / auto 的后半段）
+
+> 需要 **root 版设备**（要 `setprop persist.*`、`pm clear`、`dumpsys battery`）。
 
 规则 64380（`AITIPS_Power_outage_saving`，与预警卡共用 intent，靠
 `businessData.tvData.tvTitle` 区分）：
@@ -573,6 +727,21 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 
 **停电恢复卡片**（power_outage_restore · 停电建议）
 
+> **主路 `mode=mock`（默认）：直投 TPK 64379 的 `pages/index_v3.json`，不需要 root。**
+
+```python
+ci.inject(dev, r, ci.INTENT_OUTAGE,
+          {"tvTitle": "电力恢复时间", "tvTimeRange": "17:00",
+           "tvSubtitle": "请耐心等候", "tvSource": "基于KPLC官方渠道"},
+          page_id="index_v3.json")
+```
+
+**英文标题必须用 `Power restoration`**，不能用 `Power restored` —— 后者在真机上会被
+TPK 标题行截断成 `Power restore…`，`RESTORE_HINTS_EN` 里的词就匹配不上了（实测英文
+第一次失败就是这个原因）。中文与阿语照抄 TPK page 的 data 块即可。
+
+#### 真实链路（mode=real / auto 的后半段）
+
 规则 64381（`AITIPS_Power_outage_restoration`）：
 
 | ability | 条件 | 含义 |
@@ -599,15 +768,29 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
    输入框必然点错（实测把日期写进了 area）。
 2. **`dumpsys battery set` 是持久的**，只有 `dumpsys battery reset` 能还原。跑完必须 reset。
 
-判定出卡：先看桌面控件树里的卡片文案（中 `省电建议` / `电力恢复时间`、英 `Save Power` /
-`Power Restoration`、阿 `توفير الطاقة` / `استعادة الطاقة`）；第一屏被别的卡占位时退一步查
-`logcat -d -s TpkServiceCardProvider:D` 里带 `tvTitle` 且含对应语言关键词的行。
-**注意日志会截断长标题**（阿拉伯语 `توفير الطاقة` 打成 `توفير ال***`），所以 logcat 侧要用
-短词（`توفير` / `استعادة`）而不是完整标题。
+#### 判定出卡（两路通用）
 
-三种语言实测（X6765 root 版，每轮 17~18 步 `ok: true`）：
-中文 `省电建议` / `电力恢复时间`、英语 `Save Power` / `Power Restoration`、
-阿拉伯语 `توفير الطاقة` / `استعادة الطاقة`，全部在第 0 秒就从控件树命中。
+直投路径下**优先看桌面控件树里的卡片标题**：中 `省电建议` / `电力恢复时间`、
+英 `Power saving` / `Power restoration`、阿 `توفير الطاقة` / `استعادة الكهرباء`。
+第一屏被别的卡占位时退一步查 `logcat -d -s TpkServiceCardProvider:D` 里带 `tvTitle`
+且含对应语言关键词的行。**注意日志会截断长标题**（阿拉伯语 `توفير الطاقة` 打成
+`توفير ال***`），所以 logcat 侧要用短词（`توفير` / `استعادة`）而不是完整标题。
+
+`ACSDK-W-Cs2*264379: checkDestroyJob:SUGGESTION_LAUNCHER=hide, checkCount=1` **不代表失败**，
+只是卡片被轮播隐藏，继续滑小部件仍能翻到。
+
+三种语言实测（X6766 非 root 版，`mode=mock` 各一轮）：
+
+| 语言 | 省电卡 | 恢复卡 | 命中屏 | 耗时 |
+|---|---|---|---|---|
+| 中文 | `省电建议` | `电力恢复时间` | 省电第 1 屏 / 恢复第 1~2 屏 | ~30 秒 |
+| 英文 | `Power saving` | `Power restoration` | 第 1 屏 | ~30 秒 |
+| 阿语 | `توفير الطاقة` | `استعادة الكهرباء` | 第 1 屏 | ~30 秒 |
+
+素材 `web-src/public/cards/power_outage_saving_{zh,en,ar}.png` 与
+`power_outage_restore_{zh,en,ar}.png` 是**这一版 TPK 的实拍**（旧素材上英文还是
+`Save Power` / `Battery Saver`，已经对不上，本轮重采过）。
+
 
 **快递服务卡片**（courier_parcel · 出行&快递服务）
 
@@ -727,6 +910,501 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 > 「取件码」三个字抽的，而是识别 `code is 3375` 这类英文验证码模式后把数字渲染成
 > 「取件码」。目前只有英文 Kilimall 模板验证通过，所以 `DEFAULT_BODY` 固定用它。
 
+**航班出行卡片**（flight_reminder · 出行&快递服务）
+
+> **真实短信链路在非 FANS 版 ROM 上必然不出卡 —— 这不是配置问题，是代码里的一道硬门槛。**
+> 详见下方「为什么必须 FANS ROM」。所以默认走 mock 直投，三语言都能出卡。
+
+#### 直投主路（`mode=mock`，默认，不需要 FANS ROM）
+
+`scenario_flight.py` 的 `run(..., mode="mock")` 三步：
+
+1. `pm clear com.transsion.launcher3` + `pm clear com.transsion.atomicbrain`
+   —— 这张卡的 `mPriority=590000`，默认排在轮播第 2、3 位，不清就滑不到第一屏
+2. 把带完整渲染字段的 `MockIntentEvent` 投给
+   `com.transsion.atomicbrain/.debug.DebugService`，TACS 按 `serviceId=65376`
+   从 APK 预置目录（`assets/prebuild_tpk/com.transsion.atomicbrain.aitips.flightreminder.tpk`）
+   加载 TPK 渲染成卡，日志 `loadTPK: dir=.../files/tpk/65376`
+3. 回桌面竖向滑轮播找卡，命中即截图
+
+TPK 65376 的 11 个渲染字段（**必须放在 `businessData.data` 里**，放 `cardData` 无效）：
+
+| 字段 | 含义 | 中文示例 |
+|---|---|---|
+| `tvFlightNo` | 航班号 | `MU9191` |
+| `tvFromCityName` / `tvFromTerminal` | 出发城市 / 航站楼 | `上海虹桥` / `T2` |
+| `tvToCityName` / `tvToTerminal` | 到达城市 / 航站楼 | `北京首都` / `T2` |
+| `tvDepartsTime` / `tvArrivesTime` | 起飞 / 到达时间 | `15:00` / `17:25` |
+| `tvCheckIn` | 值机提示（右上角） | `办理值机` |
+| `tvSeparator` | 箭头 | `→` |
+| `checkInVisibility` / `separatorVisibility` | 上面两项是否显示 | `visible` / `visible` |
+
+命令模板与快递卡完全相同，只换 intent 与字段：
+
+```
+am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
+  -a brain.intent.action.DISPATCH_EVENT \
+  --es action_type mock_json --es data_type MOCK_INTENT \
+  --es request_id <任意> --es json_data <BASE64> --ez json_b64 true
+```
+
+四个必踩的坑（与快递卡同一套）：
+1. **只能 `am start-service`**，不能 `start-foreground-service` —— DebugService 不调
+   `startForeground()`，5 秒后抛 `ForegroundServiceDidNotStartInTimeException` 并弹
+   「Application Error」抢焦点。
+2. **JSON 必须 base64，开关是 `--ez json_b64 true`（布尔）**。明文 JSON 经
+   PowerShell→adb→设备 sh 三层解析会被吃掉引号，报 `JSONException: Unterminated object`；
+   写成 `--es json_b64` 则 `Bundle.getBoolean("json_b64")` 取到 false，不解码。
+3. **`pm clear` 完立刻投会失败**：`Error: app is in background uid UidRecord{... bg:+453ms ...}`。
+   `card_inject.inject()` 内置了 4 次重试（等 2 秒 + `monkey` 唤醒包）。
+4. **`pm clear launcher3` 后焦点常被通知栏抢走**（`mCurrentFocus=Window{... NotificationShade}`），
+   这时怎么滑都滑不到卡。`card_inject.wait_card()` 每轮先确认焦点在 launcher，
+   不在就用 `KEYCODE_WAKEUP` → 上滑 → `KEYCODE_MENU` → `cmd statusbar collapse` → `KEYCODE_HOME` 拉回来。
+
+三语言实测（X6766 full 包，每轮 4~5 步 `ok: true`）：
+中文 `MU9191 → 办理值机` / `上海虹桥 T2` / `15:00` / `北京首都 T2` / `17:25`；
+英语 `MU9191 → Check in` / `Shanghai Hongqiao T2` / `Beijing Capital T2`；
+阿拉伯语 `MU9191 ← تسجيل الوصول`（**RTL 下箭头反向**）/ `شنغهاي هونغتشياو T2` / `بكين العاصمة T2`。
+分别在第 3、2、4 屏命中。
+
+判定出卡：桌面智慧建议出现 `办理值机`（英 `Check in`，阿 `تسجيل الوصول`）或航班号。
+**卡片本体真实像素边界 `(639,238)-(1125,724)`**（1208x2644，即 486x486），
+`uiautomator` 给的范围只框住文字，裁图会切掉图标和背景。
+
+#### 真实链路（`mode=sms` / `mode=auto` 的前半段）
+
+用户的原始口径：**起飞时间往前推 24 小时（或 6 小时），把设备时间调到那一刻的前一分钟，
+息屏 1 分钟跨过整点，再亮屏上滑解锁**，然后用 sms-mock 技能写一条航班短信进收件箱。
+
+`scenario_flight.py` 的 `_run_real()` 完整实现这条流程：
+
+1. 清空收件箱（**出行卡要求收件箱里只有一条短信**；改签 / 退款 / 延误卡不受此限）
+2. `set_system_datetime(起飞前 N 小时前 1 分钟)`
+3. `appops set com.android.shell WRITE_SMS allow`
+4. 调技能脚本发短信：
+   ```
+   powershell.exe -NoProfile -ExecutionPolicy Bypass `
+     -File D:\Users\admin\.dsh\skills\sms-mock\scripts\send-sms.ps1 `
+     -Body "<航班短信>" -Sender 95530 -Serial <设备SN> -SkipRoot
+   ```
+   （技能脚本自己会 `adb root` 并 throw，非 root 设备必须 `-SkipRoot`；正文里不能有单引号）
+5. 息屏 `off_sec`（默认 70 秒）跨过那个整点
+6. `KEYCODE_WAKEUP` → 上滑解锁 → 回桌面 → 盯 12 秒找卡
+
+> **为什么必须 FANS ROM**（2026-11-21 字节码级定位）
+>
+> `rule/engine/flight/FlightManager.isEnabled()`（`classes6.dex` @ `code_off=106648`）：
+> ```
+> [0] field FeedbackUtils.IS_FANS_ROM      # 静态字段
+> [2] if-eqz -> 18                          # false 直接返回 0
+> [8] const-string "transsion.intent.aitips.AITIPS_Flight_Reminder"
+> [10] RuleManager.shouldSkipByIntentList
+> [14] if-nez -> 18
+> [16] const/4 v0, #1                       # return true
+> [18] const/4 v0, #0
+> ```
+> 即 `isEnabled() = IS_FANS_ROM && !shouldSkipByIntentList(...)`。
+> 而 `IS_FANS_ROM` 在 `FeedbackUtils.<clinit>`（`classes12.dex` @ `code_off=161396`）里定义为
+> ```
+> "1".equals(SystemProperties.get("persist.sys.fans.support", "0"))
+> ```
+> `onSmsExtract` / `onChange` / `onRefund` 三者的字节码形状完全一样：
+> ```
+> [5]  invoke FlightManager.isEnabled
+> [9]  if-eqz -> 14      # 不满足直接 return-void
+> [11] invoke data/flight/FlightManager.onXxx
+> ```
+> **非 fans 版 ROM 时它一声不响地 return，连一行日志都不打** —— 这就是「短信提取全绿、
+> 然后什么也没发生」的确切原因。`logcat` 里只能看到
+> `SmsRegexExtractManager: ... scene=flight extractOk=true` 之后就没有下文。
+>
+> 装 full 包（`adb install -r -d TransAtomicBrain_full_signed(5).apk`）只解决
+> `debug.DebugService` 直投能力，**解决不了这道属性门槛**：属性是 ROM 层
+> `persist.sys.fans.support`，非 root 下 `setprop` 会被 property_contexts 拒绝
+> （`Failed to set property 'persist.sys.fans.support' to '1'`）。
+>
+> `main.py` 已有 `_device_fans()` 检测（`main.py:1786`，10 秒缓存），场景启动时会先读它，
+> 非 fans 版就在日志里解释一句再转直投。
+
+`mode=auto`（默认）先走真实链路，没出卡再自动降级直投；
+`mode=sms` 只走真实链路（在非 fans 机上会失败，用于验证门槛是否存在）。
+
+> **别把「日志说已派发」当成出卡**。`card_inject.wait_card()` 在桌面没滑到卡、
+> 但 logcat 里有 `handleTpkIntent` 时会返回一句
+> `已派发到智慧建议轮播（未在轮播第一屏）` 且 **`box=None`**。场景里必须用
+> `found is not None and box is not None` 才算真的出卡 —— 之前漏了这个判断，
+> 让一次没出卡的运行误报成了 `path='sms'` 成功。
+> 另外 `tacs_tail()` 必须 `grep -v adbd`：adbd 会把执行过的 shell 命令行写进日志，
+> 那条命令行本身就带着 `handleTpkIntent|loadTPK`，不过滤就会命中自己造成误报。
+
+## 航空三张附属卡（易安检 / 行李转盘 / 接驳建议）
+
+航班卡片周围其实还有三张同族卡，都挂在「出行&快递服务」分组下、都是 2×2 的 TPK 卡：
+
+| 场景 id | 卡片 | intentId | serviceId | 预置规则 |
+|---|---|---|---|---|
+| `airport_security` | 易安检预约 | `transsion.intent.aitips.AITIPS_Airport_Security` | `01468` | 10099（需装支付宝） |
+| `baggage_carousel` | 行李转盘 | `transsion.intent.aitips.AITIPS_Baggage_Carousel` | `22568` | **无** |
+| `transfer_ride` | 接驳建议 | `transsion.intent.aitips.AITIPS_Transfer_Ride` | `40503` | 10100（航班抵达后发） |
+
+三个模块共用 `scenario_aviation_common.py` 的骨架（`run_card` / `run_generic` /
+`reset_tpk_registry`），只有 intent id、serviceId、三语文案、识别关键词四样不同。
+
+### 第一次直投报 `filter by service not found` 怎么办
+
+这是**最常见**的拦路石，而且和卡片本身没关系。日志长这样：
+
+```
+TACS-ServiceDispatchManager: handleCreateOrUpdateIntent: intentId=...AITIPS_Airport_Security, tpkConfig=null
+TACS-ServiceDispatchManager: handleCreateOrUpdateIntent: intentId=...AITIPS_Airport_Security, widgetService=null
+TACS-ServiceDispatchManager: handleCreateOrUpdateIntent: filter by service not found, intentId=...AITIPS_Airport_Security
+```
+
+原因：TACS 宿主 `com.transsion.atomiccore` 的本地 Room 库里只登记了 **133** 条 TPK，
+而 APK 的 `assets/prebuild_tpk` 有 **156** 条 —— 缺的那 23 条正好包含这三张卡
+（还有 `75932` FLIGHT_VARIFLIGHT、`32792` TRAIN_VARIFLIGHT、`49171` Train_Reminder_China
+等）。**TPK 文件本身都在 APK 里，只是运行时没登记。**
+
+解法（`scenario_aviation_common.reset_tpk_registry` 已封装）：
+
+```bash
+adb -t <tid> shell "pm clear com.transsion.atomiccore"
+# 之后 atomiccore 会自动跑 AssetsTpkDownloader.prebuildTpkToDownloadInfo 重新导入：
+#   updateIntentDefinitionFromAssets done. newVersion=20261111001100, newList.size=200
+# 清单一恢复 156 条，7 张卡全部可投。
+```
+
+注意 `card_inject.clear_atomic()` 只清 `com.transsion.launcher3` 与
+`com.transsion.atomicbrain`，**不清 atomiccore**，所以这一步要单独做。
+`run_card()` 里已经写了兜底：第一次没出卡就自动重建一次注册表再投。
+
+### 为什么易安检要「装了支付宝才出」
+
+`assets/rule/AITIPS_Airport_Security.json` 的原文：
+
+```json
+{
+  "rule_id": "10099", "active_abilities": [61], "abilities": [13, 61],
+  "logic_type": "AND", "conflict_policy": "DROP",
+  "rule_constraints": [
+    {"ability": 61, "description": "airport security empty ability",
+     "logic": "EQUAL", "value_type": "Int",    "values": ["0"]},
+    {"ability": 13, "description": "app installed check ability",
+     "logic": "EQUAL", "value_type": "String", "values": ["com.eg.android.AlipayGphone"]}
+  ]
+}
+```
+
+ability 13 是 `AppInstallCheckAbility`。没装支付宝时真机打的是
+
+```
+TAB.AppInstallCheckAbility: isAbilityMatch:values=[com.eg.android.AlipayGphone] not match.
+TAB.RuleManager: isRuleMatch AND not match:sb=13, ruleId=10099
+```
+
+**直投路径不经过规则引擎**，所以本机没装支付宝也能出卡 —— 三语素材就是这么采的。
+
+### 三张卡都不受 fans 门槛限制
+
+用 `dex2.py` 逐方法体 grep `IS_FANS_ROM`：`AirportSecurityIntent`（classes4.dex）与
+`TransferRideIntent`（classes4.dex）的 8 个方法里**都没有**这个引用，只有
+`rule/engine/flight/FlightManager.isEnabled()` 有。也就是说：
+
+- **只有航班出行卡的真实短信链路**被 `persist.sys.fans.support` 挡死；
+- 易安检 / 行李转盘 / 接驳建议的直投完全不受影响；
+- 但接驳建议的**规则**是 `FlightManager` 在航班抵达后发出的，所以它的真实链路
+  也跟着一起被挡住（规则本身恒满足，问题在上游没人调它）。
+
+### 三语言文案与出卡位置
+
+三张卡的渲染字段（都在 `businessData.data` 里）：
+
+| 卡片 | 字段 |
+|---|---|
+| 易安检 | `tvTitle` / `tvTerminal` / `tvSubtitle` / `btnReserve` |
+| 行李转盘 | `tvFlightNo` / `tvBaggageNo` / `tvBaggageLabel` / `tvFromCode` / `tvToCode` / `tvDepartsTime` / `tvArrivesTime` |
+| 接驳建议 | `tvTitle` / `tvSubtitle` / `tvTaxiLabel` / `tvTransitLabel` |
+
+实测出卡屏数（轮播位置每次不同，靠竖滑找）：
+
+| 卡片 | 中文 | English | العربية |
+|---|---|---|---|
+| 易安检 | 第 6 屏 | 第 3 / 7 屏 | 第 7 屏 |
+| 行李转盘 | 第 1 屏 | 第 7 屏 | 第 7 屏 |
+| 接驳建议 | 第 7 屏 | 第 7 屏 | 第 6 屏 |
+
+> **英文标题要短。** TPK 的标题只容得下 10 个字符左右：`Easy Security Check` 会被
+> 截成 `Easy Securit…`，`Security Check` 变成 `Security Che…`。素材最终用的是
+> `Easy Check` / `Subtitle: Book fast screening for your flight`。同理
+> `Baggage Carousel` 太长，只留 `Baggage`；`Ride-Hailing` 换成 `Taxi`。
+> 阿语副标题也一样 —— 太长会被省略号吃掉，素材用的是短版。
+
+### 接驳建议卡的三套 page
+
+TPK 40503 里有三份页面配置，真实链路会按可用情况挑：
+
+| 文件 | 行为 |
+|---|---|
+| `pages/index.json` | 打车 + 公交地铁**都显示**（直投走这套） |
+| `pages/index_taxi_only.json` | `tvTransitLabel` 的 `visibility` = `gone` |
+| `pages/index_transit_only.json` | `tvTaxiLabel` 的 `visibility` = `gone` |
+
+直投不传 page 选择参数，所以统一落在 `index.json`（两个按钮都在）。
+
+## 火车待出行接驳卡片（train_transfer_ride）
+
+**这不是一张新卡 —— 它是接驳建议 TPK `40503` 的火车变体。**
+
+「火车将发车」这句文案本来就写在接驳建议 TPK 自己的 `i18n/zh-CN.json` 里：
+
+```json
+{"strings": {
+  "card_title": "接驳建议",
+  "flight_arrived": "航班已抵达",
+  "choose_transfer": "可选择适合你的接驳方式",
+  "train_arrived": "火车将发车",
+  "choose_transfer_train": "可选择适合你的抵达方式",
+  "taxi": "打车",
+  "transit": "公交地铁"}}
+```
+
+`i18n/en-US.json` 对应 `train_arrived:"The train will depart"`、
+`choose_transfer_train:"Choose the arrival method that suits you"`。
+TPK 文件在 `D:\代码\.dsh-tmp\apkprobe\tpks\com.transsion.atomicbrain.aitips.flightshuttle.tpk`。
+
+所以火车版 = **同一个 TPK 40503 / 同一个 intentId，只是把 `tvTitle` 填成
+「火车将发车」、`tvSubtitle` 填成「可选择适合你的抵达方式」**。不需要新 TPK，
+也不需要新的 intentId。
+
+| 项 | 值 |
+|---|---|
+| 场景 id | `train_transfer_ride`（原来是走真实链路且标不支持，现已改成直投） |
+| intentId | `transsion.intent.aitips.AITIPS_Transfer_Ride` |
+| serviceId | `40503` |
+| 渲染字段 | `tvTitle` / `tvSubtitle` / `tvTaxiLabel` / `tvTransitLabel` |
+| 模块 | `scenario_train_transfer.py`（复用 `scenario_aviation_common.run_generic`） |
+| 分组 / 图标 | 出行&快递服务 / `train` |
+
+### 三语文案
+
+| 字段 | 中文 | English | العربية |
+|---|---|---|---|
+| `tvTitle` | 火车将发车 | The train will depart | سيغادر القطار |
+| `tvSubtitle` | 可选择适合你的抵达方式 | Choose how you arrive | اختر وسيلة الوصول |
+| `tvTaxiLabel` | 打车 | Taxi | سيارة أجرة |
+| `tvTransitLabel` | 公交地铁 | Transit | النقل العام |
+
+> **英文必须缩短，别照抄 i18n。** TPK 的副标题只有两行、按钮宽度也固定，
+> 直接抄 `Choose the arrival method that suits you` 会渲染成
+> `Choose the arrival method that suits…`，`Ride-Hailing` 会变成
+> `Ride-Haili…`。最终用的是 `Choose how you arrive` / `Taxi`。
+> 中文和阿拉伯语照抄原文即可，宽度够。
+
+### 为什么不做真实链路
+
+火车那条真实链路（`AITIPS_Train_Reminder` / `36092`）在 `TrainManager` 里同样被
+`persist.sys.fans.support` 挡死，反编译出来的日志串有四条：
+
+```
+updateTrainInfo:skip not fans rom.
+refreshTrainStatus:skip not fans rom.
+saveTrainData:not fans rom,but 12306 train.
+transferRide:skip later fans trip trainNo=
+```
+
+本机该属性为空、又没有 root 写不了，所以真实短信链路必然不出卡。
+**直投不受影响** —— `TransferRideIntent` 本身不含 `IS_FANS_ROM` 引用
+（只有 `FlightManager` 与 `TrainManager` 有）。
+
+### 实测
+
+设备 Infinix X6766（`ro.build.version.sdk=37`，已装 full 包）：
+
+| 项 | 结果 |
+|---|---|
+| 出卡位置 | 第 3 屏（中文 / English / العربية 一致） |
+| 卡片本体 | `(611,213)-(1153,801)`，与接驳建议卡完全相同 |
+| 单轮耗时 | 约 31 秒 |
+| 成功率 | **8/8 = 100%**（中文连跑 8 次） |
+
+```bash
+python scenario_train_transfer.py --wait-sec 40 --serial <SN>
+```
+
+### 采图必须用命中帧
+
+这次踩过一个坑值得记下来：`wait_card` 返回后再单独 `screencap`，中间隔的
+几百毫秒足够让智慧建议小部件轮播翻走 —— 第一版英文素材截到的其实是
+**轮播切过来的航班卡（TV6402 办理值机）**。
+
+正确做法是把截屏挂在 `Runner.shot` 钩子上：`find_card_by_swipe` 的顺序是
+「dump → 命中 → `r.shot(tag)` → return」，`shot` 被调用那一刻画面还是那一帧。
+
+```python
+class R:
+    def shot(self, tag):
+        adb("shell", f"screencap -p -d {MAIN_DISPLAY} /sdcard/_hit.png")
+        adb("pull", "/sdcard/_hit.png", path)
+```
+
+> `MAIN_DISPLAY` 从 `dumpsys SurfaceFlinger --display-id` 拿。X6766 有两个
+> display（主屏 `4630946578623132546`、SPIDEV 副屏 `4630946705400921729`），
+> `screencap` 必须带 `-d`，否则报 `Display Id '0' is not valid` 或拿到空白图。
+
+## 卡片变体：同一个 TPK 换 page（检票口变更 / 航班延误）
+
+「火车检票口变更」和「航班延误」**都不是新卡**，它们是既有 TPK 的另一个
+page —— 卡片底部那个橙黄小方块（「变更」/「延误」）本来就是 TPK 里画好的，
+只要让 TPK 渲染对应的 page 就会出现。
+
+### 机制：载荷顶层发 `cardData.pageId`
+
+```python
+payload = {
+    "intentId": intent_id,
+    "intentTimestamp": stamp,
+    "code": 0,
+    "serviceInstanceId": intent_id,
+    "businessData": {"data": {"intentID": intent_id, **data}},
+    "cardData": {"pageId": page_id, "updateTime": stamp},   # ← 切页就在这里
+    "dataVersion": 1,
+    "intentParams": {},
+}
+```
+
+`cardData` 与 `businessData` **平级**，都在顶层 —— 放进 `businessData.data`
+里不会生效（那边只认渲染字段）。这一条在 `card_inject.build_payload()` 里的
+写法是：
+
+```python
+if page_id:
+    payload["cardData"] = {"pageId": page_id, "updateTime": stamp}
+```
+
+`inject(dev, r, intent_id, data, *, page_id=None, ...)` 把它透传下去。
+
+这不是猜的 —— `TrainChinaCardPublisher.sendGateTrainIntent(JSONObject, Z)`
+的字节码就是按那个 `Z` 布尔挑页名：
+
+```
+[147] if-0x38 -> 152
+[149] const-string "index_ticket_gate_change.json"
+[151] goto -> 177
+[152] const-string "index_ticket_gate.json"
+[154] invoke TrainChinaCardPublisher.getCardData
+```
+
+接着 `getCardData(Ljava/lang/String;)Lorg/json/JSONObject;` 里第一件事就是
+`JSONObject.put("pageId", <pageId>)`，然后 `put("updateTime", ...)`、
+`JsonDataParser.INSTANCE.addCallingPackage("com.transsion.atomicbrain")`、
+`put("options", ...)`。我们直投时手工复现的就是这四步。
+
+### 两张卡的参数对照
+
+| | 火车检票口变更 | 航班延误 |
+|---|---|---|
+| TPK | `trainreminder_China` **49171** | `flightreminder` **65376** |
+| intentId | `transsion.intent.aitips.AITIPS_Train_Reminder_China` | `transsion.intent.aitips.AITIPS_Flight_Reminder` |
+| 变体页 | `index_ticket_gate_change.json` | `index_depart_delay.json` |
+| 常态页 | `index_ticket_gate.json` | `index.json` |
+| 黄方块控件 | `tvGateChangeChip`（id 属性写成 `"tvStatus"`） | `tvStatus` |
+| 方块定位 | `layout_constraintStart_toEndOf=@id/tvGateNo` | `layout_constraintStart_toEndOf=@id/tvDepartsTime` |
+| 背景色 | `#33FF5F0F`（20% 透明橙） | `#33FF5F0F` |
+| 文字色 | `#FF5F0F` | `#FF5F0F` |
+| 图标 | `@tpk/assets/images/change.png`（236 B） | `@tpk/assets/images/delay_22.png` |
+| 圆角 / 字号 | `cornerRadius=3dp` / `textSize=9dp` | `cornerRadius=3dp` / `textSize=8dp` |
+
+> **火车卡要认准 49171。** `assets/prebuild_tpk` 里有三个火车 TPK：
+> `36092` = `AITIPS_Train_Reminder`、`49171` = `AITIPS_Train_Reminder_China`、
+> `32792` = `TRAIN_VARIFLIGHT`。「检票口 + 变更方块」这套页只存在于 **49171**。
+
+### 变体页与常态页的差异
+
+两张卡都只差 data 块里的几个字段，页结构完全一样：
+
+```
+变体: delayVisibility=visible   delay_bg_color=#33FF5F0F
+      delay_text_color=#FF5F0F  delay_22_image=<图片>
+常态: delayVisibility=gone      delay_bg_color=#00000000
+      delay_text_color=#00000000 delay_22_image=""
+```
+
+航班延误页还额外把 `checkInVisibility` 与 `separatorVisibility` 设成 `gone`
+—— 延误了就不再给「办理值机」入口，也不画那条分隔线。
+
+### 渲染字段
+
+火车检票口变更（`businessData.data`）：
+
+```python
+{"tvTrainNo": "D7923", "tvDepartsTime": "09:30", "tvFromCode": "重庆西",
+ "tvGateNo": "B15", "tvGateLabel": "检票口", "tvChangeLabel": "变更",
+ "delayVisibility": "visible", "delay_bg_color": "#33FF5F0F",
+ "delay_text_color": "#FF5F0F",
+ "delay_22_image": "@tpk/assets/images/change.png"}
+```
+
+航班延误：
+
+```python
+{"tvFlightNo": "MU9191", "tvFromCityName": "上海虹桥", "tvFromTerminal": "T2",
+ "tvToCityName": "北京首都", "tvToTerminal": "T2", "tvDepartsTime": "15:00",
+ "tvArrivesTime": "17:20", "flightDelayedLabel": "延误",
+ "delayVisibility": "visible", "delay_bg_color": "#33FF5F0F",
+ "delay_text_color": "#FF5F0F",
+ "delay_22_image": "@tpk/assets/images/delay_22.png",
+ "checkInVisibility": "gone", "separatorVisibility": "gone"}
+```
+
+> 两个 TPK 都**只有 `zh-CN.json` 与 `en-US.json`，没有阿语 i18n**。
+> 中文/英文能照抄 TPK 里的键值，阿语得自己填 —— `DELAY_LABEL` 与
+> `scenario_train_gate.CARD_TEXTS["ar"]` 里就是这么来的。
+
+### 只能直投：真实链路全被 fans 挡着
+
+用户问过「是不是需要再写入短信才行」。答案是**不需要，而且写了也没用**：
+
+火车卡四条真实入口全部带 fans 判定 ——
+
+```
+updateTrainInfo:skip not fans rom.
+refreshTrainStatus:skip not fans rom.
+saveTrainData:not fans rom,but 12306 train.
+transferRide:skip later fans trip trainNo=
+```
+
+航班延误分支同理，走的是 `FlightManager.isEnabled()`，第一道门槛就是
+`persist.sys.fans.support == 1`。所以在非 FANS 版 ROM 上，**直投是唯一路径**。
+
+顺带说一句：`D:\Users\admin\.dsh\skills\sms-mock\SKILL.md` 里完全没有提到
+「检票口变更」或「延误」这两种场景 —— 它只讲通用的短信感知链路，
+`samples/` 目录实际也是空的。
+
+### 实测（设备 Infinix X6766 `ro.build.version.sdk=37`）
+
+| | 火车检票口变更 | 航班延误 |
+|---|---|---|
+| 出卡位置 | 第 2 屏 | 第 3 屏 |
+| 单轮耗时 | 约 26 秒 | 约 31 秒 |
+| 成功率 | **5/5 = 100%** | **5/5 = 100%** |
+| 卡片本体 | `(611,213)-(1153,801)` | 同左 |
+
+```bash
+python scenario_train_gate.py --wait-sec 40 --serial <SN>     # 火车检票口变更
+python scenario_flight.py --mode mock --variant delay \
+       --wait-sec 40 --serial <SN>                            # 航班延误
+```
+
+### 采图的两个坑
+
+1. **裁切框必须用卡片本体 `(639,238,1125,724)`**，不能用 `wait_card` 返回的
+   `box=(611,213,1153,801)` —— 后者是「智慧建议」控件的整体框，底部还带着
+   「智慧建议」那行标签，裁出来会多一条字。第一版 `train_gate_change_zh.png`
+   就是这么报废的（107943 B → 修正后 91866 B）。
+2. **关键词必须用这张卡独有的文案**。第一次跑航班延误时用了「重庆」，结果
+   命中了上一轮残留的火车卡（那卡上也有「重庆西」），截到的是火车卡。
+   换成 `("MU9191", "延误")` 才对。
+
 ## 回到桌面首页
 
 卡片在锁屏、通知栏、桌面都能出，但**桌面首页**（有「智慧建议」卡片区的那一页）
@@ -752,6 +1430,72 @@ China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `
 还会执行 `adb shell pm clear com.transsion.launcher3`（`Device.clear_atomic_services()`
 现在遍历 `LAUNCHER_PKG / ATOMIC_PKG / ATOMIC_CORE_PKG`），把残留的卡片状态彻底清掉。
 launcher 被清后会自己重启，实测清完首页控件仍齐全、`at_launcher_home()` 仍为 True。
+
+## 不校验版本号（每次 ROM 升级都不该把场景锁死）
+
+> **一条原则：能不能跑，取决于「包在不在、按钮在不在」，不取决于「版本号是多少」。**
+
+代码里原本有 4 处硬编码校验，2026-11-21 全部拆掉或降级：
+
+| 位置 | 原内容 | 现在 |
+|---|---|---|
+| `scenario_atomic_mock.py` | `ATOMIC_MIN_VERSION_CODE = 171000000` | **删除**，`ensure_installed()` 不再比 versionCode |
+| `scenario_atomic_mock.py` | `ATOMIC_OK_SIZES = (53395133,)` | 改名 `ATOMIC_REF_SIZE`，只用于失败时给提示 |
+| `scenario_app_suggest.py` | `TAXI_OK_SIZES` / `FOOD_OK_SIZES` | 改名 `TAXI_REF_SIZE` / `FOOD_REF_SIZE`，`_zip_broken(path, None)` |
+| `scenario_life_card.py` | `XIMALAYA_OK_SIZES` | **删除**（死代码，从未被引用） |
+
+### 为什么这条必须拆
+
+拆之前，`ensure_installed()` 在某台 ROM 为 `17.00.00.113`（`versionCode=170000113`）
+的设备上会这样跑：
+
+1. `170000113 >= 171000000` 为 **False** → 判定「版本不够」，每次运行都去共享盘重装；
+2. 共享盘那个包实测 **50558691 字节**，而 `ATOMIC_OK_SIZES` 期望 **53395133 字节**
+   → 预检再报一次「疑似没传完」；
+3. 于是**时间管理三张卡（闹钟延迟 / 提前打开 / 提前关闭）一点运行就报错**，
+   而根因只是门槛自己写错了。
+
+而且那个门槛想保护的东西压根不存在：扫三个 APK 的全部 dex，
+`btn_mock_smart_traffic` / `btn_reset_smart_traffic_day_count` /
+`btn_query_smart_traffic_state` **计数全是 0** —— 它想确认「有没有智能路况调试区」，
+可这三个按钮在任何一个包里都没有。
+
+### 现在的判定逻辑
+
+`ensure_installed()`：
+
+1. **包在 → 直接用**，只把 `versionName` 打进日志，不参与任何判断；
+2. **包不在 → 才尝试从共享盘安装**，装失败时把 `adb` 的原始输出如实回传；
+3. **真缺某个按钮时，由用到它的场景在运行时报错**，并在报错里说明缺哪个 rid
+   （例如 `slide to btn_kplc_query` 超时），而不是提前用版本号猜。
+
+`_zip_broken(path, ok_sizes=None)`：`ok_sizes` 默认 `None` 表示**不比对文件大小**。
+共享盘上的包会被重新上传，把某个具体字节数当白名单，遇到任何一次重新上传
+就会永远报「疑似没传完」。传 `None` 时只检查「读不读得到」这类真问题。
+
+### 回归验证（2026-11-21，`adb -t 22` = Infinix X6766 `4426831000001993`）
+
+设备上装的是 `versionCode=170000113`（低于已删除的门槛 `171000000`）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 起床闹钟延迟卡片（`run_mock kind=delay`） | 报「版本不够」 | **OK** 38.8s，桌面确认 |
+| 提前打开提示卡片（`kind=open`） | 报「版本不够」 | **OK** 38.6s，桌面确认 |
+| 提前关闭提示卡片（`kind=close`） | 报「版本不够」 | **OK** 38.6s，桌面确认 |
+
+日志现在是 `OK 已安装 17.00.00.113（不校验版本号，就地使用）`，
+不再出现「从网络共享安装」那一趟空跑。
+
+### 顺带修掉的另一个「一直报错」：时区写不进去
+
+`_set_timezone()`（`scenario_power_outage.py`，被省电卡 / 恢复卡 / 停电卡共用）
+原先用 `setprop persist.sys.timezone`。实测在 `uid=2000(shell)` 下这条命令
+**被 SELinux 直接拒绝**（`Failed to set property ... See dmesg`），读回永远是原值，
+于是「读回不一致就抛错」会让这两张卡一点运行就失败。
+
+改法：优先 `cmd alarm set-timezone <TZ>`（走 AlarmManager 服务端接口，shell 有
+`android.permission.SET_TIME_ZONE`，实测当场生效且能读回），`setprop` 降为兜底。
+两条都不生效时才报错，并在报错里说明是权限问题。
 
 ## 时间管理卡片先断网
 
@@ -795,8 +1539,14 @@ adb shell am start-service --user 0 \
 > `ForegroundServiceDidNotStartInTimeException: Context.startForegroundService()
 > did not then call Service.startForeground()`，然后弹「Application Error:
 > com.transsion.atomicbrain」把桌面焦点抢走（X6765 实测已复现）。
+>
+> **LK7k 上通道 2 不存在**：`cmd package query-services --brief -a
+> brain.intent.action.DISPATCH_EVENT` 返回 `No services found`，所以事件类 mock
+> （AppSuggestEvent / HEADSET_PLUG）在 LK7k 只能走通道 1；而渲染数据类直投要走
+> 下面「直投 render data」那条 `MOCK_INTENT` 通道。
 
-投递有没有送达，看 logcat 的 `TAB.DebugService: onAction:ACTION_DISPATCH_EVENT`。
+投递有没有送达，看 logcat 的 `TAB.DebugService: onAction:ACTION_DISPATCH_EVENT`
+（通道 1 则是 `TAB.RuleMockProvider: call method=dispatchEvent`）。
 
 ### 出卡规则（已从规则引擎读出）
 
@@ -820,22 +1570,75 @@ adb shell am start-service --user 0 \
 `["com.afmobi.boomplayer","com.shazam.android"]`（shazam 在 index 1）match、
 `["boomplayer","boomplayer","com.shazam.android"]`（shazam 在 index 2）not match。
 
-### 这张卡为什么还没出
+### 真实规则链路出不了卡：卡在 BoomPlay 自己的播放记录
 
-两台机器上 `logcat` 都显示规则走完了 5 条 ability，但 `RuleManager` 仍判
-`isRuleMatch AND not match:sb=9,13,21,22,25, ruleId=10022`，
-而且**连 TransAtomicBrain 里官方的 `MOCK_APP_SUGGEST` 按钮也出不了这张卡**
-（同一台机器上 `MOCK 睡得有点晚卡` 等闹钟 mock 是能出卡的，说明桌面出卡通路是好的）。
+两台机器上 `logcat` 都显示规则走完了 ability，但 `RuleManager` 仍判
+`isRuleMatch AND not match:sb=9,13,21,22,25, ruleId=10022`。
+LK7k 上装好 BoomPlay 后更明确：`BOOMPLAY_RECENT`（rule 10015）的 13/18/19/21/22/25
+全部 match，直到 `TAB.BoomPlayIntent: sendIntent:intentId=com.afmobi.boomplayer.recommend.Recent`
+之后断在系统服务策略上：
 
-根因是 **`MinTimeIntervalAbility` 恒打印 `formatStr=1970-01-01 03_00_00`**，
-即时间戳 0 —— 这张卡是「**最近**播放音乐」，必须先有真实的播放记录喂给规则引擎，
-而 Boomplay 在本机永远 `error_tx`「无网络连接」、`music_name`「未知」、
-`dumpsys media_session` 里 `state=STOPPED(1)`；设备本身 `wifi_on=1`、
-`ping 8.8.8.8` 通、连 AdMob 广告都加载得出来，所以是 **Boomplay 自己的接口被墙 /
-地区限制**，产不出播放记录。
+```
+tads.HostChannelProvider: call method=sendIntentData
+tranpm/ServicePolicy: limitBindServiceInstance: com.afmobi.boomplayer/.service.PlayerService
+    from com.transsion.atomicbrain to com.afmobi.boomplayer (SysCaller + Blocklist)
+BoomPlayCommandCallback: onEvent ... code=514, desc=bind Boomplay service failed
+W BoomPlayManager: getRecentPlaylist failed code:514
+```
 
-也就是说：命令发对了、规则也读明白了，**卡在「Boomplay 播不了歌」这一环**。
-换一台能正常播歌的机器（或给 Boomplay 通上它自己的服务），这张卡应该就能出来。
+即 **原子大脑被系统 Blocklist 拦住，绑不上 BoomPlay 的 `PlayerService`，拿不到歌单**，
+卡也就不会产生。已试过把 BoomPlay 加进 `deviceidle` 白名单、`set-standby-bucket active`、
+把 BoomPlay 拉到前台，都不解除 Blocklist。
+
+### 直投 render data 出卡（当前唯一可用路径）
+
+绕开「规则引擎 → BoomPlayManager 取歌单」这一段，直接把渲染数据投给 atomicbrain 的
+mock 入口，卡立刻就出来（serviceId 40690、priority 200000、`isIntentSettingValid: 78`）：
+
+```bash
+adb shell am start-foreground-service --user 0 \
+  -n com.example.tpk.client/.RuleMockService \
+  -a "core.intent.action.DISPATCH_EVENT" \
+  --es data_type MOCK_INTENT --es action_type mock_json \
+  --es request_id boomplay1 \
+  --es json_data <base64(紧凑JSON)> --ez json_b64 true
+```
+
+`json_data` 解码后是 TCS 的 intent 结构，渲染字段放 `businessData.data`：
+
+```json
+{
+  "intentId": "com.afmobi.boomplayer.recommend.Recent",
+  "intentTimestamp": 1795332567572,
+  "code": 0,
+  "serviceInstanceId": "com.afmobi.boomplayer.recommend.Recent",
+  "businessData": { "data": {
+      "intentID": "com.afmobi.boomplayer.recommend.Recent",
+      "suggestion_title": "最近播放",
+      "suggestion_subTitle": "Lose Yourself - Eminem"
+  }},
+  "dataVersion": 1,
+  "intentParams": {}
+}
+```
+
+三语标题：zh「最近播放」/ en「Recently Played」/ ar「تم تشغيله مؤخرًا」。
+
+> **必须用 `am start-foreground-service`**，用 `am start-service` 会报
+> `Error: Not found; no service started.`（即使 `cmd package query-services` 能查到
+> `com.example.tpk.client/.RuleMockService`）。
+>
+> LK7k 出厂**没有** `com.transsion.atomicbrain/.debug.DebugService`
+> （`query-services -a brain.intent.action.DISPATCH_EVENT` → `No services found`），
+> 所以上面的通道 2 在本机不可用；实际入口一律是 `com.example.tpk.client/.RuleMockService`
+> （APK 从 X6766 pull 出来，38959021 B，`adb install -r -g` 即可）。
+
+### 卡面
+
+三语素材已入库：`boomplay_recent_zh.png` / `_en.png` / `_ar.png`（各 512×512 RGBA，
+见 `web-src/public/cards`）。卡面是**墨绿磨砂渐变底 + 右上圆角 B logo + 左下两行文案**，
+没有封面插图 —— 因为封面图由 brand 侧（BoomPlayManager 读歌单）传入，直投拿不到，
+纯色底就是真机在本机环境下的真实形态。
 
 ## 智能路况卡片（只走真实链路）
 
@@ -1236,21 +2039,29 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `fixtures.py` | fixture 事件登记 / 更新；`fixtures.json` 按设备串号保存 |
 | `scenario_birthday.py` | 策划案场景 + fixture 快路径 + 可复用动作库（唤屏/选日期/建生日/改系统时间/息屏解锁） |
 | `scenario_greeting.py` | 祝福卡片场景：fixture 快路径 + 旧流程兼容，`PHONE_REMOTE_LEGACY=1` 可切回旧查找/复用逻辑 |
-| `scenario_alarm.py` | 起床闹钟延迟：先断网 + 10 分钟预热 + SET_ALARM 每日闹钟 + 周三 23:33 起做一次息屏/亮屏/解锁转换再保持解锁亮屏活跃到 23:40:30 等卡片（规则按 [23:30,23:40) 窗口的 screen/screenLock 感知记录判定，窗口内必须发生过真实屏幕转换）；支持 Mock 触发 |
+| `scenario_alarm.py` | 起床闹钟延迟：先断网 + 预热默认 0（可调 10~30）+ SET_ALARM 每日闹钟 + 周三 23:33 起做一次息屏/亮屏/解锁转换再保持解锁亮屏活跃到 23:40:30 等卡片（规则按 [23:30,23:40) 窗口的 screen/screenLock 感知记录判定，窗口内必须发生过真实屏幕转换）；支持 Mock 触发 |
 | `scenario_alarm_prompt.py` | 提前打开提示：先断网 + 关闭每天 04:05 闹钟 + 周日 19:09 桌面等待；支持 Mock 触发 |
 | `scenario_alarm_close.py` | 提前关闭提示：先断网 + 保持每天 04:05 闹钟开启 + 周五 19:09 桌面等待；支持 Mock 触发 |
 | `scenario_atomic_mock.py` | Mock 触发：装 TransAtomicBrain → 点 mock 按钮 → 回桌面出卡（不改时间、不建闹钟） |
 | `scenario_app_suggest.py` | 生活服务：一键打车（Yango）/ 一键点餐（foodpanda）；共享路径装包，XAPK 自动拆包 install-multiple |
-| `scenario_satellite.py` | 玩机技巧：卫星通话卡片，支持检查 + 清原子化模拟器 + 断网重连 + 3 天/10:00 |
+| `scenario_satellite.py` | 玩机技巧：卫星通话卡片，支持检查 + 清原子化模拟器 + 断网重连 + 3 天 09:59:30 等 10:00（真实链路卡 ability 15/17，卡面靠直投采集） |
 | `scenario_summary_report.py` | 体验报告：月度总结（下月第二个周一 08:59）/ 年度总结（当年 12-25 08:59） |
 | `scenario_cross_region.py` | 位置感知：跨国 / 跨城卡片（LocationEvent 直发，或上海→新德里定位切换） |
 | `scenario_power_outage.py` | 停电建议：停电预警卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 `AITIPS_Power_outage`（TPK 64379），不需要 root / 联网 / KPLC 公告；`mode=real` 才是原来的 root 链路（注入内罗毕常住区 → 清原子化 → 目标日 11:49 → 息屏 60s → 解锁出卡），`mode=auto` 先真链路失败后兜底直投 |
-| `scenario_power_saving.py` | 停电建议：停电省电提醒卡片（**需 root**；mock 电量 30% + KPLC 查公告 → 时间 12:30 → 息屏 10s → 解锁出卡） |
-| `scenario_power_restore.py` | 停电建议：停电恢复卡片（**需 root**；先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡） |
+| `scenario_power_saving.py` | 停电建议：停电省电提醒卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 TPK 64379 的 `pages/index_v2.json`（`cardData.pageId` 换页），不需要 root / KPLC 公告 / 改时区 / mock 电量；`mode=real` 才是原来的 root 链路（mock 电量 30% + KPLC 查公告 → 时间 12:30 → 息屏 10s → 解锁出卡） |
+| `scenario_power_restore.py` | 停电建议：停电恢复卡片。**主路 `mode=mock`（默认）** 直投 TPK 64379 的 `pages/index_v3.json`，不需要 root；`mode=real` 才是原链路（先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡）。**英文标题必须 `Power restoration`**，`Power restored` 会被 TPK 截断成 `Power restore…` 导致识别不上 |
 | `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain（直投 `direct` 与调试页 `mock` 触发方式已删除） |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
 | `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。含 `device_lang` / `inject` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`，快递·停电·路况三个场景共用 |
 | `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |
+| `scenario_flight.py` | 出行&快递服务：航班出行卡片（`serviceId=65376`）。**主路** mock 直投，三语言各实测出卡；**备路**保留用户口径的「发航班短信 → 起飞前 24h/6h 前 1 分钟 → 息屏 1 分钟 → 解锁」，但真实链路在 `rule/engine/flight/FlightManager.isEnabled()` 里被 `IS_FANS_ROM`（ROM 属性 `persist.sys.fans.support=1`）挡死，非 FANS 版 ROM 上必然不出卡且无日志。`mode=auto` 先真实后直投 |
+| `scenario_aviation_common.py` | 航空三张附属卡（易安检 / 行李转盘 / 接驳建议）的公共直投骨架：`run_card`（投卡 + 滑轮播找卡）、`run_generic`（统一 `run()`）、`reset_tpk_registry`（`pm clear com.transsion.atomiccore` 重建 TPK 注册表）。某张卡直投后报 `filter by service not found` 时，用 `reset_tpk_registry` 即可 —— 设备 Room 库只登记 133 条 TPK，APK `assets/prebuild_tpk` 有 156 条，clear 之后 `prebuildTpkToDownloadInfo` 会重新导入 |
+| `scenario_airport_security.py` | 出行&快递服务：易安检预约卡片（`serviceId=01468`）。mock 直投 `AITIPS_Airport_Security`。真实规则 `rule_id=10099` 里带 `app installed check ability`（`values=["com.eg.android.AlipayGphone"]`），所以真实链路**必须装了支付宝**才出卡 —— 这就是「下了支付宝才出易安检」的代码级出处；直投不经过规则引擎，没装支付宝也能出 |
+| `scenario_baggage_carousel.py` | 出行&快递服务：行李转盘卡片（`serviceId=22568`）。mock 直投 `AITIPS_Baggage_Carousel`，渲染字段 `tvFlightNo / tvBaggageNo / tvBaggageLabel / tvFromCode / tvToCode / tvDepartsTime / tvArrivesTime`。这张卡在 atomicbrain 的 81 个预置规则 json 里**没有对应规则**，真实链路只能靠云端 regular 配置，所以只走直投 |
+| `scenario_transfer_ride.py` | 出行&快递服务：接驳建议卡片（`serviceId=40503`）。mock 直投 `AITIPS_Transfer_Ride`，渲染字段 `tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel`。规则 `rule_id=10100` 只有一条恒满足的空条件，但它只在航班抵达后由 `FlightManager` 发出，所以真实链路同样被 fans 门槛挡住 |
+| `scenario_train_transfer.py` | 出行&快递服务：火车待出行接驳卡片。**就是 `scenario_transfer_ride.py` 那张卡的火车变体**（同一个 TPK 40503、同一个 intentId），只是把 `tvTitle` 换成 TPK i18n 里现成的 `train_arrived`「火车将发车」。复用 `scenario_aviation_common.run_generic`，实测三语各 3 轮全中 |
+| `scenario_train_gate.py` | 出行&快递服务：火车检票口变更卡片（`serviceId=49171`，`AITIPS_Train_Reminder_China`）。**不是新卡**，是 TPK `trainreminder_China` 换 page 到 `index_ticket_gate_change.json`；切页靠载荷顶层 `cardData.pageId`。黄方块控件 `tvGateChangeChip` 贴在 `tvGateNo` 右边。`change=False` 出无黄方块的常态页。火车四条真实入口全被 fans 挡，只有直投。实测 5/5 = 100%，约 26 秒 |
+| `scenario_flight.py` 的 `variant="delay"` | 出行&快递服务 / `flight_delay` 场景：航班延误卡片。同样是 TPK `65376` 换 page 到 `index_depart_delay.json`，黄方块控件 `tvStatus` 贴在 `tvDepartsTime` 右边，同时 `checkInVisibility`/`separatorVisibility` 变 `gone`。延误分支被 `IS_FANS_ROM` 挡，`run()` 里强制 `mode="mock"`。实测 5/5 = 100%，约 31 秒 |
 | `scenario_life_card.py` | 生活：导航 / 听歌 / 视频 / 音乐 / 听书五张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
 | `locale_kit.py` | 三语词表与解析：月份/星期/阿拉伯-印度数字归一化、日期格候选、UI 标签表、RTL 方向判定 |
 | `locale_switch.py` | 触发语言切换：`cmd locale set-device-locale` 即时生效（不重启），并还原语言列表；老系统退回重启路径 |
@@ -1261,6 +2072,8 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `assets/app.ico` | 应用图标（9 个尺寸，16~256），`build_exe.py` 打包时自动带走 |
 | `assets/icon-source.jpg` | 图标源图：库洛米插画 |
 | `tools/make_icon.py` | 由源图重新生成 `app.ico` / `app.png`（`python tools/make_icon.py`） |
+| `tools/gms_guard.py` | **LK7k 防自动重置守护**：GMS 被重新启用就再次 `pm disable-user`，同时盯前台窗口，命中 ZTP `FactoryResetActivity` 就按 BACK。`--once` 单次排查，默认常驻；日志 `_gms_guard/guard.log` |
+| `tools/install_gms_guard.ps1` | 把 `gms_guard.py` 挂到当前用户「启动」文件夹并立刻拉起；`-Status` 看状态，`-Uninstall` 移除。不需要管理员 |
 | `fixtures.json` | 设备 fixture 登记（首次 seed 后自动生成；可删除重置） |
 
 ## 性能
@@ -1334,3 +2147,9 @@ dump 慢是因为每次都要在设备侧起一个 JVM，换 `--compressed` 或�
   （如 `D:\APPS\scrcpy-win64-*\scrcpy.exe`、`D:\tools\scrcpy\`）以及常见目录下查找；
   也可用 `python main.py --scrcpy <路径>` 或环境变量 `SCRCPY_PATH` 指定
 - 结束后手机时间停留在过去，需要手动把「自动设置时间」开关打开恢复
+- **LK7k 会「自己恢复出厂」**：不是系统 bug，是 Google Zero Touch（GMS 企业零触碰）
+  周期性拉起 `com.google.android.gms/.enterprise.zerotouch.ui.FactoryResetActivity`。
+  Shell 无权单独禁该组件（`SecurityException: Shell cannot change component state`），
+  只能整包禁用：`adb shell pm disable-user --user 0 com.google.android.gms`。
+  该状态写在 `/data`，重装/OTA 后可能被重置，所以用 `tools/install_gms_guard.ps1`
+  装一个开机自启的守护兜底（详细分析见 `docs/festival_card_repro.md` §7）

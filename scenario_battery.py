@@ -127,7 +127,15 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 20,
     r.step("确认电量提醒卡片")
     ensure_home_before_confirm(dev, r)
     # 电量卡由 launcher3 直接渲染（文字模式，rid 稳定），触发判据 = 轮播里 dump 到 save_mode_button 等 rid。
-    ok = found or bool(r.confirm())
+    # 注意兜底顺序：没有 confirm_fn 时 `Runner.confirm()` 恒返回 True，所以
+    # 不能写成 `found or bool(r.confirm())` —— 那会在命令行直跑、根本没认到
+    # 卡的时候也判成功。只有前端那条路（带真正的自动识别回调）才允许兜底。
+    if found:
+        ok = True
+    elif r.confirm_fn is not None:
+        ok = bool(r.confirm())
+    else:
+        ok = False
     if not ok:
         raise UiError("未确认到电量提醒卡片。常见原因：①手机进了省电模式 ②轮播未滑到电量卡。"
                       "电量卡每次都派发，多滑几屏通常能出现。")

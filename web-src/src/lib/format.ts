@@ -16,7 +16,7 @@ export const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]
 /** 进度条按「已用时间 / 预估总时长」平滑推进；长等待（warmup / wait_sec）
  *  会计入预估，所以 10 分钟预热不会几秒就冲到 100%。 */
 export function estimateRunSeconds(
-  scenario: { id?: string } | null,
+  scenario: { id?: string; freq?: { unit: string; step: number; max: number; label: string } } | null,
   params: Record<string, string | number>,
 ): number {
   let sec = 30;
@@ -32,6 +32,14 @@ export function estimateRunSeconds(
   if (/^festival_/.test(id)) sec += 15;
   if (/^(greeting|birthday|anniversary|important_day|show_day)/.test(id)) {
     sec += 45; // 首次 seed 可能走一次日历 UI；fast 路径会提前结束，影响不大
+  }
+  // 后端会自动重试：没出卡时最多再跑 freq.max - 1 轮（每轮都是完整一次
+  // 触发 + 顺延 + 清桌面）。不把这段算进去，进度条会在第 1 轮失败时就冲到
+  // 100% 然后卡着不动，用户以为程序死了。
+  const freq = scenario?.freq;
+  const autoRetry = String(params.auto_retry ?? "1") !== "0";
+  if (freq && autoRetry && Number(freq.max) > 1) {
+    sec *= Math.max(1, Number(freq.max));
   }
   return Math.max(25, sec);
 }

@@ -33,6 +33,7 @@ import time
 
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
+import card_inject
 from scenario_atomic_mock import (
     ATOMIC_ACTIVITY,
     ATOMIC_PACKAGE,
@@ -88,6 +89,47 @@ SAVING_HINTS_EN = ("power saving", "battery saver", "save power", "power-saving"
 SAVING_HINTS_AR = ("توفير الطاقة", "توفير البطارية", "وضع توفير", "توفير الكهرباء", "توفير")
 # logcat 里的 tvTitle 会被日志系统截断成 `توفير ال***`，所以匹配时要用短词
 SAVING_LOG_HINTS_AR = ("توفير",)
+
+# ── 直投主路（mode=mock）──────────────────────────────────────────────
+#
+# `com.transsion.atomicbrain.aitips.power_outage.tpk`（serviceId 64379）里
+# **三个 page 就是这三张停电卡**，省电建议与电力恢复不是另外的 TPK：
+#   pages/index.json     tvTitle=停电预警   tvDate/tvTimeRange/tvSubtitle/tvSource
+#   pages/index_v2.json  tvTitle=省电建议   tvDescription/tvPowerSave
+#   pages/index_v3.json  tvTitle=电力恢复时间 tvTimeRange/tvSubtitle/tvSource
+# 所以只要在载荷顶层加 `cardData.pageId`，就能跳过规则引擎直接把这套卡投出来 ——
+# 不用 root、不用 KPLC 公告、不用改时区、不用 mock 电量、不用息屏解锁。
+PAGE_SAVING = "index_v2.json"
+PAGE_RESTORE = "index_v3.json"
+SAVING_TEXTS: dict[str, dict[str, str]] = {
+    "zh": {
+        "tvTitle": "省电建议",
+        "tvDescription": "当前所在区域处于停电，建议您及时开启省电模式以保障日常使用。",
+        "tvPowerSave": "开启省电模式",
+    },
+    "en": {
+        "tvTitle": "Power saving",
+        # 英文整句太长会被 TPK 截成省略号，压到一句短语
+        "tvDescription": "Outage nearby. Turn on power saving.",
+        "tvPowerSave": "Turn on",
+    },
+    "ar": {
+        "tvTitle": "توفير الطاقة",
+        "tvDescription": "انقطاع قريب. فعّل توفير الطاقة.",
+        "tvPowerSave": "تشغيل",
+    },
+}
+
+
+def saving_texts(lang: str) -> dict[str, str]:
+    """按语言取直投用的渲染字段（大小写/缺省都落英文）。"""
+    key = (lang or "").strip().lower()
+    if key.startswith("zh"):
+        return dict(SAVING_TEXTS["zh"])
+    if key.startswith("ar"):
+        return dict(SAVING_TEXTS["ar"])
+    return dict(SAVING_TEXTS["en"])
+
 
 
 def _card_texts(nodes) -> list[str]:
@@ -341,15 +383,60 @@ def wait_card(dev: Device, r: Runner, wait_sec: int,
     return None
 
 
+def _run_mock(dev: Device, r: Runner, *, lang: str, wait_sec: int) -> dict:
+    """主路：直接把这套卡的 `index_v2.json` 页投给 TACS。
+
+    与 KPLC / 电量 / 时区全都无关 —— 这条路上唯一可能失败的是
+    `am start-service` 本身（包里没有 DebugService 的老固件），
+    以及小部件被别的高优先级卡占满。
+    """
+    r.step(f"清掉原子化缓存（当前语言 {lang}）")
+    card_inject.clear_atomic(dev, r)
+
+    r.step("直投停电省电建议卡片（MockIntentEvent → TACS / TPK 64379 的 index_v2 页）")
+    out = card_inject.inject(dev, r, card_inject.INTENT_OUTAGE, saving_texts(lang),
+                             tag="saving", page_id=PAGE_SAVING)
+    if not card_inject.dispatch_ok(out):
+        raise UiError(
+            "直投失败：" + (out or "（无输出）")
+            + "。常见原因：①包里没有 .debug.DebugService（release 包，"
+              "需要 adb install -r -d 装 full 包）；"
+              "②用了 start-foreground-service（会 5 秒后崩）。")
+    r.ok("已投递 intent")
+
+    found, kw, box = card_inject.wait_card(
+        dev, r, card_inject.INTENT_OUTAGE,
+        (*SAVING_HINTS_ZH, *SAVING_HINTS_EN, *SAVING_HINTS_AR),
+        wait_sec=min(int(wait_sec), 60), shot_tag="停电省电建议卡片")
+    if found is None or box is None:
+        raise UiError(
+            "直投的 intent 被接住了，但桌面上没滑出省电建议卡片。"
+            "常见原因：①小部件被别的高优先级卡占满（先 pm clear launcher3 + "
+            "atomicbrain 再来）；②当前语言不在中/英/阿三语里，文案对不上；"
+            "③TPK 64379 没在运行时注册表里（pm clear com.transsion.atomiccore 重建一次）。")
+    return {
+        "card_text": found,
+        "card_keyword": kw or "",
+        "card_box": box,
+        "lang": lang,
+        "path": "mock",
+        "dispatch": out,
+    }
+
+
 def run(dev: Device | None = None, emit=None, *,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
-        battery: int = MOCK_LEVEL, unlock_retries: int = 3,
+        battery: int = MOCK_LEVEL, unlock_retries: int = 3, mode: str = "auto",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    mode = (mode or "auto").strip().lower()
+    if mode not in ("auto", "mock", "real"):
+        raise UiError(f"mode 只能是 auto / mock / real，收到 {mode!r}")
 
     if not (10 <= off_sec <= 300):
         raise UiError("off_sec（息屏等待）必须在 10~300 秒之间")
@@ -377,6 +464,34 @@ def run(dev: Device | None = None, emit=None, *,
         "country": COUNTRY,
     }
 
+    # ── 主路：直投（不用 root / 不用 KPLC / 不用改时区 / 不用 mock 电量）──
+    if mode in ("auto", "mock"):
+        lang = card_inject.device_lang(dev)
+        try:
+            mock = _run_mock(dev, r, lang=lang, wait_sec=int(wait_sec))
+        except UiError as exc:
+            if mode == "mock":
+                raise
+            r.log(f"直投没成功（{exc}），退回真实链路")
+        else:
+            result.update({
+                "path": "mock",
+                "lang": lang,
+                "card_text": mock["card_text"],
+                "card_box": mock["card_box"],
+                "steps": r._no,
+                "ok": True,
+            })
+            dev.stayon(False)
+            result["device_time_after"] = dev.shell(
+                "date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+            result["summary"] = (
+                f"完成（直投）。把 TPK 64379 的 index_v2 页直接投给 TACS，"
+                f"绕开 KPLC 公告 / root / 时区 / 电量 mock 四重依赖，"
+                f"桌面出现停电省电建议卡片：{mock['card_text']}。")
+            return result
+
+    # ── 备路：真实链路（root + KPLC 公告 + 时区 + 电量 mock + 息屏解锁）──
     ensure_installed(dev, r)
     _ensure_network(dev, r)
     _set_timezone(dev, r)
@@ -424,7 +539,20 @@ def run(dev: Device | None = None, emit=None, *,
         # 确认卡片在还原电池之前 —— reset_battery 会让卡片立刻消失
         r.step("确认智慧建议卡片")
         ensure_home_before_confirm(dev, r)
-        ok = bool(hit) or r.confirm()
+        # 曾经写的是 `ok = bool(hit) or r.confirm()`，但那会在命令行直跑时
+        # 造出**假成功**：没有 confirm_fn 时 `Runner.confirm()` 恒返回 True
+        # （见 scenario_birthday.Runner.confirm 的第一个分支），于是
+        # `card_text=None`（wait_card 既没在控件树命中、logcat 里也没有
+        # tvTitle 渲染记录）照样判 ok=True。假成功比诚实失败更糟 ——
+        # 前端显示「已触发」，人再去桌面找却什么都没有。
+        # 现在：命中就直接成功；没命中只在**真有确认回调**时多给一次机会
+        # （_confirm_impl 会再滑一轮轮播 + 入库，是真正的二次识别）。
+        if hit:
+            ok = True
+        elif r.confirm_fn is not None:
+            ok = bool(r.confirm())
+        else:
+            ok = False
         if not ok:
             raise UiError(
                 f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到省电建议卡片，"
@@ -451,12 +579,20 @@ def run(dev: Device | None = None, emit=None, *,
 
 
 if __name__ == "__main__":
+    import argparse
     import sys
 
-    off = int(sys.argv[1]) if len(sys.argv) > 1 else OFF_SECONDS
-    wait = int(sys.argv[2]) if len(sys.argv) > 2 else WAIT_CARD_SEC
+    ap = argparse.ArgumentParser(description="停电省电建议卡片")
+    ap.add_argument("off_sec", nargs="?", type=int, default=OFF_SECONDS)
+    ap.add_argument("wait_sec", nargs="?", type=int, default=WAIT_CARD_SEC)
+    ap.add_argument("--mode", default="auto", choices=("auto", "mock", "real"),
+                    help="auto=先直投、失败后退真实链路（默认）；mock=只直投；real=只走真实链路")
+    ap.add_argument("--serial", default="", help="接了两台机器时必填")
+    ns = ap.parse_args()
     try:
-        out = run(emit=_cli_emit, off_sec=off, wait_sec=wait)
+        _dev = Device(serial=ns.serial) if ns.serial else None
+        out = run(dev=_dev, emit=_cli_emit, off_sec=ns.off_sec,
+                  wait_sec=ns.wait_sec, mode=ns.mode)
         print("\n完成：", out)
     except UiError as exc:
         print(f"\n失败：{exc}", file=sys.stderr)

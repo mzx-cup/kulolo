@@ -54,7 +54,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import time
 
 ADB = os.environ.get("ADB_BIN") or r"C:\Program Files\ADB\adb.exe"
