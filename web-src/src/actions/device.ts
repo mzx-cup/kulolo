@@ -38,19 +38,37 @@ export async function refreshStatus(): Promise<void> {
       state.batteryStatus = s.battery_status || "";
       state.androidVer = s.android || "";
     } else {
-      state.devTone = "off";
-      const label = s.serial ? `设备异常 · ${s.serial}` : "未连接设备";
+      // 后端用 transient 区分「刚才还看得见、USB 正在重新枚举 / adb transport
+      // 重注册」（几秒自愈，插第二台同型号机时最常见）与「一直没见过设备」
+      // （真没插线）。前者别摆成故障态，否则用户会去拔插线，反而更慢。
+      const transient = Boolean(s.transient);
+      state.devTone = transient ? "loading" : "off";
+      const label = transient
+        ? "设备重连中…"
+        : s.serial
+          ? `设备异常 · ${s.serial}`
+          : "未连接设备";
       state.devLabel = label;
       state.devTitle = s.error || "点击重新检测设备";
-      state.devAria = `${label}。点击重新检测设备`;
-      state.devMeta = "等待设备接入…";
+      state.devAria = transient
+        ? "设备正在重新连接。点击立即重新检测设备"
+        : `${label}。点击重新检测设备`;
+      state.devMeta = transient ? "USB 重新枚举中…" : "等待设备接入…";
       state.battery = -1;
       state.batteryStatus = "";
       state.androidVer = "";
     }
 
     if (lastConnected !== null && lastConnected !== conn) {
-      toast(conn ? "已自动连接设备" : s.error || "设备断开，自动重连中…", !conn);
+      // 重连中是软态，不标红（第三个参数是「是否当成错误」）
+      toast(
+        conn
+          ? "已自动连接设备"
+          : s.transient
+            ? "设备重连中…"
+            : s.error || "设备断开，自动重连中…",
+        !conn && !s.transient,
+      );
     }
     lastConnected = conn;
 

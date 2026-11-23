@@ -1849,6 +1849,15 @@ _CAPS_TTL = 60.0
 # 「正在重新检测设备…」。给个短超时，到点当「未知」返回，页面照常渲染。
 _STATUS_PROBE_TIMEOUT = 3.0
 
+# 读设备列表专用 client：adbutils 全局那个 `adb` 有两处不合用 ——
+#   1) 它的 socket_timeout 是 None（等于阻塞无限），adb server 卡住时这个调用会挂死；
+#   2) `device_list()` 会对每台设备单独往返一次 `get_state()`，而 `iter_device()`
+#      里写死了 `if info.state != "device": continue` —— offline / unauthorized 的
+#      设备被整条丢掉，状态接口里那条「状态异常（offline）」分支几乎走不到。
+# `AdbClient.list()` 只发一次 `host:devices` 就把串号和状态一起拿回来（docstring
+# 明写 including offline），既不逐台往返，也不会因为其中一台半死而整张表清空。
+_ADB_CLIENT = adbutils.AdbClient(socket_timeout=_STATUS_PROBE_TIMEOUT)
+
 
 class Session:
     """一台设备的独立运行上下文。原先「全进程唯一」的东西都搬到了这里。
@@ -2462,9 +2471,14 @@ def _adb_devs() -> list[tuple[str, str]]:
     global _last_adb_chase
 
     def _list() -> list[tuple[str, str]]:
+        # 一条命令拿全表（见 _ADB_CLIENT 的注释）。以前的写法是遍历
+        # device_list() 再逐台 get_state()：任何一台抛 AdbError（拔线瞬间、
+        # transport 重注册的半秒里，列表里还可能留着上一个串号）都会被下面
+        # 的 except 吞成「一台都没有」——插着两台同型号机时，用户看到的就是
+        # 「未检测到设备…正在自动重连」。而且逐台往返的次数随设备数线性涨，
+        # 状态接口每 3~5 秒就要问一次。
         try:
-            return [(d.serial, d.get_state())
-                    for d in adbutils.adb.device_list()]
+            return [(i.serial, i.state) for i in _ADB_CLIENT.list()]
         except Exception:
             return []
 
@@ -3571,8 +3585,18 @@ class Handler(BaseHTTPRequestHandler):
         info["cards"] = card_gallery.list_all()
         info["cardsBySerial"] = card_gallery.list_by_serial()
         if not devs:
-            info["error"] = ("未检测到设备。请确认 USB 已连接、已在开发者选项开启 USB 调试，"
-                             "并在手机弹窗点「允许」——正在自动重连。")
+            # 到这里说明没有一台设备处在任何状态（online / offline / unauthorized
+            # 都没有）。再按「刚才还看得见吗」分两种：
+            #   * 60 秒内见过 = USB 正在重新枚举 / adb transport 重注册（插第二台
+            #     同型号机时最常见），几十秒内自己会好，别让用户以为要重插线；
+            #   * 一直没见过 = 真没插线。这时才提示他检查连接。
+            # 两种情况 connected 都是 false，只是文案与前端姿态不同。
+            if time.time() - _last_devs_seen < 60:
+                info["error"] = "设备连接中断，正在自动重连…（USB 重新枚举通常几秒内恢复）"
+                info["transient"] = True
+            else:
+                info["error"] = ("未检测到设备。请确认 USB 已连接、已在开发者选项开启 USB 调试，"
+                                 "并在手机弹窗点「允许」——正在自动重连。")
             return self._json(info)
         if not good:
             serial, st = devs[0]

@@ -314,6 +314,10 @@ export interface StatusResponse {
   height?: number;
   keyguard?: boolean;
   error?: string;
+  /** connected=false 时区分两种「没设备」：true = 刚才还有、USB 正在重新枚举 /
+   *  adb transport 重注册（插第二台同型号机时最常见），几秒内自己恢复；
+   *  缺省 = 一直没见过设备，真的是没插线。见 main.py 的 _status()。 */
+  transient?: boolean;
   devices?: DeviceEntry[];
   /** 用户手动指定的设备 serial（多机时） */
   selected?: string | null;

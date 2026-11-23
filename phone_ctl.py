@@ -25,6 +25,24 @@ import adbutils
 
 import locale_kit
 
+# 读设备列表专用 client（与 main.py 的 _ADB_CLIENT 同理，但不能共用 —— phone_ctl
+# 不 import main，否则循环依赖）。两处坑：
+#   1) adbutils 全局那个 `adb` 的 socket_timeout 是 None，adb server 卡住时会挂死；
+#   2) `device_list()` 逐台往返 get_state()，且 iter_device() 里写死
+#      `if info.state != "device": continue` —— offline/unauthorized 会被整条丢掉，
+#      而且任意一台抛 AdbError 就整张表空。
+# `AdbClient.list()` 一条 `host:devices` 拿全表（含 offline），一次往返。
+_ADB_CLIENT = adbutils.AdbClient(socket_timeout=3.0)
+
+
+def list_devices() -> list[tuple[str, str]]:
+    """[(serial, state)]，state 可能是 device / offline / unauthorized。"""
+    try:
+        return [(d.serial, d.state) for d in _ADB_CLIENT.list()]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 # 滚轮（NumberPicker）闭环参数。实测一次 700px 滑动约等于 +11 格 => ≈64px/格。
 WHEEL_PX_PER_UNIT = 64
 WHEEL_MAX_UNITS = 10   # 单次最多滑 10 格，再大就有惯性过冲
@@ -165,13 +183,22 @@ class Device:
     def __init__(self, serial: str | None = None, log=None):
         self.log = log or (lambda msg: None)
         if serial is None:
-            found = adbutils.adb.device_list()
+            devs = list_devices()
+            found = [s for s, st in devs if st == "device"]
             if not found:
+                # 有设备但没一台能用的（offline / 未授权）：这是「插着但没进来」，
+                # 跟「根本没插」是两件事，分开报，否则用户会去拔插 USB 线。
+                if devs:
+                    first, st = devs[0]
+                    raise UiError(
+                        f"设备 {first} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，"
+                        "稍候会自动重连。"
+                    )
                 raise UiError(
                     "未检测到设备。请确认：USB 已连接、已开启 USB 调试、"
                     "并在手机弹窗中点了「允许」。"
                 )
-            serial = found[0].serial
+            serial = found[0]
         self.d = adbutils.adb.device(serial=serial)
         self.serial = serial
         self._stayon_changed = False
@@ -237,8 +264,10 @@ class Device:
         while True:
             deadline += self._ctl_gate()
             try:
-                for d in adbutils.adb.device_list():
-                    if d.serial == self.serial and d.get_state() == "device":
+                # 用 state 字段判断，不再逐台 get_state()：一次往返、且列表里
+                # 有别的半死设备时不会把这一台也带成「看不见」。
+                for serial, state in list_devices():
+                    if serial == self.serial and state == "device":
                         self.d = adbutils.adb.device(serial=self.serial)
                         return
             except Exception:
