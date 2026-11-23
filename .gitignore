@@ -41,10 +41,10 @@ _gms_guard/
 # only promoted assets belong in web-src/public, tools/ or assets/.
 /_*
 
-# Tool-level one-off debug scripts
-tools/_tmp_*.py
-tools/_tmp_*.txt
-tools/_logcat_*.txt
+# Tool-level one-off debug scripts & scratch artifacts:
+# everything under tools/ starting with "_" is disposable working material
+# (probe scripts, screenshots, extracted TPKs, icon caches).
+tools/_*
 
 # Large bundled music assets (12.8 MB) are not needed for the code
 资源/音乐资源/

@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import re
 import time
 
 from phone_ctl import (
@@ -65,6 +66,27 @@ def _set_battery(dev: Device, r: Runner, level: int) -> None:
     dev.shell(f"dumpsys battery set level {level}")
 
 
+def reset_battery(dev: Device, r: Runner | None = None) -> None:
+    """还原真实电池读数 —— 不还原会污染后续所有跟电量相关的判断。
+
+    `dumpsys battery set` 改的是系统 BatteryManager 的读数且**是持久的**，
+    只有 `dumpsys battery reset` 能还原。不还原的后果：跑完这张卡手机一直
+    以为自己只有 8% 电 → 系统过一会儿自己进省电模式 → 而本卡的前提正是
+    「未进入省电模式」（_ensure_not_power_save 会直接抛错），第二次就再也
+    出不来；省电卡（要求 30%）也会被一起带偏。
+    """
+    try:
+        dev.shell("dumpsys battery reset")
+        time.sleep(0.5)
+        raw = dev.shell("dumpsys battery")
+        m = re.search(r"level:\s*(\d+)", raw)
+        if r:
+            r.log(f"已还原电池读数（level={m.group(1) if m else '?'}）")
+    except Exception as exc:                       # 收尾失败不影响卡片结果
+        if r:
+            r.log(f"还原电池读数时出错（不影响卡片）：{exc}")
+
+
 def _trigger(dev: Device, r: Runner) -> None:
     """电量 >10% 掉到 ≤10%：先置高、等稳定、再置低，制造真实掉电事件。
 
@@ -81,15 +103,23 @@ def _trigger(dev: Device, r: Runner) -> None:
     r.ok(f"触发电量 {HIGH_LEVEL}% → {LOW_LEVEL}%（非充电，syncBatteryReminder 派发电量卡）")
 
 
-def _find_card(dev: Device, r: Runner, max_swipes: int = 8) -> bool:
+def _find_card(dev: Device, r: Runner, max_swipes: int = 8,
+               budget_sec: float | None = None) -> bool:
     """竖滑 AI Suggestions 轮播，按电量卡稳定 rid（save_mode_button 等）定位。
 
     电量卡是文字模式渲染，rid 语言无关、比白卡像素判定可靠。
+
+    budget_sec 是「找卡超时」（前端那个 wait_sec 旋钮）。以前这个参数
+    注册了却从没被读，改大改小都毫无效果；现在它真的限制最多滑多久。
     """
     r.step("滑动智慧建议轮播寻找电量卡")
     cx = (WIDGET[0] + WIDGET[2]) // 2
     yb, yt = WIDGET[3] - 140, WIDGET[1] + 140
+    started = time.time()
     for i in range(max_swipes):
+        if budget_sec is not None and i and time.time() - started >= budget_sec:
+            r.log(f"找卡超时（{int(budget_sec)} 秒），停止继续滑轮播")
+            break
         r.check()
         try:
             ns = dev.dump()
@@ -111,44 +141,63 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 20,
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
-    result = {"high_level": HIGH_LEVEL, "low_level": LOW_LEVEL}
+    # 前端「找卡超时」旋钮：以前注册了但 run() 从不读，改了没任何效果。
+    # 夹在注册表声明的 5~120 秒内，默认 20 秒。
+    try:
+        wait_sec = max(5, min(120, int(wait_sec)))
+    except (TypeError, ValueError):
+        wait_sec = 20
+    result = {"high_level": HIGH_LEVEL, "low_level": LOW_LEVEL,
+              "wait_sec": wait_sec}
 
-    _prepare(dev, r)
-    dev.key(KEY_HOME)
-    time.sleep(0.6)
-    dev.stayon(True)
+    try:
+        _prepare(dev, r)
+        dev.key(KEY_HOME)
+        time.sleep(0.6)
+        dev.stayon(True)
 
-    _ensure_not_power_save(dev, r)
-    _trigger(dev, r)
+        _ensure_not_power_save(dev, r)
+        _trigger(dev, r)
 
-    found = _find_card(dev, r)   # rid dump 判据（save_mode_button 等），真机 5/5=100%
-    result["card_found"] = found
+        found = _find_card(dev, r, budget_sec=wait_sec)   # rid dump 判据（save_mode_button 等），真机 5/5=100%
+        result["card_found"] = found
 
-    r.step("确认电量提醒卡片")
-    ensure_home_before_confirm(dev, r)
-    # 电量卡由 launcher3 直接渲染（文字模式，rid 稳定），触发判据 = 轮播里 dump 到 save_mode_button 等 rid。
-    # 注意兜底顺序：没有 confirm_fn 时 `Runner.confirm()` 恒返回 True，所以
-    # 不能写成 `found or bool(r.confirm())` —— 那会在命令行直跑、根本没认到
-    # 卡的时候也判成功。只有前端那条路（带真正的自动识别回调）才允许兜底。
-    if found:
-        ok = True
-    elif r.confirm_fn is not None:
-        ok = bool(r.confirm())
-    else:
-        ok = False
-    if not ok:
-        raise UiError("未确认到电量提醒卡片。常见原因：①手机进了省电模式 ②轮播未滑到电量卡。"
-                      "电量卡每次都派发，多滑几屏通常能出现。")
-    r.ok(f"已确认电量提醒卡片（白卡={'是' if found else '未定位'}）")
+        r.step("确认电量提醒卡片")
+        ensure_home_before_confirm(dev, r)
+        # 电量卡由 launcher3 直接渲染（文字模式，rid 稳定），触发判据 = 轮播里 dump 到 save_mode_button 等 rid。
+        # 注意兜底顺序：没有 confirm_fn 时 `Runner.confirm()` 恒返回 True，所以
+        # 不能写成 `found or bool(r.confirm())` —— 那会在命令行直跑、根本没认到
+        # 卡的时候也判成功。只有前端那条路（带真正的自动识别回调）才允许兜底。
+        if found:
+            ok = True
+        elif r.confirm_fn is not None:
+            ok = bool(r.confirm())
+        else:
+            ok = False
+        if not ok:
+            raise UiError("未确认到电量提醒卡片。常见原因：①手机进了省电模式 ②轮播未滑到电量卡。"
+                          "电量卡每次都派发，多滑几屏通常能出现。")
+        r.ok(f"已确认电量提醒卡片（白卡={'是' if found else '未定位'}）")
 
-    dev.stayon(False)
-    result["device_time_after"] = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
-    result["steps"] = r._no
-    result["ok"] = True
-    result["summary"] = (
-        f"完成。电量从 {HIGH_LEVEL}% 掉到 {LOW_LEVEL}%（未进省电模式），"
-        "AI Suggestions 轮播出现电量提醒卡片。")
-    return result
+        result["device_time_after"] = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
+        result["steps"] = r._no
+        result["ok"] = True
+        result["summary"] = (
+            f"完成。电量从 {HIGH_LEVEL}% 掉到 {LOW_LEVEL}%（未进省电模式），"
+            "AI Suggestions 轮播出现电量提醒卡片。")
+        return result
+    finally:
+        # 收尾必须还原电池读数：`dumpsys battery set` 改的是系统 BatteryManager
+        # 的**真实读数**、会一直覆盖到下一次 reset。不还原的后果是——
+        # 跑完这张卡手机就一直以为自己只有 8% 电，过一会儿自己进省电模式，
+        # 而「电量提醒卡片」的前提正是「未进入省电模式」，于是**第二次再也出不来**；
+        # 另外省电卡/恢复卡也都在读电量（省电卡要求 30%），一并被带偏。
+        # 无论成功、失败、被停止都还原（放 finally），失败只记日志不抛。
+        reset_battery(dev, r)
+        # 同理把「保持亮屏」关掉：以前只在成功分支写 stayon(False)，一旦中途
+        # 抛错（最常见就是没认到卡）手机就一直亮着不睡，后面的卡需要息屏
+        # 跨整点（航班/快递/节日）时又得多花一轮解锁。
+        dev.stayon(False)
 
 
 if __name__ == "__main__":

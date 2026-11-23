@@ -1,4 +1,4 @@
-﻿"""跨国 / 跨城智能建议卡片触发场景。
+"""跨国 / 跨城智能建议卡片触发场景。
 
 两种触发方式，前端下拉框自选（method 参数）：
 
@@ -36,14 +36,14 @@ from scenario_birthday import (
     _unlock_with_retries,
     ensure_home_before_confirm,
 )
-from scenario_app_suggest import _service_component
+import card_inject
 
-DISPATCH_ACTION = "core.intent.action.DISPATCH_EVENT"
+DISPATCH_ACTION = card_inject.CORE_DISPATCH_ACTION
 DATA_TYPE = "LocationEvent"
 
-# DISPATCH_EVENT 的备用通道：TransAtomicBrain 的 DebugService
-BRAIN_ACTION = "brain.intent.action.DISPATCH_EVENT"
-BRAIN_COMPONENT = "com.transsion.atomicbrain/.debug.DebugService"
+# DISPATCH_EVENT 的通道：老固件是 TransAtomicBrain 的 .debug.DebugService
+# （brain.intent.action），17.00.00.119 起 release 包裁掉了它，实际走
+# DemoHost 的 .RuleMockService。二者由 card_inject.resolve_channel 运行时挑。
 
 # 上海人民广场 / 新德里市区
 SHANGHAI = (31.230416, 121.473701)
@@ -189,57 +189,32 @@ def location_event_json(city_code: str) -> str:
 def dispatch_location_event(dev: Device, data: str) -> str:
     """发 LocationEvent。
 
-    两条通道（和 Boomplay 卡片同一套，实测结论）：
-      通道 1：core.intent.action.DISPATCH_EVENT —— 用户给的原命令，需要
-              com.example.tpk.client/.RuleMockService，只在刷了 TPK 测试包的
-              机器上存在（本机 query-services 返回 "No services found"）。
-      通道 2：brain.intent.action.DISPATCH_EVENT + TransAtomicBrain 的
-              /.debug.DebugService —— 用 am start-service 显式启动。
-              不能用 am start-foreground-service：DebugService 不调
-              Service.startForeground()，5 秒后抛
-              ForegroundServiceDidNotStartInTimeException 并弹「Application
-              Error」对话框抢走桌面焦点（实测已复现）。
+    组件和 action 由 ``card_inject.resolve_channel`` 挑（老固件是
+    brain.intent.action.DISPATCH_EVENT + atomicbrain 的 .debug.DebugService，
+    17.00.00.119 起换成 DemoHost 的 .RuleMockService），**只用 am start-service**：
+    DebugService 不调 Service.startForeground()，用 am start-foreground-service
+    会在 5 秒后抛 ForegroundServiceDidNotStartInTimeException 并弹「Application
+    Error」对话框抢走桌面焦点（实测已复现）。
     """
     tail = (
         f'--es "data_type" "{DATA_TYPE}" '
         '--es "action_type" "listener" '
         f"--es \"json_data\" '{data}'"
     )
-
-    comp = _service_component(dev)
-    target = f"-n {comp} " if comp else ""
-    out = dev.shell(
-        "am start-foreground-service --user 0 "
-        f"{target}"
-        f'-a "{DISPATCH_ACTION}" {tail}'
-    )
-    if _dispatch_ok(out):
-        dev.log(f"LocationEvent 投递成功（通道 core.intent.action，"
-                f"组件 {comp or '（隐式）'}）")
-        return out
-
-    out2 = dev.shell(
-        "am start-service --user 0 "
-        f"-n {BRAIN_COMPONENT} "
-        f'-a "{BRAIN_ACTION}" {tail}'
-    )
-    dev.log(
-        f"LocationEvent 通道 core.intent.action 没人接收（{out.strip()[:90]}）\n"
-        f"  改走 TransAtomicBrain DebugService（brain.intent.action + "
-        f"am start-service）：{out2.strip()[:90]}")
-    return out2
+    component, action = card_inject.resolve_channel(dev)
+    out = dev.shell(f'am start-service --user 0 -n {component} -a "{action}" {tail}')
+    dev.log(f"LocationEvent 投递（{component} / {action}）："
+            f"{out.strip()[:120]}")
+    return out
 
 
 def _dispatch_ok(out: str) -> bool:
     """这条 mock 投递有没有真的送达。
 
-    没装 com.example.tpk.client 的机器上 query-services 返回
-    "No services found"，隐式启动必然报 "Not found; no service started."，
-    这种情况要走通道 2。
+    判定统一交给 ``card_inject.dispatch_ok``，别让两个模块对「失败」的定义
+    各有各的说法。
     """
-    bad = ("Not found" in out or "no service started" in out
-           or "Exception" in out)
-    return not bad
+    return card_inject.dispatch_ok(out)
 
 
 # ---------------------------------------------------------------- 主流程
@@ -323,16 +298,20 @@ def run(dev: Device | None = None, emit=None, *, method: str = "mock_country",
         raise UiError("wait_min 必须在 1~60 分钟之间")
     if not (5 <= int(wait_sec) <= 120):
         raise UiError("wait_sec 必须在 5~120 秒之间")
+    if not (5 <= int(settle_sec) <= 60):
+        raise UiError("settle_sec（回桌面后等待）必须在 5~60 秒之间")
 
     label = METHODS[method]
     result = {"method": method, "label": label, "wait_min": int(wait_min),
-              "wait_sec": int(wait_sec)}
+              "wait_sec": int(wait_sec), "settle_sec": int(settle_sec)}
 
     if method == "location":
-        ok = _run_location(dev, r, wait_min, wait_sec)
+        # 这里原来传的是 wait_sec —— 参数名对不上，settle_sec 这个前端旋钮
+        # （「回桌面后等待」5~60 秒）从来没生效过，实际固定等 10 秒。
+        ok = _run_location(dev, r, wait_min, settle_sec)
         result["summary_ok"] = (
             f"完成。定位先到上海亮屏 {wait_min} 分钟，再切到新德里亮屏 "
-            f"{wait_min} 分钟，上滑回桌面后应出现跨国 / 跨城卡片。")
+            f"{wait_min} 分钟，上滑回桌面等 {settle_sec} 秒，应出现跨国 / 跨城卡片。")
     else:
         ok = _run_mock(dev, r, method, wait_sec)
         result["city_code"] = CITY_CARDS[method][1]

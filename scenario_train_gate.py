@@ -135,6 +135,16 @@ CARD_KEYWORDS = (
     "D7923",
 )
 
+# 正常形态（无「变更」黄方块）的关键词。卡面上除了车次 D7923 还有
+# 「检票口 / بوابة التذكرة」「重庆西 / تشونغتشينغ الغربية」——
+# 阿语那两串以前没登记，选「阿拉伯语」触发这张卡时卡出来了也认不出来，
+# confirmed_ok 恒 False → 白跑一遍自动重试（card_probe.match_any 是
+# 纯子串匹配，不做语言归一）。
+CARD_KEYWORDS_NORMAL = (
+    "D7923", "检票口", "Ticket gate",
+    "بوابة التذكرة", "تشونغتشينغ الغربية",
+)
+
 
 def card_texts(lang: str, change: bool = True) -> dict[str, str]:
     """取该语言的渲染字段；``change=False`` 时切到无黄方块的正常形态。"""
@@ -155,7 +165,7 @@ def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         dev, emit,
         intent_id=INTENT_ID, service_id=SERVICE_ID,
         card_texts_map=CARD_TEXTS if change else CARD_TEXTS_NORMAL,
-        keywords=CARD_KEYWORDS if change else ("D7923", "检票口", "Ticket gate"),
+        keywords=CARD_KEYWORDS if change else CARD_KEYWORDS_NORMAL,
         tag="train_gate_change" if change else "train_gate",
         title=CARD_TITLE if change else "火车检票口卡片",
         wait_sec=wait_sec,

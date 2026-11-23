@@ -102,6 +102,22 @@ const ART: Record<string, CardArt> = {
   train_first_show: { src: "./cards/train_first_show_zh.png", alt: "火车卡片：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
   train_change: { src: "./cards/train_change_zh.png", alt: "火车卡片（改签）：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
 
+  /* 通用版火车 TPK（serviceId 36092 · AITIPS_Train_Reminder）的六种 UI 形态。
+     它们**不是六张卡**，是同一张卡的六个 page：宿主按载荷顶层的
+     cardData.pageId 去 TPK 里取 pages/<pageId>，和国内版 49171 切
+     「检票口变更」是同一套机制。素材全部来自真机直投后截的那一屏，
+     按卡片本体 486x486 紧框 (639,241)-(1125,727) 裁成 512x512 透明圆角。
+
+     为什么六个都登记：index 与 2info 版式逐节点相同（只差发车时间那行
+     灰字/黑字），3word / depart_time / seat / gate 的排版则肉眼一眼不同。
+     排查线上问题时要能对上「日志里说的是哪个 pageId」，所以每个都单独留图。 */
+  train_ui_index: { src: "./cards/train_ui_index_zh.png", alt: "火车卡片·竖排四段：G9401 / 重庆北 / 火车图标 / 成都东 / 06:40 PM, 15 Jun（灰字发车时间）" },
+  train_ui_2info: { src: "./cards/train_ui_2info_zh.png", alt: "火车卡片·发车时间黑字：G9401 / 重庆北 / 火车图标 / 成都东 / 06:40 PM, 15 Jun（黑字，与竖排四段版式相同）" },
+  train_ui_3word: { src: "./cards/train_ui_3word_zh.png", alt: "火车卡片·三站名同行：G9401 / 「重庆北 火车图标 成都东」同一行 / 灰字「发车」/ 06:40 PM, 15 Jun" },
+  train_ui_depart_time: { src: "./cards/train_ui_depart_time_zh.png", alt: "火车卡片·时间贴着出发站：G9401 / 重庆北 / 06:40 PM, 15 Jun（紧跟站名下）/ 火车图标 / 成都东" },
+  train_ui_seat: { src: "./cards/train_ui_seat_zh.png", alt: "火车卡片·座位号：G9401 / 「06车11C」大字 / 灰字「座位号」/ 底部白面板 06:40 PM, 15 Jun + 重庆北 · 蓝火车图标 · 成都东" },
+  train_ui_gate: { src: "./cards/train_ui_gate_zh.png", alt: "火车卡片·检票口（通用版 36092）：G9401 / 「B15」大字 / 灰字「检票口」/ 底部白面板 06:40 PM, 15 Jun + 重庆北 · 蓝火车图标 · 成都东" },
+
   /* 年度总结卡片（体验报告组）。文案 `Hi, your Annual Summary is ready. / 2026`
      是**云端下发**的英文内容，切系统语言也不变（实测中文机也出英文），
      所以不按语言分版本，单图登记即可。素材来自真机跑 yearly_summary 场景时
@@ -564,44 +580,182 @@ const LANG_ART: Record<string, CardLangArt[]> = {
  * cross_region（真实改定位，可能出上面任意一张）的沉浸页陈列全部 9 张；
  * cross_city_delhi / cross_city_newdelhi 各陈列自己那 3 张。
  *
- * 图的来源分三种：
- *   · 欢迎卡 / 跨国三张 —— 真机实拍（见上面 LANG_ART 的说明）。
- *   · 美食 / 地标 4 张 —— 也是真机实拍：用仓库自带的
+ * 九张全部是真机实拍，版式同族：实拍底图 + 左上白字标题 + 灰字副标题 + 左下小图标。
+ *   · 欢迎卡 / 跨国三张 —— 见上面 LANG_ART 的说明（本来就有）。
+ *   · 美食 / 地标 6 张 —— 用仓库自带的
  *     tools.make_card_art.cutout_png 从真机截图里按卡片本体紧框
  *     (571,220)-(1005,654)（1080 屏；1208 屏等比放大）抠成 512 透明圆角。
- *     源截图：德里地标 _del_step4.png / _x6_en_city5.png、
- *            德里美食 _del_step5.png / roamen_try_miss.png、
- *            新德里地标 _nd_s0.png / _en_city1057.png。
- *   · 新德里美食 —— 真机**没采到**这张卡（仓库里只拍到德里的坦度里鸡），
- *     这张是按同族风格自绘的占位 UI，等真机补拍后替换。
- * 英文版只有美食/地标采到了；阿语版一张都没采到，所以沉浸页主图走中文。 */
-const CROSS_CARDS: Record<string, CardLangArt> = {
-  country_apps: { lang: "zh", label: "应用中心", src: "./cards/cross_country_apps_zh.png", alt: "跨国卡片·应用中心：整张白卡，顶部粗体「Local Apps」，下半部 Messenger / 1.1.1.1 / ChatGPT / X 等应用图标" },
-  country_data: { lang: "zh", label: "漫游流量", src: "./cards/cross_country_zh.png", alt: "跨国漫游流量卡片：白卡 + 左上「中国」定位胶囊 + 天际线插画，「漫游流量 / 多档流量套餐，自由选择」" },
-  country_translate: { lang: "zh", label: "面对面翻译", src: "./cards/cross_country_translate_zh.png", alt: "跨国卡片·面对面翻译：浅绿色卡 + 两张浅蓝圆角按钮，「面对面翻译 / 拍照翻译」" },
-  delhi: { lang: "zh", label: "德里", src: "./cards/cross_city_delhi_zh.png", alt: "跨城卡片·德里：德里城市航拍底图，左上白字「欢迎来到 德里」" },
-  delhi_food: { lang: "zh", label: "德里美食", src: "./cards/cross_city_delhi_food_zh.png", alt: "跨城卡片·德里美食（中文）：坦度里鸡「炭火烤香，香料与烟雾共舞」" },
-  delhi_landmark: { lang: "zh", label: "德里地标", src: "./cards/cross_city_delhi_landmark_zh.png", alt: "跨城卡片·德里地标（中文）：胡马雍陵「石影静谧，王朝回声低语」" },
-  newdelhi: { lang: "zh", label: "新德里", src: "./cards/cross_city_newdelhi_zh.png", alt: "跨城卡片·新德里：莲花庙金顶蓝天底图，左上白字「欢迎来到 新德里」" },
-  newdelhi_food: { lang: "zh", label: "新德里美食", src: "./cards/cross_city_newdelhi_food_zh.png", alt: "跨城卡片·新德里美食：粉红渐变自绘占位卡，「新德里美食推荐 / 品味都会佳肴」+ 帕尼普里 / 塔利套餐 / 库尔菲三条目" },
-  newdelhi_landmark: { lang: "zh", label: "新德里地标", src: "./cards/cross_city_newdelhi_landmark_zh.png", alt: "跨城卡片·新德里地标（中文）：印度门「凯旋门，印度的象征」" },
-};
-
-const ZOOM_GALLERY: Record<string, CardLangArt[]> = {
-  cross_region: [
-    CROSS_CARDS.country_apps, CROSS_CARDS.country_data, CROSS_CARDS.country_translate,
-    CROSS_CARDS.delhi, CROSS_CARDS.delhi_food, CROSS_CARDS.delhi_landmark,
-    CROSS_CARDS.newdelhi, CROSS_CARDS.newdelhi_food, CROSS_CARDS.newdelhi_landmark,
+ *
+ * 「美食 / 地标」这两类卡一开始采不到，不是卡出不来，而是**采集脚本漏了**：
+ * _cb16.py（新德里那次）只在文字含「欢迎来到 / 新德里 / 印度门」时才截图，
+ * 美食卡的文案（黄油鸡 / 坦度里鸡）不含这些词，所以轮播到也不会被存下来；
+ * 德里那次的 _cb14.py 没有关键词过滤、每屏都截，才捕到了坦度里鸡。
+ * 改成无过滤地逐屏采集后，新德里的黄油鸡就出来了。
+ *
+ * 两座城各出一道菜、一处地标（都是真机出的卡，不是我们画��）：
+ *   · 德里   —— 美食：坦度里鸡 Tandoori Chicken / 地标：胡马雍陵 Humayun's Tomb
+ *   · 新德里 —— 美食：黄油鸡 Butter Chicken / 地标：印度门 India Gate
+ *
+ * 三语都采到了（中/英/阿各一张），采集方式：LK7k 切 locale → 投
+ * LocationEvent {country_code: IN, city_code 1148/1057} → 小部件轮播逐屏截图。
+ * 设备只有 ar-EG（没有 ar-SA），见 locale_switch.py 的说明。
+ * 「漫游流量」卡除外 —— en-US 下它被 TACS 白名单过滤，真机出不来，所以只有中/阿。 */
+const CROSS_CARDS: Record<string, CardLangArt[]> = {
+  country_apps: [
+    { lang: "zh", label: "应用中心", src: "./cards/cross_country_apps_zh.png", alt: "跨国卡片·应用中心（中文）：整张白卡，顶部粗体「Local Apps」，下半部 Messenger / 1.1.1.1 / ChatGPT / X 等应用图标" },
+    { lang: "en", label: "English", src: "./cards/cross_country_apps_en.png", alt: "跨国卡片·应用中心（英文）：白卡「Local Apps / Top Recommended」+ 应用图标行" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_country_apps_ar.png", alt: "跨国卡片·应用中心（阿语，RTL）：白卡「التطبيقات المحلية / أعلى التوصيات」+ 应用图标行" },
   ],
-  cross_city_delhi: [CROSS_CARDS.delhi, CROSS_CARDS.delhi_food, CROSS_CARDS.delhi_landmark],
-  cross_city_newdelhi: [CROSS_CARDS.newdelhi, CROSS_CARDS.newdelhi_food, CROSS_CARDS.newdelhi_landmark],
+  country_data: [
+    { lang: "zh", label: "漫游流量", src: "./cards/cross_country_zh.png", alt: "跨国漫游流量卡片（中文）：白卡 + 左上「中国」定位胶囊 + 天际线插画，「漫游流量 / 多档流量套餐，自由选择」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_country_ar.png", alt: "跨国漫游流量卡片（阿语，RTL）：白卡 + 右上「الصين」定位胶囊 + 天际线插画" },
+  ],
+  country_translate: [
+    { lang: "zh", label: "面对面翻译", src: "./cards/cross_country_translate_zh.png", alt: "跨国卡片·面对面翻译（中文）：浅绿底卡 + 两张浅蓝圆角按钮，「面对面翻译 / 拍照翻译」" },
+    { lang: "en", label: "English", src: "./cards/cross_country_translate_en.png", alt: "跨国卡片·面对面翻译（英文）：「Face-to-face Translation / Image Translation」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_country_translate_ar.png", alt: "跨国卡片·面对面翻译（阿语，RTL）：「الترجمة وجها لوجه / ترجمة الصور」" },
+  ],
+  delhi: [
+    { lang: "zh", label: "德里", src: "./cards/cross_city_delhi_zh.png", alt: "跨城卡片·德里（中文）：德里城市航拍底图，左上白字「欢迎来到 德里」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_delhi_en.png", alt: "跨城卡片·德里（英文）：「Welcome to Delhi」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_delhi_ar.png", alt: "跨城卡片·德里（阿语，RTL）：「مرحبًا بكم في دلهي」" },
+  ],
+  delhi_food: [
+    { lang: "zh", label: "德里美食", src: "./cards/cross_city_delhi_food_zh.png", alt: "跨城卡片·德里美食（中文）：坦度里鸡「炭火烤香，香料与烟雾共舞」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_delhi_food_en.png", alt: "跨城卡片·德里美食（英文）：Tandoori Chicken「Char-Grilled Aroma, Where Spices Dance with Smoke」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_delhi_food_ar.png", alt: "跨城卡片·德里美食（阿语，RTL）：دجاج تندوري「نكهة الشواء على الفحم، حيث ترقص التوابل مع الدخان」" },
+  ],
+  delhi_landmark: [
+    { lang: "zh", label: "德里地标", src: "./cards/cross_city_delhi_landmark_zh.png", alt: "跨城卡片·德里地标（中文）：胡马雍陵「石影静谧，王朝回声低语」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_delhi_landmark_en.png", alt: "跨城卡片·德里地标（英文）：Humayun's Tomb「Silent Shadows of Stone, Whispers of an Empire」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_delhi_landmark_ar.png", alt: "跨城卡片·德里地标（阿语，RTL）：ضريح همايون「ظلال صامتة من الحجر، همسات الإمبراطورية」" },
+  ],
+  newdelhi: [
+    { lang: "zh", label: "新德里", src: "./cards/cross_city_newdelhi_zh.png", alt: "跨城卡片·新德里（中文）：莲花庙金顶蓝天底图，左上白字「欢迎来到 新德里」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_newdelhi_en.png", alt: "跨城卡片·新德里（英文）：「Welcome to New Delhi」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_newdelhi_ar.png", alt: "跨城卡片·新德里（阿语，RTL）：«مرحباً بكم في نيودلهي»" },
+  ],
+  newdelhi_food: [
+    { lang: "zh", label: "新德里美食", src: "./cards/cross_city_newdelhi_food_zh.png", alt: "跨城卡片·新德里美食（中文）：黄油鸡「奶油浓郁，香气扑鼻的美味」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_newdelhi_food_en.png", alt: "跨城卡片·新德里美食（英文）：Butter Chicken「Creamy, Rich, and Aromatic Delight」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_newdelhi_food_ar.png", alt: "跨城卡片·新德里美食（阿语，RTL）：دجاج بالزبدة «متعة كريمية وغنية وعطرية»" },
+  ],
+  newdelhi_landmark: [
+    { lang: "zh", label: "新德里地标", src: "./cards/cross_city_newdelhi_landmark_zh.png", alt: "跨城卡片·新德里地标（中文）：印度门「凯旋门，印度的象征」" },
+    { lang: "en", label: "English", src: "./cards/cross_city_newdelhi_landmark_en.png", alt: "跨城卡片·新德里地标（英文）：India Gate「Triumphant Arch, a Symbol of India」" },
+    { lang: "ar", label: "العربية", src: "./cards/cross_city_newdelhi_landmark_ar.png", alt: "跨城卡片·新德里地标（阿语，RTL）：بوابة الهند «قوس النصر، رمز الهند»" },
+  ],
+
+  /* 通用版火车卡（TPK 36092 · AITIPS_Train_Reminder）的六种形态 —— 同一张卡片的六个 page。
+     每个变体一个键，键名就是场景 id（train_ui_index / _2info / …），
+     点开哪个场景就只看它自己那一页的图 —— 六个摆在一起时缩略图版式高度相似
+     （index 与 2info 只差发车时间那行灰/黑），分不清哪个是哪个，
+     所以 ZOOM_GALLERY 里**不再**把六张列成一组。
+
+     留在这个 CROSS_CARDS 表里而不是上面的 ART，是因为需要 label 字段：
+     灯箱副标题要能报出「这一页叫什么」（竖排四段 / 座位号 / 检票口…），
+     排查现场只会说「出的是哪种火车卡」，得能一眼对上日志里的 cardData.pageId。
+     cardVariantLabel() 就是从这里取 label 的。
+
+     只用中文版：这六张是同一份 data（G9401 / 重庆北 → 成都东 / 06:40 PM, 15 Jun）
+     直接投出去截的，语言切换不影响版式，没必要为每种再存三份图。 */
+  train_ui_index: [
+    { lang: "zh", label: "竖排四段", src: "./cards/train_ui_index_zh.png", alt: "火车卡片·竖排四段（index.json）：G9401 / 重庆北 / 火车图标 / 成都东 / 灰字 06:40 PM, 15 Jun" },
+  ],
+  train_ui_2info: [
+    { lang: "zh", label: "时间黑字", src: "./cards/train_ui_2info_zh.png", alt: "火车卡片·时间黑字（index_2info.json）：版式同竖排四段，仅发车时间由灰字变黑字" },
+  ],
+  train_ui_3word: [
+    { lang: "zh", label: "三站名同行", src: "./cards/train_ui_3word_zh.png", alt: "火车卡片·三站名同行（index_3word.json）：「重庆北 火车图标 成都东」并排一行，下方灰字「发车」+ 时间" },
+  ],
+  train_ui_depart_time: [
+    { lang: "zh", label: "时间贴出发站", src: "./cards/train_ui_depart_time_zh.png", alt: "火车卡片·时间贴出发站（index_depart_time.json）：06:40 PM, 15 Jun 紧贴在重庆北下方" },
+  ],
+  train_ui_seat: [
+    { lang: "zh", label: "座位号", src: "./cards/train_ui_seat_zh.png", alt: "火车卡片·座位号（index_seat.json）：「06车11C」大字 + 灰字「座位号」+ 底部白面板时间与站点" },
+  ],
+  train_ui_gate: [
+    { lang: "zh", label: "检票口", src: "./cards/train_ui_gate_zh.png", alt: "火车卡片·检票口（index_ticket_gate.json）：「B15」大字 + 灰字「检票口」+ 底部白面板时间与站点" },
+  ],
+
+  /* 接驳卡（TPK 40503）另外两页 —— 和上面火车六变体同一个道理：不是新卡，
+     是同一张卡换了 pageId，差别只有底部那个 *Visibility 字段。
+     真实链路由 TransferRideIntent.resolvePageId() 按「滴滴 / 支付宝装没装」挑页：
+     只装滴滴 → index_taxi_only.json（只剩「打车」），
+     只装支付宝 → index_transit_only.json（只剩「公交地铁」）。
+     键名就是场景 id，各**恰好一条**记录 —— cardVariantLabel() 靠 length === 1
+     才认这是「一个变体」并报出形态名。 */
+  transfer_ride_taxi_only: [
+    { lang: "zh", label: "只有打车", src: "./cards/transfer_ride_taxi_only_zh.png", alt: "接驳建议卡片·只有打车（index_taxi_only.json）：底部两个方块按钮里只剩左边「打车」，公交地铁那侧 gone" },
+  ],
+  transfer_ride_transit_only: [
+    { lang: "zh", label: "只有公交地铁", src: "./cards/transfer_ride_transit_only_zh.png", alt: "接驳建议卡片·只有公交地铁（index_transit_only.json）：底部只剩「公交地铁」，打车那侧 gone" },
+  ],
 };
 
-/** 沉浸页陈列的一组关联卡（不是多语言，而是同场景/同城市的一组卡）；
- *  没有就返回空数组，调用方退回 cardLangArts（多语言）或单图模式。 */
-export function immersiveGallery(scenarioId: string | undefined): CardLangArt[] {
+
+/* 沉浸页陈列哪几张卡 —— 存的是 CROSS_CARDS 的键，不是图片本身。
+ *   cross_region —— 真实改定位，可能出下面任意一张，所以陈列全部 9 张。
+ *   cross_city_delhi / cross_city_newdelhi —— 只陈列自己那座城的 3 张。
+ *
+ * 注意这里存的是「卡」不是「图」：cross_region 要的是 9 张卡 UI，
+ * 不是 9 张卡 × 3 种语言 = 27 张图。语言版本由 immersiveGallery 按需挑，
+ * 默认给中文版（每张卡第一张就是中文）。 */
+const ZOOM_GALLERY: Record<string, string[][]> = {
+  cross_region: [
+    ["country_apps", "country_data", "country_translate"],
+    ["delhi", "delhi_food", "delhi_landmark"],
+    ["newdelhi", "newdelhi_food", "newdelhi_landmark"],
+  ],
+  cross_city_delhi: [["delhi", "delhi_food", "delhi_landmark"]],
+  cross_city_newdelhi: [["newdelhi", "newdelhi_food", "newdelhi_landmark"]],
+
+  /* 火车卡六个 UI 变体、接驳卡两个 UI 变体**都故意不登记在这里**：它们是同一张
+     卡的不同 page，点开任意一个若把同组的一起摆出来，缩略图版式高度相似、
+     分不清哪个是哪个（用户反馈「都是 6 个，太难区分」）。现在每个变体只显示
+     自己那一页，图直接从 CROSS_CARDS 里取，CardZoom 因为拿不到沉浸图库就
+     退回单图布局。 */
+};
+
+/** 沉浸页陈列的一组关联卡（不是多语言，而是同场景/同城市的一组卡）。
+ *
+ *  cross_region 返回 9 张卡 UI（跨国 3 + 跨城 6），不是 27 张图 ——
+ *  每张卡只给一个语言版本。
+ *
+ *  @param lang 想要哪种语言就传 zh/en/ar；不传默认中文。
+ *    「漫游流量」只有中/阿两版（en-US 下这条 intent 被 TACS 白名单过滤，
+ *    真机出不来），所以传 en 时它自动退回中文版。
+ *  没有沉浸图库的场景返回空数组，调用方退回 cardLangArts（多语言）
+ *  或单图模式。 */
+export function immersiveGallery(scenarioId: string | undefined, lang?: CardLang): CardLangArt[] {
   if (!scenarioId) return [];
-  return ZOOM_GALLERY[scenarioId] ?? [];
+  const groups = ZOOM_GALLERY[scenarioId];
+  if (!groups) return [];
+  const out: CardLangArt[] = [];
+  for (const group of groups) {
+    for (const key of group) {
+      const versions = CROSS_CARDS[key];
+      if (!versions?.length) continue;
+      const hit = lang ? versions.find((a) => a.lang === lang) : undefined;
+      out.push(hit ?? versions[0]);
+    }
+  }
+  return out;
+}
+
+/** 火车卡 UI 变体的形态名（「竖排四段」「座位号」「检票口」…）。
+ *
+ *  六个变体共用同一个 intentId，difference 只在载荷顶层的 cardData.pageId，
+ *  版式差异有时候肉眼看不出（index 与 2info 只差发车时间那行的灰/黑），
+ *  所以灯箱副标题要能报出「这是哪一页」。
+ *  不是变体就返回空串，调用方按原逻辑处理。 */
+export function cardVariantLabel(scenarioId: string | undefined): string {
+  if (!scenarioId) return "";
+  const versions = CROSS_CARDS[scenarioId];
+  // 只有「一条记录 = 一个变体」的卡才算变体；跨国/跨城那些键各自有三语版本，
+  // 它们是陈列用的卡池、不是某个场景自己的那一页，不能拿来当副标题。
+  if (!versions?.length || versions.length > 1) return "";
+  return versions[0].label;
 }
 
 /** 这张卡的全部语言版本；单图卡片返回空数组（灯箱退回单图模式）。 */

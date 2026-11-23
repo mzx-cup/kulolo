@@ -28,6 +28,7 @@ import adbutils
 import card_gallery
 import card_probe
 import card_thumbs
+import fast_clock
 import freq_control
 import locale_kit
 import locale_switch
@@ -57,8 +58,10 @@ import scenario_personal_knowledge
 import scenario_worship_mode
 import scenario_battery
 import scenario_transfer_ride
+import scenario_transfer_variant
 import scenario_train_transfer
 import scenario_train_gate
+import scenario_train_variant
 from phone_ctl import Device, UiError
 
 HOST = "127.0.0.1"
@@ -178,6 +181,54 @@ _ACCUM_PARAM = {"key": "accum_min", "type": "number",
                 "label": "补前台时长（0 = 按差额自动算）",
                 "value": 0, "min": 0, "max": 60, "unit": "分钟"}
 
+# 音乐卡用哪个 App 发推荐事件。留空 = 自动，按「网易云 → 酷狗 → 酷我 →
+# YouTube Music」挑第一个已装的；一个都没装就按同样顺序去共享盘找包安装。
+# 为什么要让用户选：规则 10043 的白名单是「任一个都行」，原来写死 YouTube
+# Music 且已装就直接用，国内机器上它经常装着但打不开（没网/没登录），
+# 用户明明在用网易云，卡片却推荐一个点不开的 App。
+#
+# 选中的包名同时决定两件事：发 AppSuggestEvent 时 app_list 里传谁，以及
+# **卡片点开后跳到哪个 App**（实测点击走的是 brain 的推断结果，跟 TPK 里
+# 写的 packageName 无关）。所以这里选网易云就必须真的装上网易云。
+#
+# 10043 白名单（95 条）里有 com.netease.cloudmusic / com.kugou.android /
+# com.kuwo.kwmusic / com.google.android.apps.youtube.music，四个都在。
+# 注意 com.tencent.qqmusic 不在这条白名单里（它走 10044），别加进来。
+_MUSIC_PKG_PARAM = {
+    "key": "pkg", "type": "select", "label": "用哪个 App",
+    "value": "",
+    "options": [
+        {"v": "", "t": "自动（优先网易云音乐）"},
+        {"v": "com.netease.cloudmusic", "t": "网易云音乐"},
+        {"v": "com.kugou.android", "t": "酷狗音乐"},
+        {"v": "com.kuwo.kwmusic", "t": "酷我音乐"},
+        {"v": "com.google.android.apps.youtube.music", "t": "YouTube Music"},
+    ],
+}
+
+# 视频卡用哪个 App 发推荐事件。留空 = 自动，按「抖音 → B 站 → 快手 → 腾讯
+# 视频 → 爱奇艺 → 优酷 → YouTube」挑第一个已装的。
+# 理由和音乐卡一样：10102 的 ability 9 是白名单「任一个都行」，原来写死
+# com.google.android.youtube 且已装就直接用，国内机器上它经常装着但打不开，
+# 用户明明在用抖音/B站，卡片却推荐一个点不开的 App。
+# 下面每个包都逐条核对过在 10102 的白名单里（白名单共 59 条）。
+_VIDEO_PKG_PARAM = {
+    "key": "pkg", "type": "select", "label": "用哪个 App",
+    "value": "",
+    "options": [
+        {"v": "", "t": "自动（优先国内 App）"},
+        {"v": "com.ss.android.ugc.aweme", "t": "抖音"},
+        {"v": "tv.danmaku.bili", "t": "哔哩哔哩"},
+        {"v": "com.smile.gifmaker", "t": "快手"},
+        {"v": "com.tencent.qqlive", "t": "腾讯视频"},
+        {"v": "com.qiyi.video", "t": "爱奇艺"},
+        {"v": "com.youku.phone", "t": "优酷"},
+        {"v": "com.google.android.youtube", "t": "YouTube"},
+        {"v": "com.instagram.android", "t": "Instagram"},
+    ],
+}
+
+
 # 「第几次触发」：给所有带频控的卡片用。
 #
 # 为什么要它：频控计数（ability 21/22/35/43）存在设备里，同一个卡在一个周期内
@@ -211,7 +262,7 @@ AUTO_RETRY_PARAM = {
 def _life_card(*, cid: str, title: str, tag: str, desc: str, icon: str,
                card: str, keywords, params: list, specs: list) -> dict:
     """拼一个生活卡片场景（字段顺序和其它场景保持一致）。"""
-    return {
+    item = {
         "id": cid,
         "title": title,
         "tag": tag,
@@ -225,6 +276,7 @@ def _life_card(*, cid: str, title: str, tag: str, desc: str, icon: str,
         "hidden": {"card": card},
         "specs": specs,
     }
+    return item
 
 
 def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
@@ -257,6 +309,103 @@ def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
             "被 EventManager.shouldRunChinaTrainPipeline() 整条拦掉。"
         )
     return item
+
+
+def _train_variant_card(*, cid: str, title: str, tag: str, desc: str,
+                        variant: str, specs: list) -> dict:
+    """拼一个「通用版火车卡片 UI 形态」场景（TPK 36092 切页）。
+
+    与 _train_card 的区别：_train_card 走「写 12306 短信 → 感知器入库 →
+    TimeTick 驱动 checkTrain」那条真实链路（只有 first / change 两种，且
+    被 FANS 门槛挡掉一部分）；这里六个形态**全部走 mock 直投**，靠载荷
+    顶层的 cardData.pageId 切 TPK 页面，所以统一挂 scenario_train_variant。
+    """
+    return {
+        "id": cid,
+        "title": title,
+        "tag": tag,
+        "desc": desc,
+        "module": scenario_train_variant,
+        "group": "出行&快递服务",
+        "icon": "train",
+        "retryable": False,
+        "card_keywords": scenario_train_variant.variant_keywords(variant),
+        "hidden": {"variant": variant},
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "specs": specs,
+    }
+
+
+def _transfer_variant_card(*, cid: str, title: str, tag: str, desc: str,
+                           variant: str, specs: list) -> dict:
+    """拼一个「接驳建议卡 UI 形态」场景（TPK 40503 切页）。
+
+    与 transfer_ride 的区别：主场景会真的装/卸滴滴和支付宝（让真实链路也切成
+    这一页），这里**只切 pageId、不动设备** —— 不联网、不装包，纯粹看渲染。
+    """
+    return {
+        "id": cid,
+        "title": title,
+        "tag": tag,
+        "desc": desc,
+        "module": scenario_transfer_variant,
+        "group": "出行&快递服务",
+        "icon": "transit",
+        "retryable": False,
+        "card_keywords": scenario_transfer_variant.variant_keywords(variant),
+        "hidden": {"variant": variant},
+        "params": [
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+        ],
+        "specs": specs,
+    }
+
+
+# 「用哪个 App 承接接驳」：接驳卡底部那两个按钮真的靠滴滴 / 支付宝的包名跳转，
+# 所以「只看某一种形态」和「设备上装了什么」是同一件事，得让用户能选。
+# 空值不提交（前端 collectParams 跳过空串）= 按设备现状复刻真实链路。
+TRIGGER_APP_PARAM = {
+    "key": "trigger_app", "type": "select", "label": "用哪个 App 承接",
+    "value": "",
+    "options": [
+        {"v": "", "t": "自动（照设备现状，＝真实链路）"},
+        {"v": "didi", "t": "只要滴滴 → 底部只剩「打车」"},
+        {"v": "alipay", "t": "只要支付宝 → 底部只剩「公交地铁」"},
+        {"v": "both", "t": "两个都装 → 两个按钮都显示"},
+        {"v": "none", "t": "都不装 → 有些机器根本不出卡"},
+    ],
+}
+
+# 只留一个 App 时，另一个要不要卸掉。
+# 为什么需要：直投可以硬塞 pageId，所以「看某一页」不必真卸；但真实链路是
+# 靠 isAppInstalled 选页的，两个都装着时永远出「两个按钮」那一版。
+DROP_OTHER_PARAM = {
+    "key": "drop_other", "type": "select", "label": "另一个 App",
+    "value": "1",
+    "options": [
+        {"v": "1", "t": "卸掉（真实链路也会切成这一页）"},
+        {"v": "0", "t": "留着（只切渲染页，点按钮仍可能跳不过去）"},
+    ],
+}
+
+# 易安检卡只跟支付宝有关：规则 10099 的「app installed check」只列了
+# com.eg.android.AlipayGphone，卡片上 onClickCard 与 onClickReserve 也都是
+# alipays:// deeplink。所以这里没有滴滴、也没有「另一个 App」，只有装/卸/不管。
+# 键名沿用 trigger_app，后端 scenario_airport_security 直接转给
+# transfer_apps.resolve_alipay（它认 ALIPAY_TRIGGERS = ("", "alipay", "none")）。
+ALIPAY_APP_PARAM = {
+    "key": "trigger_app", "type": "select", "label": "支付宝",
+    "value": "",
+    "options": [
+        {"v": "", "t": "不动设备（直投照样出卡）"},
+        {"v": "alipay", "t": "确保装着 → 点「立即预约」真能跳"},
+        {"v": "none", "t": "卸掉 → 真实链路出不了卡、点了也没反应"},
+    ],
+}
 
 
 SCENARIOS = [
@@ -572,8 +721,10 @@ SCENARIOS = [
                 "默认 auto：先按用户口径四步走（系统时间调到 17:16 → 往短信收件箱"
                 "写一条取件码短信 → 时间调到 17:58 → 息屏两分钟 → 亮屏上滑解锁），"
                 "解锁后盯 10 秒；没出卡就自动走主路兜底 —— 把一条 MockIntentEvent "
-                "直投给 atomicbrain 的 DebugService，TACS 按 serviceId=03074 从 APK "
-                "预置目录加载 TPK 渲染成卡，绕开短信、感知器与规则引擎。"
+                "直投给宿主的 MOCK 入口（老固件是 atomicbrain 的 DebugService，"
+                "新固件自动改走 DemoHost 的 RuleMockService，缺包会自己装），"
+                "TACS 按 serviceId=03074 从 APK 预置目录加载 TPK 渲染成卡，"
+                "绕开短信、感知器与规则引擎。"
                 "选 mock 则跳过发短信与息屏，改完时间直接投卡（几秒出卡，调试用）。"
                 "不用 root、不装任何 App；卡片文案跟着系统语言走（中 / 英 / 阿）。",
         "module": scenario_courier,
@@ -593,6 +744,8 @@ SCENARIOS = [
              "value": 120, "min": 10, "max": 300, "unit": "秒"},
             {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            {"key": "day_offset", "type": "number", "label": "目标日期往后挪",
+             "value": 0, "min": 0, "max": 30, "unit": "天"},
         ],
         "hidden": {"sender": scenario_courier.DEFAULT_SENDER,
                    "body": scenario_courier.DEFAULT_BODY,
@@ -612,7 +765,8 @@ SCENARIOS = [
                 "默认 auto：先按真实短信链路跑 —— 把时间调到起飞前 24 小时的前"
                 "一分钟 → 用 sms-mock 技能写一条航班短信 → 息屏跨过那个整点 → "
                 "亮屏上滑解锁，解锁后盯 12 秒；没出卡就自动走主路兜底：把一条 "
-                "MockIntentEvent 直投给 atomicbrain 的 DebugService，TACS 按 "
+                "MockIntentEvent 直投给宿主的 MOCK 入口（atomicbrain 的 DebugService，"
+                "新固件自动改走 DemoHost 的 RuleMockService），TACS 按 "
                 "serviceId=65376 从 APK 预置目录加载 TPK 渲染成卡。"
                 "注意真实链路在非 FANS 版 ROM 上**必然不出卡** —— "
                 "rule/engine/flight/FlightManager.isEnabled() 的第一道门槛就是 "
@@ -685,12 +839,18 @@ SCENARIOS = [
         "tag": "airport_security · express security · flight",
         "desc": "让桌面智慧建议出现「易安检预约 / 查询到待出行航班，预约易安检，"
                 "过检更快速 / 立即预约」那张卡。走 mock 直投：把一条 MockIntentEvent "
-                "投给 atomicbrain 的 DebugService，TACS 按 serviceId=01468 从 APK "
+                "投给宿主的 MOCK 入口（atomicbrain 的 DebugService，新固件自动改走"
+                " DemoHost 的 RuleMockService），TACS 按 serviceId=01468 从 APK "
                 "预置目录加载 TPK 渲染成卡。"
                 "这张卡的真实规则 rule_id=10099 里带一条 "
                 "`app installed check ability`（values=[com.eg.android.AlipayGphone]），"
                 "所以真实链路**必须装了支付宝**才出——这就是「下了支付宝才出易安检」的"
                 "代码级出处；直投路径不经过规则引擎，没装支付宝也能出。"
+                "卡片上 onClickCard 与 onClickReserve 是同一个 alipays:// deeplink，"
+                "没装支付宝时点整张卡和点「立即预约」都不会有任何反应（和接驳卡"
+                "「公交地铁」同机制）。反编译里 AppInstallCheckAbility 只有 "
+                "PMUtils.isAppInstalled，**没有任何下载/安装调用**——系统不会因为"
+                "需要它就去装，这一步得人手来。这里可以用「支付宝」参数代替手动装/卸。"
                 "采图时中文第 6 屏、英文第 3 屏、阿语第 7 屏露出。",
         "module": scenario_airport_security,
         "group": "出行&快递服务",
@@ -700,10 +860,12 @@ SCENARIOS = [
         "params": [
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            ALIPAY_APP_PARAM,
         ],
         "specs": [
             {"k": "规则", "v": "10099 · 需装支付宝（真链路）"},
             {"k": "主路", "v": "MockIntentEvent 直投 01468"},
+            {"k": "App", "from": "trigger_app"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
@@ -741,7 +903,13 @@ SCENARIOS = [
                 "打车 · 公交地铁」那张卡。走 mock 直投：TACS 按 serviceId=40503 加载 "
                 "TPK 渲染成卡，渲染字段是 tvTitle / tvSubtitle / tvTaxiLabel / "
                 "tvTransitLabel。TPK 里其实有三套 page（两个按钮都显示 / 只显示打车 / "
-                "只显示公交），直投统一走 index.json。"
+                "只显示公交）。反编译 classes4.dex 的 TransferRideIntent."
+                "resolvePageId() 证实：它只调 PMUtils.isAppInstalled 查这两个包名，"
+                "按结果挑页面，**从不下载/安装 App** —— 两个都没装时它返回 null、"
+                "getCardData 直接不出卡，只装一个就只剩一个按钮。这也解释了"
+                "「点击没反应」：onClickTaxi 是显式 componentName 拉起滴滴 "
+                "SplashActivity、onClickTransit 是 alipays:// deeplink，没装就无从跳转。"
+                "这里可以用「用哪个 App 承接」手动装/卸滴滴和支付宝，并指定投哪一页。"
                 "规则 rule_id=10100 只有一条恒满足的空条件，但它只在航班抵达后由 "
                 "FlightManager 发出，所以真实链路同样被 fans 门槛挡住。"
                 "采图时中文第 7 屏、英文第 7 屏、阿语第 6 屏露出。",
@@ -753,13 +921,55 @@ SCENARIOS = [
         "params": [
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            TRIGGER_APP_PARAM,
+            DROP_OTHER_PARAM,
         ],
         "specs": [
             {"k": "规则", "v": "10100 · 航班抵达后才发"},
             {"k": "主路", "v": "MockIntentEvent 直投 40503"},
+            {"k": "选页", "v": "index / index_taxi_only / index_transit_only"},
+            {"k": "App", "from": "trigger_app"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
+    _transfer_variant_card(
+        cid="transfer_ride_taxi_only",
+        title="接驳建议卡片 UI · 只有打车",
+        tag="transfer · shuttle · taxi only",
+        desc="同一张接驳卡的第二个 page：index_taxi_only.json —— 底部只剩「打车」，"
+             "「公交地铁」那侧 transitVisibility 被设成 gone。"
+             "真实链路里这条分支对应 TransferRideIntent.resolvePageId() 的"
+             "「只装了滴滴、没装支付宝」：PMUtils.isAppInstalled(com.sdu.didi.psnger)"
+             "为真、com.eg.android.AlipayGphone 为假，就返回这个名字。"
+             "这里只切渲染页、**不动设备上的 App**；"
+             "想让真实链路也切成这一页，用主场景「接驳建议卡片」的「用哪个 App 承接」。",
+        variant="taxi_only",
+        specs=[
+            {"k": "主路", "v": "直投 40503 + pageId 切页"},
+            {"k": "页", "v": "index_taxi_only.json"},
+            {"k": "版式", "v": "只剩「打车」，公交地铁 gone"},
+            {"k": "App", "v": "只装滴滴（真链路）"},
+        ],
+    ),
+    _transfer_variant_card(
+        cid="transfer_ride_transit_only",
+        title="接驳建议卡片 UI · 只有公交地铁",
+        tag="transfer · shuttle · transit only",
+        desc="同一张接驳卡的第三个 page：index_transit_only.json —— 底部只剩「公交地铁」，"
+             "「打车」那侧 taxiVisibility 被设成 gone。"
+             "真实链路里这条分支是「只装了支付宝、没装滴滴」：resolvePageId() 查到"
+             "com.eg.android.AlipayGphone 在、滴滴不在就返回它。"
+             "点「公交地铁」走的是 alipays://platformapi/startapp?appId=200011235 这个"
+             "deeplink，所以没装支付宝时这一页先出来了、点下去也没反应。"
+             "这里只切渲染页、不动设备；要连装/卸一起做，用主场景的「用哪个 App 承接」。",
+        variant="transit_only",
+        specs=[
+            {"k": "主路", "v": "直投 40503 + pageId 切页"},
+            {"k": "页", "v": "index_transit_only.json"},
+            {"k": "版式", "v": "只剩「公交地铁」，打车 gone"},
+            {"k": "App", "v": "只装支付宝（真链路）"},
+        ],
+    ),
     _life_card(
         cid="navi_amap_widget",
         title="导航卡片（高德通勤）",
@@ -816,16 +1026,18 @@ SCENARIOS = [
         desc="桌面智慧建议里的通用视频卡（「为你推荐 / 精彩视频」）：基于用户"
                 "使用视频 App 的习惯推荐，当前没在播放视频时出卡。发 "
                 "AppSuggestEvent（app_list 取白名单里已装的那个视频 App）后"
-                "回桌面实时找卡；每天上限 3 次、置顶 15 分钟、存在 60 分钟。",
+                "回桌面实时找卡；每天上限 2 次、置顶 15 分钟、距上次出卡要隔 "
+                "2 小时。用哪个 App 可以在参数里选，默认优先国内 App。",
         icon="video",
         card="video",
         keywords=scenario_life_card.VIDEO_KEYWORDS,
-        params=[_WAIT_PARAM],
+        params=[_WAIT_PARAM, _VIDEO_PKG_PARAM],
         specs=[
-            {"k": "应用", "v": "白名单任一（YouTube / Instagram / 抖音…）"},
+            {"k": "应用", "v": "白名单任一（抖音 / B站 / 快手 / 腾讯视频…）"},
+            {"k": "时机", "v": "不在播放 + 10:00~22:00"},
             {"k": "规则", "v": "10102 / video_recommend"},
-            {"k": "每天上限", "v": "3 次"},
-            {"k": "存在时间", "v": "60 分钟"},
+            {"k": "每天上限", "v": "2 次"},
+            {"k": "出卡间隔", "v": "距上次至少 2 小时（能力 21）"},
         ],
     ),
     _life_card(
@@ -835,17 +1047,18 @@ SCENARIOS = [
         desc="桌面智慧建议里的通用音乐卡（「为你推荐 / 专属音乐」）：没插耳机、"
                 "当前没在放音乐时，基于用户使用音乐 App 的习惯推荐。发 "
                 "AppSuggestEvent（app_list 取白名单里已装的音乐 App）后回桌面"
-                "实时找卡；每天上限 3 次、置顶 15 分钟、存在 60 分钟。"
+                "实时找卡；每天上限 2 次、距上次出卡要隔 2 小时。"
                 "插耳机时的分支是另一条规则（10042，能力 18 要求已连耳机）。",
         icon="music",
         card="music",
         keywords=scenario_life_card.MUSIC_KEYWORDS,
-        params=[_WAIT_PARAM],
+        params=[_WAIT_PARAM, _MUSIC_PKG_PARAM],
         specs=[
-            {"k": "应用", "v": "白名单任一（YouTube Music / 网易云…）"},
-            {"k": "时机", "v": "未插耳机 + 不在播放"},
+            {"k": "应用", "v": "白名单任一（网易云 / 酷狗 / 酷我 / YouTube Music）；没装会自动从共享盘装"},
+            {"k": "时机", "v": "未插耳机 + 不在播放 + 10:00~22:00"},
             {"k": "规则", "v": "10043 / music_recommend"},
-            {"k": "每天上限", "v": "3 次"},
+            {"k": "每天上限", "v": "2 次"},
+            {"k": "出卡间隔", "v": "距上次至少 2 小时（能力 21）"},
         ],
     ),
     _life_card(
@@ -882,6 +1095,8 @@ SCENARIOS = [
         params=[
             {"key": "wait_sec", "type": "number", "label": "实时检查",
              "value": 25, "min": 5, "max": 120, "unit": "秒"},
+            {"key": "day_offset", "type": "number", "label": "目标日期往后挪",
+             "value": 0, "min": 0, "max": 30, "unit": "天"},
         ],
         specs=[
             {"k": "车次", "v": "G3357 重庆北→成都东"},
@@ -904,6 +1119,8 @@ SCENARIOS = [
         params=[
             {"key": "wait_sec", "type": "number", "label": "实时检查",
              "value": 25, "min": 5, "max": 120, "unit": "秒"},
+            {"key": "day_offset", "type": "number", "label": "目标日期往后挪",
+             "value": 0, "min": 0, "max": 30, "unit": "天"},
         ],
         specs=[
             {"k": "车次", "v": "G3357 重庆北→成都东"},
@@ -924,7 +1141,11 @@ SCENARIOS = [
                 "火车真实链路被 fans 门槛挡死（updateTrainInfo / refreshTrainStatus / "
                 "saveTrainData 三处都是 skip not fans rom），但直投不受影响 —— "
                 "TransferRideIntent 里没有 IS_FANS_ROM 引用。"
-                "真机实测第 0 屏就露出，卡片本体 (611,213)-(1153,801)。",
+                "真机实测第 0 屏就露出，卡片本体 (611,213)-(1153,801)。"
+                "选页规则跟航班版完全一样：反编译里 TransferRideIntent.resolvePageId() "
+                "按滴滴 / 支付宝装没装挑 index / index_taxi_only / index_transit_only，"
+                "都不装就返回 null 不出卡；两个按钮也分别靠这两个 App 的包名跳转。"
+                "所以这里同样有「用哪个 App 承接」可以手动装/卸。",
         "module": scenario_train_transfer,
         "group": "出行&快递服务",
         "icon": "train",
@@ -933,10 +1154,14 @@ SCENARIOS = [
         "params": [
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            TRIGGER_APP_PARAM,
+            DROP_OTHER_PARAM,
         ],
         "specs": [
             {"k": "主路", "v": "MockIntentEvent 直投 40503"},
             {"k": "文案", "v": "TPK train_arrived"},
+            {"k": "选页", "v": "按滴滴 / 支付宝装没装自动挑"},
+            {"k": "App", "from": "trigger_app"},
             {"k": "限制", "v": "真实链路需 FANS ROM"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
@@ -988,7 +1213,10 @@ SCENARIOS = [
         "group": "出行&快递服务",
         "icon": "train",
         "retryable": False,
-        "card_keywords": ("D7923", "检票口", "Ticket gate"),
+        # 与 scenario_train_gate.CARD_KEYWORDS_NORMAL 保持一致：阿语卡面上
+        # 写的是「بوابة التذكرة（检票口）/ تشونغتشينغ الغربية（重庆西）」，
+        # 只靠车次 D7923 一个字串兜不住（识别是纯子串匹配）。
+        "card_keywords": scenario_train_gate.CARD_KEYWORDS_NORMAL,
         "hidden": {"change": False},
         "params": [
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
@@ -1001,6 +1229,113 @@ SCENARIOS = [
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
+    _train_variant_card(
+        cid="train_ui_index",
+        title="火车卡片 UI · 竖排四段",
+        tag="train · ui · index",
+        desc="通用版火车 TPK（36092）的**首页** index.json —— 桌面智慧建议出现"
+             "「G9401 / 重庆北 / 火车圆图标 / 成都东 / 06:40 PM, 15 Jun」，"
+             "车次在上、站名夹着火车图标在下、发车时间是灰字。"
+             "它就是最常被当成「火车卡片」的那张，实机上 depart-6h 的 "
+             "sendNormalTrainIntent 和 depart-3h 的 sendIndiaTrainIntent 都走这一页。"
+             "触发方式是直投时在载荷顶层发 cardData.pageId=index.json。",
+        variant="index",
+        specs=[
+            {"k": "主路", "v": "直投 36092 + pageId 切页"},
+            {"k": "页", "v": "index.json"},
+            {"k": "版式", "v": "车次 / 站名+图标 / 灰字时间"},
+            {"k": "真实入口", "v": "depart-6h 与 depart-3h"},
+        ],
+    ),
+    _train_variant_card(
+        cid="train_ui_2info",
+        title="火车卡片 UI · 发车时间黑字",
+        tag="train · ui · 2info",
+        desc="通用版火车 TPK 的 index_2info.json。它和 index.json **逐节点完全相同**，"
+             "唯一的差别是发车时间那一行的 textColor 从 card_subtitle_color"
+             "（#99000000 灰）改成 card_title_color（#E6000000 黑）—— "
+             "把两个 page 的 JSON 做 unified diff 只有这一行。"
+             "所以在桌面上看着几乎一样，肉眼很难分辨，但它是 TPK 里真实存在的第 9 页之一。"
+             "收进来是为了「页名能对上」：如果线上发现某条链路下发的是 2info，"
+             "这里能一键复现，不用怀疑是不是 index。",
+        variant="2info",
+        specs=[
+            {"k": "主路", "v": "直投 36092 + pageId 切页"},
+            {"k": "页", "v": "index_2info.json"},
+            {"k": "与 index 差异", "v": "仅时间行 textColor 灰→黑"},
+            {"k": "肉眼", "v": "几乎不可分辨"},
+        ],
+    ),
+    _train_variant_card(
+        cid="train_ui_3word",
+        title="火车卡片 UI · 三站名同行",
+        tag="train · ui · 3word",
+        desc="通用版火车 TPK 的 index_3word.json —— 这张排版明显不同："
+             "「重庆北 [火车图标] 成都东」三个元素挤在同一行，下面一大片留白，"
+             "再一行灰字「发车」+ 发车时间。它比别的页多一个 data 键 tvDepartsLabel"
+             "（TPK 默认值是英文 Departs），不传就会在中文卡上冒出一行英文。"
+             "这一页名在 classes16.dex 里没有字符串命中，是配置驱动/运行时按数据形态选的，"
+             "所以只能直投复现。",
+        variant="3word",
+        specs=[
+            {"k": "主路", "v": "直投 36092 + pageId 切页"},
+            {"k": "页", "v": "index_3word.json"},
+            {"k": "版式", "v": "站名同行 + 「发车」+ 时间"},
+            {"k": "额外键", "v": "tvDepartsLabel"},
+        ],
+    ),
+    _train_variant_card(
+        cid="train_ui_depart_time",
+        title="火车卡片 UI · 时间贴着出发站",
+        tag="train · ui · depart-time",
+        desc="通用版火车 TPK 的 index_depart_time.json —— 发车时间不再压在卡片底部，"
+             "而是**紧贴出发站名字下方**，再往下才是火车图标和到达站。"
+             "这一页用的底图也换成了 card_bg_new.png（index 用的是 card_bg.png）。"
+             "视觉上像是把「站名 + 时间」当成一组信息块来强调。",
+        variant="depart_time",
+        specs=[
+            {"k": "主路", "v": "直投 36092 + pageId 切页"},
+            {"k": "页", "v": "index_depart_time.json"},
+            {"k": "版式", "v": "时间紧跟出发站下方"},
+            {"k": "底图", "v": "card_bg_new.png"},
+        ],
+    ),
+    _train_variant_card(
+        cid="train_ui_seat",
+        title="火车卡片 UI · 座位号",
+        tag="train · ui · seat",
+        desc="通用版火车 TPK 的 index_seat.json —— 发车前 15 分钟那一档"
+             "（TrainUtils.checkTrain 的 depart-900000 分支，sendSeatTrainIntent 发的）"
+             "会切到这一页：车次下面用大字打「06车车11C」，再一行灰字「座位号」，"
+             "底部一块白圆角面板里放发车时间和站名，火车图标染成品牌蓝。"
+             "座位号由 tvSeatNoPrefix / tvSeatNoUnit / tvSeatNoSuffix 三段拼出来。"
+             "注意：短信里没解析出座位号时真实链路会直接 return，不出这张卡。",
+        variant="seat",
+        specs=[
+            {"k": "主路", "v": "直投 36092 + pageId 切页"},
+            {"k": "页", "v": "index_seat.json"},
+            {"k": "版式", "v": "座位号大字 + 底部面板"},
+            {"k": "真实入口", "v": "depart-15min（需有座位号）"},
+        ],
+    ),
+    _train_variant_card(
+        cid="train_ui_gate",
+        title="火车卡片 UI · 检票口（通用版）",
+        tag="train · ui · gate",
+        desc="通用版火车 TPK 的 index_ticket_gate.json —— 和座位号那张同一个骨架，"
+             "只是大字位置换成检票口「B15」+ 灰字「检票口」。"
+             "**注意它和「火车卡片（检票口 · 常态）」不是一张卡**：那个是"
+             "国内版 TPK 49171 的 index_ticket_gate.json（车次 D7923、站名在面板里、"
+             "有橙黄「变更」黄块的兄弟页），而这张属于通用版 36092。"
+             "两者长得像但 intent 和 serviceId 都不同，排查时要看清日志里的 36092 / 49171。",
+        variant="gate",
+        specs=[
+            {"k": "主路", "v": "直投 36092 + pageId 切页"},
+            {"k": "页", "v": "index_ticket_gate.json"},
+            {"k": "版式", "v": "检票口大字 + 底部面板"},
+            {"k": "易混", "v": "≠ 49171 的检票口常态卡"},
+        ],
+    ),
     {
         "id": "boomplay_recent_music",
         "title": "最近音乐卡片",
@@ -1143,7 +1478,10 @@ SCENARIOS = [
         "group": "位置感知卡片",
         "icon": "globe",
         "retryable": False,
-        "card_keywords": ("App Center", "Local Apps", "Top Recommended"),
+        # 阿语卡面上那两行是「التطبيقات…（应用）/ أعلى التوصيات（最推荐）」，
+        # 只登记英中三词的话选阿拉伯语触发永远认不出卡。
+        "card_keywords": ("App Center", "Local Apps", "Top Recommended",
+                          "أعلى التوصيات", "التطبيقات"),
         "params": [
             {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
              "value": 10, "min": 5, "max": 120, "unit": "秒"},
@@ -1193,8 +1531,11 @@ SCENARIOS = [
         "group": "位置感知卡片",
         "icon": "globe",
         "retryable": False,
+        # 阿语卡面是「الترجمة وجها لوجه（面对面翻译）/ ترجمة الصور（拍照翻译）」，
+        # 不登记就只能在中文/英文卡上认出这张。
         "card_keywords": ("面对面翻译", "拍照翻译", "Face-to-face Translation",
-                          "Image Translation"),
+                          "Image Translation",
+                          "الترجمة وجها لوجه", "ترجمة الصور"),
         "params": [
             {"key": "wait_sec", "type": "number", "label": "Mock 下发后等待",
              "value": 10, "min": 5, "max": 120, "unit": "秒"},
@@ -1460,6 +1801,11 @@ SCENARIOS = [
              "value": 90, "min": 20, "max": 240, "unit": "秒"},
             {"key": "alarm_wait", "type": "number", "label": "等闹钟响",
              "value": 150, "min": 10, "max": 300, "unit": "秒"},
+            {"key": "retry_on_miss", "type": "select",
+             "label": "没出卡时清当日计数再重跑",
+             "value": "1",
+             "options": [{"v": "1", "t": "允许（进一次调试页清计数，ability 22 每天只给 1 次）"},
+                         {"v": "0", "t": "不允许（只跑一遍真实链路）"}]},
         ],
         "specs": [
             {"k": "规则", "v": "10058 · 智能路况"},
@@ -1868,7 +2214,8 @@ class Session:
     """
 
     __slots__ = ("serial", "dev", "events", "seq", "run", "prev_run", "ctrl",
-                 "confirm_evt", "confirm_state", "ask_evt", "ask_state", "thread")
+                 "confirm_evt", "confirm_state", "ask_evt", "ask_state", "thread",
+                 "locale_stash")
 
     def __init__(self, serial: str):
         self.serial = serial
@@ -1888,6 +2235,10 @@ class Session:
         self.ask_evt = threading.Event()
         self.ask_state = {"pending": False, "ok": None, "prompt": ""}
         self.thread: threading.Thread | None = None
+        # 触发语言快照：跑之前读到的系统语言。只有本轮真的切过语言才记，
+        # 收尾时按它还原（取走即删，第二次返回 None —— 和停电三张卡的
+        # _REGION_STASH 是同一套幂等写法）。
+        self.locale_stash: dict | None = None
 
     # ---- 事件流：一台设备一条，id 用进程内全局递增 ----
     #
@@ -3064,6 +3415,122 @@ def _module_takes(module, name: str) -> bool:
         return False
 
 
+def _hour_can_shift_pm(sce: dict | None) -> bool:
+    """这张卡的 hour 参数允许挪到下午吗（自动重试「挪时辰到 14:10」前问一句）。
+
+    以前重试链里直接把 kwargs["hour"] 改成 14，前提是「只有重要日卡会走到
+    这里」。但 freq_control.SCENARIO_FREQ 里还有 smart_traffic 这类带硬时间窗
+    的卡：它的规则 2 时间窗是 00:00~11:59，run() 里 `if not (0 <= hour <= 11):
+    raise UiError(...)`，注册表也把 hour 的 max 写死成 11。硬挪到 14 会让场景
+    在参数校验阶段就抛异常，整轮从「重试失败」变成「error 中止」——比不挪更糟。
+
+    判据只认注册表声明，不维护场景名单（和 _module_takes 一样，新增场景不必
+    回来改这里）：number 型 hour 的 max < 14 就当它不接受下午；time 型没有上限，
+    照旧允许；没声明 hour 的卡压根不会走到挪时辰那一段。
+    """
+    if not sce:
+        return False
+    for p in sce.get("params") or []:
+        if str(p.get("key")) != "hour":
+            continue
+        if str(p.get("type")) == "number":
+            try:
+                return float(p.get("max")) >= 14
+            except (TypeError, ValueError):
+                return True
+        return True
+    return False
+
+
+class _EmitLogger:
+    """把 emit({"t":"log"}) 包成 log(msg)，给场景侧的收尾助手复用。
+
+    scenario_power_outage.restore_region_after_run 等的第二个参数要的是
+    「有 .log(msg) 的对象」（Runner 那样），而 main 这边只有 emit。包一层，
+    调用点就不用写 lambda；同时实现 __call__，可调用也兼容纯 log 回调的写法。
+    """
+
+    def __init__(self, emit) -> None:
+        self._emit = emit
+        # 关键：_restore_region 读的是 r.log，不是调用 r(...)。少了这行会
+        # 在真正还原之前就 AttributeError，等于还原整个没跑。
+        self.log = self._log
+
+    def _log(self, msg: str) -> None:
+        try:
+            self._emit({"t": "log", "no": 0, "msg": str(msg)})
+        except Exception:  # noqa: BLE001 —— 日志失败不能影响收尾
+            pass
+
+    # locale_switch.switch_locale 这类收尾助手拿到的 r 会被同时当 Runner 用，
+    # 它内部会调 r.step(...) / r.ok(...)。以前这里只实现了 log，于是
+    # 「跑完自动还原系统语言」在第一次 step 就炸成 AttributeError，
+    # 语言根本没切回去（实测踩过：手机停在 ar-EG，日志却写着「还原没成功」）。
+    def step(self, msg: str) -> None:
+        self._log(msg)
+
+    def ok(self, msg: str) -> None:
+        self._log(msg)
+
+    def shot(self, name: str) -> None:
+        pass
+
+    def confirm(self) -> bool:
+        return True
+
+    def __call__(self, msg: str) -> None:
+        self._log(msg)
+
+
+def _locale_snapshot(serial: str, dev) -> str:
+    """跑之前读一次设备语言并记到 Session 上，返回读到的值（可能是空串）。
+
+    必须在 ensure_locale **之前**调：切完再读就是目标语言了，还原时会以为
+    「本来就是阿语」，于是永远切不回中文。
+    """
+    before = ""
+    try:
+        before = locale_switch.read_locale(dev)
+    except Exception:  # noqa: BLE001 —— 读不到就不记，收尾时也就不会乱切
+        return ""
+    if before:
+        sess = _session(serial)
+        # 只在「本轮之前没人记过」时记：上一轮如果被看门狗掐掉、没走到收尾，
+        # 它留下的那份才是真正的原始语言。这里覆盖掉就会变成「还原成阿语」，
+        # 等于永远切不回中文。
+        if sess.locale_stash is None:
+            sess.locale_stash = {"before": before, "at": time.time()}
+    return before
+
+
+def _restore_locale_after_run(serial: str, dev, r=None) -> dict | None:
+    """把本轮切过的系统语言还原回去。幂等：没切过 / 已经还原过时返回 None。
+
+    只在「本轮真的切过语言」时才动手（locale_stash 由 _locale_snapshot 记、
+    切成功后才有值），否则每轮收尾都白切一次语言 —— 切语言在部分机型会重启，
+    那会把每张卡的收尾都拖长 1~2 分钟。
+    """
+    sess = _peek_session(serial)
+    if sess is None:
+        return None
+    stash = sess.locale_stash
+    if not stash:
+        return None
+    sess.locale_stash = None          # 先取走，避免重入
+    before = str(stash.get("before") or "")
+    out = None
+    try:
+        out = locale_switch.restore_locale(dev, before, r)
+    except Exception as exc:  # noqa: BLE001 —— 收尾失败不能影响本次结果
+        if r:
+            r.log(f"提示：还原系统语言失败（{type(exc).__name__}: {exc}）")
+    # 还原没成功就把快照放回去：否则下一轮会把「已经变成阿语的设备」记成原始
+    # 语言，从此永远还原不回中文（而且下一轮还会以为「本来就是阿语、不用还原」）。
+    if not (out and out.get("ok")):
+        sess.locale_stash = stash
+    return out
+
+
 def _pause_sec(ctrl: dict, seconds: float) -> None:
     """可被「结束」打断的短等待。
 
@@ -3078,6 +3545,27 @@ def _pause_sec(ctrl: dict, seconds: float) -> None:
         step = min(0.2, left)
         time.sleep(step)
         left -= step
+
+
+def _keep_time_after_run(result: dict, ran_ok: bool) -> bool:
+    """跑完之后要不要把设备时间留在触发时刻（不恢复自动校时）。
+
+    **只要这张卡真触发成功了就留**（手机上所有卡一视同仁）：卡能看见的前提
+    就是「设备时间还在触发时刻」—— 收尾一恢复 auto_time=1，联网 NITZ 几秒内
+    把时钟拉回真实时间，带存活期的卡（通用音乐卡 / 视频卡 置顶 15 分钟、
+    存在 60 分钟）立刻过期从智慧建议里消失，重要日 / 节日这类按日期定的卡
+    也会跟着错位，用户看到的就是「跑完了但没卡」。
+    想校正时钟时点设备面板的「恢复自动校时」即可（POST /api/device/restore-time）。
+
+    没出卡（confirmed_ok is False）或场景直接抛异常（ran_ok 为假）时照常恢复：
+    把时钟白停在假日期上，只会让后面按真实日期算窗口的卡（航班/火车/节日）
+    静默落空，一点收益都没有。
+    """
+    if not ran_ok or not isinstance(result, dict):
+        return False
+    # 没走自动识别的卡 confirmed_ok 是 None（不知道出没出卡），按成功算 ——
+    # 与结算口径一致（见 sess.prev_run.update(ok=...)）。
+    return result.get("confirmed_ok") is not False
 
 
 def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
@@ -3095,6 +3583,13 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         sess.confirm_state.update(pending=False, ok=None)
         # 自动识别回调要靠它查「这个场景该认哪几个文案」
         sess.run["scenario"] = scenario_id
+
+    # 循环里会整体重新赋值；先在这里占位，收尾段（finally）要读它判断
+    # 「这张卡到底出没出」（见 _keep_time_after_run）。
+    result: dict = {}
+    # 场景是否正常跑到收尾（没抛异常 / 没被结束）。默认 False：中途挂了就
+    # 不能把设备时钟停在半路的假日期上，收尾段照常恢复自动校时。
+    _run_ok = False
 
     # ── 看门狗：20 分钟后强杀场景，防止卡死后 409 死锁 ──
     _watchdog_fired = threading.Event()
@@ -3179,14 +3674,32 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             _shown = _label if _label.replace("-", "").lower() == _norm.replace("-", "").lower() \
                 else f"{_label}（{_norm}）"
             emit({"t": "log", "no": 0, "msg": f"触发语言：{_shown}"})
+            # 先记下跑之前的真实语言，切完再读就是目标语言了，还原时会以为
+            # 「本来就是阿语」→ 永远切不回中文（这个顺序不能反）。
+            _loc_at = time.time()
+            _loc_before = _locale_snapshot(serial, dev)
             # 用真实 Runner 承载语言切换的日志/步骤事件，前端进度条能看见这一段；
             # 重启后 adb transport 会换掉，所以下面重新取一次设备句柄。
-            locale_switch.ensure_locale(
+            _switched = locale_switch.ensure_locale(
                 dev, want_locale,
                 scenario_birthday.Runner(dev, emit=emit, control=ctrl),
                 timeout=240.0)
             dev = get_device(serial)
             dev.control = ctrl
+            if _switched:
+                emit({"t": "log", "no": 0,
+                      "msg": f"跑完会把系统语言还原回"
+                             f"{locale_kit.label_for_locale(_loc_before) if _loc_before else '中文'}"})
+            else:
+                # 没切成两种可能：
+                #   a) 上一轮被看门狗掐掉、手机还停在别的语言上 —— 那份旧快照
+                #      必须留着，收尾时要按它还原（不能覆盖，也不能清）；
+                #   b) 这轮选的正是手机当前语言（例如中文机选中文）—— 什么都没
+                #      变，把这轮刚记的快照丢掉，免得收尾白读一次 / 白打一行
+                #      「不用还原」。
+                _stash = _session(serial).locale_stash or {}
+                if float(_stash.get("at") or 0) >= _loc_at - 0.001:
+                    _session(serial).locale_stash = None
         # 上一次同一场景以「未触发 / 报错」收尾 → 这次也算重试，照样先清缓存。
         # 但总结类卡片（monthly/yearly summary，sce["no_cache_clear"]）例外：
         # 它们靠系统定时 + 云端下发渲染，而 pm clear launcher3 会把智慧建议小部件
@@ -3241,7 +3754,6 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         shifted = 0
         last_reason = ""
         last_reason_text = ""
-        result: dict = {}
         while True:
             attempt += 1
             if attempt > 1:
@@ -3268,10 +3780,17 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                         _h = int(float(kwargs.get("hour")))
                     except (TypeError, ValueError):
                         _h = 0
-                    # 只在本来还在上午时才有意义：用户直接选了 14:10，
-                    # 再「挪到 14:10」就是空转 —— 日志会写成「从 14:10 挪到
-                    # 14:10」，白烧一轮时间（实测见过）。
-                    if _h < 14:
+                    # 挪之前先问注册表：这张卡的 hour 允许到下午吗？
+                    # smart_traffic 的规则 2 时间窗是 00:00~11:59，run() 里
+                    # 硬校验 hour<=11，注册表也写死 max=11。硬挪到 14:10 会让
+                    # 它直接 raise UiError，整轮从「重试失败」变成「异常中止」
+                    # —— 比不挪更糟。所以按声明判断，不维护场景名单。
+                    if not _hour_can_shift_pm(sce):
+                        emit({"t": "log", "no": 0,
+                              "msg": f"上次小部件被别的卡占着，但这张卡的时辰 "
+                                     f"{_old} 有硬上限（挪到下午会被场景直接拒掉），"
+                                     "这一轮只换日期/重触发，不改时辰"})
+                    elif _h < 14:
                         kwargs["hour"] = 14
                         kwargs["minute"] = 10
                         emit({"t": "log", "no": 0,
@@ -3313,6 +3832,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 raise UiError("用户结束场景")
         _wd_timer.cancel()
         _watchdog_fired.set()
+        # 到这里说明场景本身跑通了（下不下卡另说，看 confirmed_ok）。
+        _run_ok = True
         # 场景中途是否有过卡片确认（ok=True/False）；没有则为 None
         with _lock:
             result["confirmed_ok"] = sess.confirm_state["ok"]
@@ -3334,6 +3855,16 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                                  ok=(result["confirmed_ok"] is not False))
             sess.run.update(running=False, result=result, error=None,
                             finished_at=time.time())
+        # 出卡成功、且设备时钟确实被钉在了触发时刻（auto_time 已关）时，收尾不会
+        # 恢复自动校时（见 _keep_time_after_run），把停住的时钟写进 result 让前端
+        # 结果文案能直接说出来。大多数卡压根不碰系统时间、auto_time 一直开着，
+        # 那种情况没有「停住的时刻」可报，留空让前端略过。
+        if _keep_time_after_run(result, True):
+            try:
+                if fast_clock.read_auto_time(dev) == "0":
+                    result["kept_clock"] = fast_clock.read_clock_text(dev) or ""
+            except Exception:  # noqa: BLE001
+                result["kept_clock"] = ""
         emit({"t": "done", "result": result})
     except Exception as exc:
         _wd_timer.cancel()
@@ -3353,6 +3884,68 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         s = _peek_session(serial)
         if s is not None and s.dev is not None and not s.run["running"]:
             s.dev.control = None
+            # 停电三张卡的真实链路会把设备时区改成 Africa/Nairobi、OOBE 国家改成
+            # KE（scenario_power_outage._set_timezone）。场景自己会在 finally 里还原，
+            # 但被看门狗掐掉 / 场景中途写代码漏了就不会。这里再兜一次：幂等，
+            # 没碰过时区时直接返回 None、不产生日志。
+            try:
+                scenario_power_outage.restore_region_after_run(
+                    s.dev,
+                    _EmitLogger(emit),
+                    None,
+                )
+            except Exception as exc:  # noqa: BLE001
+                emit({"t": "log", "no": 0,
+                      "msg": f"还原设备时区/国家失败（不影响本次结果）："
+                             f"{type(exc).__name__}: {exc}"})
+            # 收尾是否把「自动设置时间」恢复成开，只看这张卡到底出没出
+            # （见 _keep_time_after_run）：出卡成功就把时钟留在触发时刻，
+            # 恢复的话联网 NITZ 几秒内拉回真实时间，卡当场就过期 / 错位了。
+            # 没出卡、场景抛异常、被停止时照常恢复 —— 把时钟白停在假日期上
+            # 只会让后面按真实日期算窗口的卡（航班/火车/节日）静默落空。
+            _keep = _keep_time_after_run(result, _run_ok)
+            if _keep:
+                # 只有「这张卡确实把 auto_time 关掉、把时钟拨到触发时刻」才谈得上
+                # 保留；大多数卡（路况、快递、闹钟提示…）压根不碰系统时间，
+                # auto_time 一直是 1，这时候什么都不用说，也别谎报「停在某时刻」。
+                try:
+                    _pinned = fast_clock.read_auto_time(s.dev) == "0"
+                except Exception:  # noqa: BLE001
+                    _pinned = False
+                if _pinned:
+                    emit({"t": "log", "no": 0,
+                          "msg": "出卡成功，先不恢复系统时间："
+                                 f"设备时间仍停在 {fast_clock.read_clock_text(s.dev) or '触发时刻'}，"
+                                 "看完卡再点设备面板的「恢复自动校时」（不点也会一直停在这里）"})
+            else:
+                try:
+                    _r = fast_clock.restore_auto_time(s.dev)
+                    _tz_note = ("、自动设置时区也恢复成开了"
+                                if str(_r.get("time_zone_before") or "") == "0" else "")
+                    if _r.get("ok"):
+                        emit({"t": "log", "no": 0,
+                              "msg": f"已恢复设备自动校时（auto_time=1{_tz_note}），"
+                                     f"当前系统时间 {_r.get('clock') or '未知'}"})
+                    else:
+                        emit({"t": "log", "no": 0,
+                              "msg": f"提示：设备自动设置时间仍是关闭状态"
+                                     f"（auto_time 读回 {_r.get('after') or '空'}），"
+                                     "可点设备面板的「恢复自动校时」手动恢复"})
+                except Exception as exc:  # noqa: BLE001
+                    emit({"t": "log", "no": 0,
+                          "msg": f"恢复自动校时失败（不影响本次结果）："
+                                 f"{type(exc).__name__}: {exc}"})
+            # 触发语言同理：选「阿拉伯语」跑一次，整台手机就变成阿语了，
+            # 之后所有按中文认卡的场景（card_probe 是纯子串匹配）都会认不出卡。
+            # 幂等：本轮没切过语言时 stash 是空的，这里直接返回 None、不产生日志。
+            try:
+                # restore_locale 自己会把成功/失败都写进日志（走 _EmitLogger），
+                # 这里不再重复打结论，只保证异常不往上抛。
+                _restore_locale_after_run(serial, s.dev, _EmitLogger(emit))
+            except Exception as exc:  # noqa: BLE001
+                emit({"t": "log", "no": 0,
+                      "msg": f"还原系统语言失败（不影响本次结果）："
+                             f"{type(exc).__name__}: {exc}"})
 
 
 class Server(ThreadingHTTPServer):
@@ -3752,6 +4345,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._scrcpy()
         if path == "/api/device":
             return self._set_device()
+        if path == "/api/device/restore-time":
+            return self._restore_time()
+        if path == "/api/device/restore-locale":
+            return self._restore_locale()
         self._json({"error": "not found"}, 404)
 
     def _ctrl_action(self, action: str):
@@ -3815,6 +4412,70 @@ class Handler(BaseHTTPRequestHandler):
                           f"（当前可用：{'、'.join(_err_name(s) for s in good) or '无'}）"}, 400)
         _selected = serial
         self._json({"selected": _selected, "devices": good})
+
+    def _restore_time(self):
+        """把设备「自动设置日期和时间」开关恢复成开（auto_time=1）。
+
+        为什么需要这个端点
+        ------------------
+        后端所有走 `fast_clock.set_datetime` 的卡（重要日 8 卡、个人知识、
+        频控顺延）都会先 `settings put global auto_time 0`，把设备时间跳到
+        触发那一刻；出卡成功后收尾**故意不恢复**（见 _keep_time_after_run，
+        一恢复联网就把时钟拉回真实时间，带存活期的卡当场过期）。于是这台
+        设备的系统时间会一直停在触发时刻、而且自动校时是关的 —— 想回到真实
+        时间只能点这里。
+
+        以前这件事只能手工 `adb shell settings put global auto_time 1`，
+        前端没有任何入口，等于后端有能力、界面调不出来。
+        """
+        body = self._body()
+        serial = _resolve_serial(self._post_serial(body))
+        sess = _session(serial)
+        if sess.run["running"]:
+            # 跑场景时改系统开关会打架（场景可能正处在设时间的中途）
+            return self._json({"error": "场景运行中，等它跑完再恢复设备时间"}, 409)
+        try:
+            dev = get_device(serial)
+        except UiError as exc:
+            return self._json({"error": str(exc)}, 400)
+        try:
+            out = fast_clock.restore_auto_time(dev)
+        except Exception as exc:
+            return self._json({"error": f"恢复失败：{type(exc).__name__}: {exc}"}, 500)
+        self._json({"serial": serial, **out})
+
+    def _restore_locale(self):
+        """把设备语言恢复成中文（或请求里指定的 target）。
+
+        为什么需要这个端点
+        ------------------
+        前端「触发语言」可以选英语 / 阿拉伯语，后端会真的调
+        `cmd locale set-device-locale` 把整台手机的语言切过去，然后**不还原**。
+        跑过一次阿语卡，桌面、系统弹窗、所有按中文认卡的场景（card_probe
+        是纯子串匹配）就全跟着变 —— 而且界面上完全看不出是上一张卡留下的。
+
+        跑场景时后端会在 finally 里自动还原一次（见 _restore_locale_after_run）；
+        这个端点是给「被看门狗掐掉 / 手工 adb 切过 / 想主动掰回来」准备的兜底，
+        和「恢复自动校时」同构：以前只能手工 adb，前端没有入口。
+        """
+        body = self._body()
+        serial = _resolve_serial(self._post_serial(body))
+        target = str(body.get("target", "") or "").strip()
+        sess = _session(serial)
+        if sess.run["running"]:
+            return self._json({"error": "场景运行中，等它跑完再恢复设备语言"}, 409)
+        try:
+            dev = get_device(serial)
+        except UiError as exc:
+            return self._json({"error": str(exc)}, 400)
+        try:
+            out = locale_switch.restore_locale(dev, target)
+        except Exception as exc:
+            return self._json(
+                {"error": f"恢复失败：{type(exc).__name__}: {exc}"}, 500)
+        # 手工点过之后快照就没意义了，清掉，免得下一轮 finally 又切一次
+        sess.locale_stash = None
+        self._json({"serial": serial, **out})
 
     def _start(self, scenario_id: str):
         sce = SCENARIOS_BY_ID.get(scenario_id)

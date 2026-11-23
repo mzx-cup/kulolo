@@ -24,12 +24,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** GET 请求专用：自动重试 + 指数退避。POST 不重试（避免重复触发场景）。 */
-async function requestRetry<T>(path: string, maxRetries = 2, baseDelayMs = 800): Promise<T> {
+/** 带超时的请求：到点就 abort，当成一次失败交给上层重试/降级。
+ *
+ *  为什么状态轮询需要它：后端每台设备要做若干次 adb shell，设备半死时
+ *  （拔线瞬间、授权弹窗挂着）一条命令能卡很久。fetch 自己不设超时，于是
+ *  页面会一直停在「正在重新检测设备…」，既不成功也不报错。 */
+async function requestTimeout<T>(path: string, timeoutMs: number): Promise<T> {
+  const ctl = new AbortController();
+  const timer = window.setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(path, { signal: ctl.signal });
+    if (!res.ok) throw new ApiError(path + " 返回 " + res.status, res.status);
+    return (await res.json()) as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** GET 请求专用：自动重试 + 指数退避。POST 不重试（避免重复触发场景）。
+ *
+ *  timeoutMs > 0 时每次尝试都带上限（见 requestTimeout）。 */
+async function requestRetry<T>(
+  path: string,
+  maxRetries = 2,
+  baseDelayMs = 800,
+  timeoutMs = 0,
+): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await request<T>(path);
+      return timeoutMs > 0 ? await requestTimeout<T>(path, timeoutMs) : await request<T>(path);
     } catch (err) {
       lastErr = err;
       /* 4xx 是请求本身有问题，重试也没用 */
@@ -58,7 +82,9 @@ function postJSON<T>(path: string, body?: unknown): Promise<T> {
 export const api = {
   scenarios: () => requestRetry<ScenariosResponse>("/api/scenarios"),
 
-  status: () => requestRetry<StatusResponse>("/api/status"),
+  /* 状态轮询给 8 秒上限（后端单条 getprop 也是 8 秒兜底）：设备半死时宁可
+     让这一轮算失败、下一轮再试，也别让页面干等下去。 */
+  status: () => requestRetry<StatusResponse>("/api/status", 1, 800, 8000),
 
   /* 下面这些带 serial 参数的方法：不传就是「当前视图设备」（后端自己回落），
    *  传了就是点名那台——多机并发时浮层里每条操作都点名，避免串台。 */
@@ -88,6 +114,38 @@ export const api = {
   stop: (serial?: string) => postJSON<{ error?: string }>("/api/scenario/stop", serialBody(serial)),
 
   pickDevice: (serial: string) => postJSON<{ error?: string }>("/api/device", { serial }),
+
+  /** 把设备「自动设置日期和时间 / 自动设置时区」开关恢复成开。
+   *
+   *  后端所有走 fast_clock 的卡都会先把 auto_time 置 0、把设备时间跳到某个
+   *  假日期，之后不恢复；停电卡还会把 auto_time_zone 也关掉。跑完重要日卡再跑
+   *  航班/火车/节日这种按真实日期算窗口的卡就会全部落在错日期上（不报错，只是
+   *  不出卡），所以要给一个手动恢复入口。 */
+  restoreTime: (serial?: string) =>
+    postJSON<{
+      error?: string;
+      ok?: boolean;
+      before?: string;
+      after?: string;
+      clock?: string;
+      time_zone_before?: string;
+      time_zone_after?: string;
+    }>("/api/device/restore-time", serialBody(serial)),
+
+  /** 把设备系统语言恢复成中文（后端会真的调 cmd locale set-device-locale）。
+   *
+   *  前端「触发语言」选英语/阿拉伯语时，后端会把整台手机的语言切过去；跑完
+   *  后端会在 finally 里自动还原一次，但被看门狗掐掉 / 手工 adb 切过之后就
+   *  需要这个手动入口。语言不还原，所有按中文认卡的场景都会认不出卡
+   *  （card_probe 是纯子串匹配），而界面上完全看不出原因。 */
+  restoreLocale: (serial?: string, target?: string) =>
+    postJSON<{
+      error?: string;
+      ok?: boolean;
+      before?: string;
+      target?: string;
+      after?: string;
+    }>("/api/device/restore-locale", { ...serialBody(serial), ...(target ? { target } : {}) }),
 
   scrcpy: () => postJSON<{ error?: string }>("/api/scrcpy"),
 

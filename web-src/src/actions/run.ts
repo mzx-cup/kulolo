@@ -455,9 +455,17 @@ export async function poll(): Promise<void> {
            这里统一 String() 收口，免得 unknown 直接进模板。 */
         const why = String(run.result.reason_text ?? "").trim();
         const summ = String(run.result.summary ?? "").trim();
+        /* 后端自动重试时会把设备日期顺延若干次（result.shifted / shift_unit），
+           这个事实以前前端完全没显示，用户看到「试了 3 次都没出卡」会以为
+           是原地重试 3 次，其实日期已经被推走了。补一句进去。 */
+        const shiftedNote = shiftNote(run.result);
+        /* 出卡成功后后端故意不恢复系统时间（所有卡都是这个口径），设备时钟就停在
+           触发时刻。不说明的话用户会以为时钟坏了、或者下次按真实日期算窗口的卡
+           全都落空还不知道原因。 */
+        const keptNote = failed ? "" : keepClockNote(run.result);
         const text = failed
-          ? (why || summ || "卡片没出来。")
-          : (summ || "完成。");
+          ? (why || summ || "卡片没出来。") + shiftedNote
+          : (summ || "完成。") + keptNote + shiftedNote;
         rememberRun(currentRunOwner(), { tone: failed ? "fail" : "ok", text, progress: 1 });
         if (owned) {
           state.progress = 1;
@@ -467,6 +475,29 @@ export async function poll(): Promise<void> {
       }
     }
   }
+}
+
+/** 把 result.shifted / shift_unit 拼成一句人话（没有就返回空串）。
+ *
+ *  为什么需要在界面上说这件事：自动重试的每一轮都会把设备日期往后推一个
+ *  频控周期，推完不推回来。用户如果不知道日期被推走了，下一张卡的窗口判断
+ *  就全是错的，而且完全看不出原因。 */
+function shiftNote(result: { shifted?: number; shift_unit?: string }): string {
+  const n = Number(result.shifted ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const unit = result.shift_unit === "month" ? "个月" : result.shift_unit === "hour" ? "小时" : "天";
+  return `（自动换时间时把设备日期顺延了 ${n} ${unit}，可用设备面板的「恢复自动校时」校正时钟）`;
+}
+
+/** 出卡成功后设备时钟被留在触发时刻时拼一句提示（没保留就返回空串）。
+ *
+ *  后端 `_keep_time_after_run` 的规则：只要这一轮真出卡了就不恢复自动校时 ——
+ *  一旦联网把时钟拉回真实时间，带存活期的卡立刻过期、按日期定的卡跟着错位。
+ *  所以这里必须告诉用户「时钟是故意停住的」，以及怎么回到真实时间。 */
+function keepClockNote(result: { kept_clock?: string }): string {
+  const clock = String(result.kept_clock ?? "").trim();
+  if (!clock) return "";
+  return `（设备时间故意停在 ${clock}，看完卡点设备面板的「恢复自动校时」回到真实时间）`;
 }
 
 /* ── 确认 / 询问 / 暂停 / 结束 ────────────────────────────────────── */

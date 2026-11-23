@@ -48,6 +48,7 @@ import threading
 import time
 from datetime import timedelta
 
+import card_inject
 import fast_clock
 import runtime_paths
 from phone_ctl import KEY_HOME, Device, UiError
@@ -78,61 +79,48 @@ HEADSET_PLUG_JSON = '{"state":1,"type":1}'
 # ═══════════════════════════════════════════════════════════════════
 
 # ── DISPATCH_EVENT 的两条通道 ────────────────────────────────────
-# 通道 1（用户给的原命令）：core.intent.action.DISPATCH_EVENT
-#   → 要 com.example.tpk.client/.RuleMockService，只在刷了 TPK 测试包的机器上有。
-# 通道 2（实测可用）：brain.intent.action.DISPATCH_EVENT
+# 通道 1：core.intent.action.DISPATCH_EVENT
+#   → com.example.tpk.client/.RuleMockService（测试包 DemoHost）。
+# 通道 2：brain.intent.action.DISPATCH_EVENT
 #   → com.transsion.atomicbrain/.debug.DebugService，logcat 可见
 #     TAB.DebugService: onAction:ACTION_DISPATCH_EVENT。
-CORE_ACTION = "core.intent.action.DISPATCH_EVENT"
-BRAIN_ACTION = "brain.intent.action.DISPATCH_EVENT"
-BRAIN_COMPONENT = "com.transsion.atomicbrain/.debug.DebugService"
+#
+# **两条都不在本模块写死**：17.00.00.119 起的 atomicbrain release 包把
+# .debug.DebugService 裁掉了，实际能用的只剩 DemoHost 那条，而 DemoHost
+# 又可能没装。``card_inject.resolve_channel`` 会运行时挑一条真能用的，
+# 缺 DemoHost 时还会自动从共享盘装。
 
 
 def _dispatch_event(dev: Device, data_type: str, payload: dict) -> str:
     """把一条 mock 事件发给 DISPATCH_EVENT，返回 shell 的原始输出。
 
-    通道 2 **只能用 am start-service**：DebugService 不调 Service.startForeground()，
+    组件和 action 由 ``card_inject.resolve_channel`` 挑，**只用 am
+    start-service**：宿主如果有 DebugService，它不调 Service.startForeground()，
     用 am start-foreground-service 会在 5 秒后抛
-    `ForegroundServiceDidNotStartInTimeException: Context.startForegroundService()
-    did not then call Service.startForeground()` 并弹「Application Error」
-    对话框把桌面焦点抢走（实测已复现）。
+    ForegroundServiceDidNotStartInTimeException 并弹「Application Error」对话框
+    把桌面焦点抢走（实测已复现）。payload 走 json_data 明文即可 —— 这条不是
+    MOCK_INTENT 载荷，宿主按 listener 事件解析，不要求 base64。
     """
     data = json.dumps(payload, separators=(",", ":"))
+    component, action = card_inject.resolve_channel(dev)
     tail = (
         f'--es "data_type" "{data_type}" '
         '--es "action_type" "listener" '
         f'--es "json_data" \'{data}\''
     )
-
-    # 通道 1：用户给的原命令（隐式启动，有 TPK 测试包的机器才收得到）
-    out = dev.shell(
-        f'am start-foreground-service --user 0 -a "{CORE_ACTION}" {tail}')
-    if _dispatch_ok(out):
-        dev.log(f"mock 投递 {data_type} {data}（通道 core.intent.action，原命令）")
-        return out
-
-    # 通道 2：TransAtomicBrain 的 DebugService（显式组件 + start-service）
-    out2 = dev.shell(
-        f'am start-service --user 0 -n {BRAIN_COMPONENT} '
-        f'-a "{BRAIN_ACTION}" {tail}')
-    dev.log(
-        f"mock 投递 {data_type} {data}\n"
-        f"  通道 core.intent.action 没人接收（{out.strip()[:90]}）\n"
-        f"  改走 TransAtomicBrain DebugService（brain.intent.action + "
-        f"am start-service）：{out2.strip()[:90]}")
-    return out2
+    out = dev.shell(f'am start-service --user 0 -n {component} -a "{action}" {tail}')
+    dev.log(f"mock 投递 {data_type} {data}（{component} / {action}）："
+            f"{out.strip()[:120]}")
+    return out
 
 
 def _dispatch_ok(out: str) -> bool:
     """这条 mock 投递有没有真的送达。
 
-    注意：没装 com.example.tpk.client 的机器上 query-services 返回
-    "No services found"，回退隐式启动必然报 "Not found; no service started."，
-    这种情况**不算失败**——卡片由 App 自身触发，mock 只是加速器。
+    判定统一交给 ``card_inject.dispatch_ok``：两边对「失败」的定义要一致，
+    否则同一个 Not found 在直投路上算失败、在这里算成功，日志会互相打脸。
     """
-    bad = ("Not found" in out or "no service started" in out
-           or "Exception" in out)
-    return not bad
+    return card_inject.dispatch_ok(out)
 
 
 def dispatch_boomplay(dev: Device, package: str = BOOM_PACKAGE) -> str:

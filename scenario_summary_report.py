@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from datetime import date, timedelta
 
+import card_inject
 from phone_ctl import Device, KEY_POWER, KEY_WAKEUP, UiError
 
 from scenario_birthday import (
@@ -99,14 +100,16 @@ def run(dev: Device | None = None, emit=None, *,
     # 不 hold 住的话 90~120 秒的等待里屏幕会自己灭掉，卡片根本不会露出来。
     dev.stayon(True)
 
-    # 解锁后发广播激活 brain 规则引擎。注意 action 必须是 DebugService 实际注册的
-    # `brain.intent.action.INIT`（不是 com.transsion.atomicbrain.debug.ACTION_INIT——
-    # 那个 action 从未在 DebugService 的 intent-filter 里注册，广播发了也是空转）。
-    r.step("发送 INIT 广播激活规则引擎")
-    dev.shell("am broadcast -a brain.intent.action.INIT "
-              "-n com.transsion.atomicbrain/.debug.DebugService")
+    # 解锁后发 INIT 激活 brain 规则引擎。组件和 action 都不写死：老固件是
+    # brain 的 INIT 广播、新固件得走 DemoHost 的 core.intent.action.INIT 服务，
+    # 由 card_inject.init_rules 按设备实际注册的那条通道挑。
+    r.step("发送 INIT 激活规则引擎")
+    out = card_inject.init_rules(dev, r)
     time.sleep(5)
-    r.ok("INIT 广播已发送")
+    if out and not card_inject.dispatch_ok(out):
+        r.log(f"INIT 没被接住：{out.strip()[:160]}（继续等卡，规则引擎可能本来就在跑）")
+    else:
+        r.ok("INIT 已发送")
 
     r.step(f"等待卡片出现 {wait_sec} 秒…")
     for remain in range(wait_sec, 0, -1):

@@ -54,6 +54,7 @@ import tempfile
 import time
 import zlib
 
+import card_inject
 import card_probe
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
@@ -81,8 +82,8 @@ RID_QUERY_TRAFFIC = "com.transsion.atomicbrain:id/btn_query_smart_traffic_state"
 RID_TRAFFIC_RESULT = "com.transsion.atomicbrain:id/text_smart_traffic_mock_result"
 
 # ── 事件投递 ────────────────────────────────────────────────────────────
-BRAIN_COMPONENT = f"{ATOMIC_PACKAGE}/.debug.DebugService"
-BRAIN_ACTION = "brain.intent.action.DISPATCH_EVENT"
+# 组件/action 不写死：新固件裁掉了 .debug.DebugService，实际入口可能是
+# DemoHost 的 .RuleMockService，由 card_inject.resolve_channel 运行时挑。
 
 # ── 天气 ────────────────────────────────────────────────────────────────
 WEATHER_PKG = "com.rlk.weathers"
@@ -870,9 +871,16 @@ def weather_logs(dev: Device) -> list[str]:
 
 
 def _dispatch(dev: Device, extras: list[str]) -> str:
-    cmd = (f"am startservice -n {BRAIN_COMPONENT} -a {BRAIN_ACTION} "
-           + " ".join(extras))
-    return dev.shell(cmd)
+    """往直投通道发一条 mock 事件（组件/action 由 card_inject 运行时挑）。
+
+    早先这里写死过 ``am startservice -n .../.debug.DebugService -a
+    brain.intent.action.DISPATCH_EVENT``，在 17.00.00.119 这类裁掉调试入口的
+    release 包上必然回 ``Error: Not found; no service started.``。现在统一走
+    ``card_inject.dispatch_command``：老固件打 atomicbrain、新固件打 DemoHost，
+    命令形态（start-service）一致。
+    """
+    out, _component = card_inject.dispatch_command(dev, extras)
+    return out
 
 
 def dispatch_simulate_weather(dev: Device, r: Runner, target: _dt.date,
@@ -1454,6 +1462,9 @@ def run(dev: Device | None = None, emit=None, *,
         raise UiError("wait_sec（解锁后等卡片）必须在 20~240 秒之间")
     if not (10 <= alarm_wait <= 300):
         raise UiError("alarm_wait（等闹钟响）必须在 10~300 秒之间")
+    # 前端下拉下发的是字符串，bool("0") 是 True（实际踩过），必须按字面判
+    if isinstance(retry_on_miss, str):
+        retry_on_miss = retry_on_miss.strip().lower() in ("1", "true", "yes", "on")
     # 前端 select 下发的是字符串（"7"），这里统一转成整数再比白名单
     try:
         abnormal_type = int(abnormal_type)

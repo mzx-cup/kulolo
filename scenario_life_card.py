@@ -32,10 +32,15 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import time
+import zipfile
 from pathlib import Path
 
+import apk_share
+import card_inject
 import card_probe
+import fast_clock
 from phone_ctl import KEY_HOME, Device, UiError
 from scenario_birthday import (
     Runner,
@@ -61,7 +66,12 @@ NAVI_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "回�
 QQMUSIC_KEYWORDS = ("已播歌曲", "最近播放", "我喜欢",
                     "Played songs", "Recently played", "I like",
                     "الأغاني المُشغَّلة", "تشغيل حديث", "المفضلة")
-VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Watch videos", "Recommended videos",
+# 英文视频卡的标题实测是「Videos for / You」（dump 里 &#10; 折行，
+# match_any 折叠空白后是「Videos for You」）。原来的 Watch videos /
+# Recommended videos 是设计稿上的写法，真机根本没出现过 —— 缺这一条就
+# 会把已经出来的视频卡误判成「槽位被别的卡占着」。
+VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Videos for you", "Videos for",
+                  "Watch videos", "Recommended videos",
                   "مقاطع فيديو", "فيديوهات موصى بها")
 MUSIC_KEYWORDS = ("专属音乐", "为你推荐音乐", "Music for you", "Recommended music",
                   "موسيقى مخصصة", "موسيقى موصى بها")
@@ -121,6 +131,13 @@ CARDS: dict[str, dict] = {
         # 规则里 ability 9 的白名单（app_rank=2，只看推荐列表前 2 个）。
         "alt_apps": ("com.google.android.videos", "com.instagram.android",
                      "com.ss.android.ugc.aweme", "tv.danmaku.bili"),
+        # 只在「用户没指定包名」时生效：按这个顺序挑第一个已装的。
+        # 和音乐卡同一个事故（写死 youtube 且已装就直接用，国内机器上永远
+        # 选不到用户真在用的 App），所以同样让国内视频 App 排前面，
+        # YouTube 只做兜底。下面每个包都逐条核对过在 10102 的白名单里。
+        "prefer": ("com.ss.android.ugc.aweme", "tv.danmaku.bili",
+                   "com.smile.gifmaker", "com.tencent.qqlive",
+                   "com.qiyi.video", "com.youku.phone"),
     },
     "music": {
         "app": "com.google.android.apps.youtube.music",
@@ -130,7 +147,16 @@ CARDS: dict[str, dict] = {
         "need_headset": False,
         "window": None,
         "weekday_only": False,
+        # apk 留空：这张卡不再写死某个安装包路径，用户选了谁就按包名去
+        # 共享盘找（apk_share.find），见 _ensure_installed。
         "apk": None,
+        # 只在「用户没指定包名」时生效：按这个顺序挑第一个已装的，
+        # 一个都没装就按同样顺序去盘上找包安装。
+        # 中文用户手机上装的是网易云/酷狗/酷我，YouTube Music 只是兜底 ——
+        # 以前写死 youtube 优先，结果国内机器上永远用它，白名单里那些
+        # 真正会用的 App 一次都没被选过。
+        "prefer": ("com.netease.cloudmusic", "com.kugou.android",
+                   "com.kuwo.kwmusic"),
         "alt_apps": ("com.netease.cloudmusic", "com.kugou.android",
                      "com.kuwo.kwmusic"),
     },
@@ -156,12 +182,12 @@ CARD_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 # 规则里两个通用前提。
-CLOUD_PKG = "com.example.tpk.client"
-CLOUD_ACTIVITY = "com.example.tpk.client/.CloudActivity"
+CLOUD_PKG = card_inject.DEMO_HOST_PKG
+CLOUD_ACTIVITY = card_inject.DEMO_HOST_ACTIVITY
 BRAIN_PKG = "com.transsion.atomicbrain"
-CORE_ACTION = "core.intent.action.DISPATCH_EVENT"
-BRAIN_ACTION = "brain.intent.action.DISPATCH_EVENT"
-BRAIN_COMPONENT = "com.transsion.atomicbrain/.debug.DebugService"
+# 直投通道（组件 + action）不在这里写死：新固件的 atomicbrain 裁掉了
+# .debug.DebugService，实际入口可能是 DemoHost 的 .RuleMockService，
+# 由 card_inject.resolve_channel 运行时挑，缺 DemoHost 会自动装。
 
 # 出卡后盯小部件的时长。卡片不是同步出来的，实测 5~20 秒都有可能。
 CHECK_WINDOW_SEC = 20
@@ -180,8 +206,27 @@ ADB_CANDIDATES = (r"C:\Program Files\ADB\adb.exe", r"C:\adb\adb.exe")
 _RE_USAGE = re.compile(r"AppUsageTimeAbility: isAbilityMatch:usage=(\d+)")
 _RE_NOT = re.compile(r"not match:sb=([\d,]*)\s+ruleId=(\d+)")
 _RE_SEND = re.compile(r"sendIntent ruleId=(\d+)")
-_RE_MATCH = re.compile(r"isRuleMatch AND match:sb=([\d,]*)\s+ruleId=(\d+)")
+# 注意：**match 那一行不带 ruleId**，not match 才带。真机实测：
+#   isRuleMatch AND match:sb=9,18,2,21,22,57,
+#   isRuleMatch AND not match:sb=9, ruleId=10102
+# 所以 ruleId 这里必须可选，归属靠 _segments_for_rule 切出来的段来判定；
+# 写成必选会让「规则明明整条通过」被判成没通过（踩过）。
+_RE_MATCH = re.compile(r"isRuleMatch AND match:sb=([\d,]*)\s*(?:ruleId=(\d+))?")
 _RE_COUNTRY = re.compile(r"getCountry (?:mockCountry|oobeCountry)=(\w+)")
+# 每条规则评估前会打一条它自己的开关行，是「这条规则的能力日志从这里开始」的界桩：
+#   TAB.RuleSetting: isRuleSkip:ruleId=10102 key=atomic_switch_item_... value=1
+_RE_RULESET = re.compile(r"isRuleSkip:ruleId=(\d+)")
+# 能力 21（MinTimeIntervalAbility）判定时会打出它自己记的「上次出卡时刻」
+# 和间隔值，形如：
+#   MinTimeIntervalAbility: isAbilityMatch:formatStr=2026-11-26 16_05_00
+#   MinTimeIntervalAbility: isAbilityMatch:value=2 type=HOUR
+# 这两条是推算「还要等多久」的唯一依据 —— brain 把时刻存在自己的库里，
+# 系统时钟回拨不会把它变小（踩过：时钟被拨回真实日期后永远卡在能力 21）。
+_RE_MIN_INTERVAL = re.compile(
+    r"MinTimeIntervalAbility: isAbilityMatch:formatStr="
+    r"(\d{4})-(\d{2})-(\d{2}) (\d{2})_(\d{2})_(\d{2})")
+_RE_MIN_INTERVAL_NEED = re.compile(
+    r"MinTimeIntervalAbility: isAbilityMatch:value=(\d+) type=(\w+)")
 
 
 # ------------------------------------------------------------------ 底层 --
@@ -213,78 +258,185 @@ def _pkg_installed(dev: Device, package: str) -> bool:
     return "package:" in dev.shell(f"pm path {package}")
 
 
-def _abi_of(apk: Path) -> dict[str, int]:
-    """数一个 APK 里 lib/<abi>/ 下有多少条 .so —— 用来在装之前判断 ABI 对不上。"""
-    import zipfile
-
-    counts: dict[str, int] = {}
-    try:
-        with zipfile.ZipFile(apk) as zf:
-            for name in zf.namelist():
-                m = re.match(r"lib/([^/]+)/.+", name)
-                if m and name.endswith(".so"):
-                    counts[m.group(1)] = counts.get(m.group(1), 0) + 1
-    except Exception:  # noqa: BLE001 - 只是预检，读不了就当没信息
-        return {}
-    return counts
-
-
-def _device_abis(dev: Device) -> tuple[str, ...]:
-    raw = dev.shell("getprop ro.product.cpu.abilist").strip()
-    return tuple(x for x in raw.split(",") if x)
+# 数 APK 里 lib/<abi>/ 下有几条 .so、读设备 abilist —— 用来在装之前判断
+# ABI 对不上。实现在 apk_share 里（那边要按包名扫盘，ABI 预检是同一份逻辑），
+# 这里只保留同名包装，免得两处各写一遍 zipfile 扫描。
+_abi_of = apk_share.abi_of
+_device_abis = apk_share.device_abis
 
 
 def _service_component(dev: Device) -> str | None:
-    """找接收 DISPATCH_EVENT 的服务组件（隐式启动会 Not found，必须带 -n）。"""
-    out = dev.shell(f"cmd package query-services --brief -a {CORE_ACTION}")
-    for line in out.splitlines():
-        line = line.strip()
-        if re.fullmatch(r"[A-Za-z0-9_.]+/[\w.$]+", line):
-            return line
-    m = re.search(r"^\s*([A-Za-z0-9_.]+/[\w.$]+)\s*$", out, re.MULTILINE)
-    return m.group(1) if m else None
+    """找接收 DISPATCH_EVENT 的服务组件（隐式启动会 Not found，必须带 -n）。
+
+    实现在 card_inject 里（那条路径会先查 brain 通道再查 core 通道，且带
+    fallback 正则），这里只保留同名包装，免得两个模块各自解析 query-services
+    的输出 —— XOS 17 是分块格式，正则写岔了就会把所有卡都判成「没装测试包」。
+    """
+    return card_inject._query_component(dev, card_inject.CORE_DISPATCH_ACTION)
 
 
 def _dispatch_ok(out: str) -> bool:
-    low = out.lower()
-    if "error" in low or "exception" in low or "not found" in low:
-        return False
-    return "starting service" in low or "starting intent" in low or not out.strip()
+    """这条 mock 投递有没有真的送达（判定统一交给 card_inject）。"""
+    return card_inject.dispatch_ok(out)
 
 
 def _dispatch(dev: Device, data_type: str, payload: dict | None) -> str:
     """投递一条 mock 事件。
 
-    先走 TPK 的 RuleMockService（core 通道，带 -n），失败再退回 brain 自己的
-    DebugService（brain 通道）。后者**只能 am start-service** —— DebugService
-    不调 startForeground，用 start-foreground-service 会 5 秒后抛
-    ForegroundServiceDidNotStartInTimeException。
+    组件和 action 由 ``card_inject.resolve_channel`` 挑（老固件是 brain 的
+    DebugService，17.00.00.119 起是 DemoHost 的 RuleMockService），**只用
+    am start-service** —— DebugService 不调 startForeground，用
+    start-foreground-service 会 5 秒后抛
+    ForegroundServiceDidNotStartInTimeException 并弹框抢焦点。
     """
     data = json.dumps(payload or {}, separators=(",", ":"))
-    comp = _service_component(dev)
-    if comp:
-        cmd = (
-            f'am start-foreground-service --user 0 -n {comp} '
-            f'-a "{CORE_ACTION}" '
-            f'--es "data_type" "{data_type}" '
-            f'--es "action_type" "listener" '
-            f"--es \"json_data\" '{data}'"
-        )
-        out = dev.shell(cmd)
-        if _dispatch_ok(out):
-            return out
+    component, action = card_inject.resolve_channel(dev)
     cmd = (
-        f'am start-service --user 0 -n {BRAIN_COMPONENT} '
-        f'-a "{BRAIN_ACTION}" '
+        f'am start-service --user 0 -n {component} '
+        f'-a "{action}" '
         f'--es "data_type" "{data_type}" '
+        f'--es "action_type" "listener" '
         f"--es \"json_data\" '{data}'"
     )
     return dev.shell(cmd)
 
 
 def _read_rule_logs(dev: Device) -> str:
+    """读取这一轮的规则日志。
+
+    尾巴必须留得够长。260 行时踩过：改系统时间会让 brain 重启
+    （TAB.FlightService: system time changed），重启后**所有**规则一起重评，
+    日志量暴涨，本规则这一轮开头那条 parseRuleEntity:sendIntent ruleId=...
+    直接被挤出窗口 —— 于是 _fire_probe 认不到「规则其实通过了」，转头去读别的
+    规则的能力日志，报出一个完全无关的失败能力（真机上是 10102 已经出卡却报卡在 9）。
+
+    清日志是每次 _fire_probe 自己做的（logcat -c），窗口里只有本轮，
+    放宽到 1200 行不会串到上一轮。
+    """
     # Athena 那些行是埋点噪声，会把真正有用的规则日志挤掉。
-    return dev.shell("logcat -d | grep 'TAB\\.' | grep -v Athena | tail -260")
+    return dev.shell("logcat -d | grep 'TAB\\.' | grep -v Athena | tail -1200")
+
+
+def _segments_for_rule(logs: str, rule_id: str) -> list:
+    """按 isRuleSkip 界桩把日志切开，只交出属于本规则的那些段（按时间顺序）。
+
+    为什么必须切：清完日志发一个事件，正常情况只有本规则会打能力日志；但
+    **改系统时间会让 brain 重启**（TAB.FlightService: system time changed），
+    重启后所有规则一起重评，几十条规则的能力日志挤在同一个窗口里。不切段就会
+    串味 —— 真机上 10102 明明过了，能力 21 的取证却读到别条规则的行，算出
+    14400（4 小时）这种根本不属于这条规则的间隔。
+
+    界桩是每条规则评估前打的那行开关日志（_RE_RULESET）。一条界桩都没有时
+    返回空列表，调用方退回「整窗口 + 按 rule_id 过滤」的老路。
+    """
+    starts = [(m.start(), m.group(1)) for m in _RE_RULESET.finditer(logs)]
+    if not starts:
+        return []
+    out = []
+    for i, (pos, rid) in enumerate(starts):
+        if rid != rule_id:
+            continue
+        # 这一段到下一行界桩为止 —— 同一条规则连评两轮也会被切成两段，正是想要的。
+        nxt = starts[i + 1][0] if i + 1 < len(starts) else len(logs)
+        out.append(logs[pos:nxt])
+    return out
+
+
+def _segment_for_rule(logs: str, rule_id: str) -> str:
+    """本规则最后一段；没有界桩时退回「只留含 rule_id 的行」。"""
+    segs = _segments_for_rule(logs, rule_id)
+    if segs:
+        return segs[-1]
+    return "\n".join(ln for ln in logs.splitlines() if rule_id in ln)
+
+
+# ------------------------------------------------------- 能力 21（最小间隔）--
+#
+# MinTimeIntervalAbility 记的是「这条规则上次成功出卡的时刻」，存在 brain 自己的
+# 库里（不是系统时钟）。判定条件是 now - 上次出卡 >= extra 给的间隔。
+#
+# 这个记录**不会跟着系统时钟回拨变小**。踩过的坑：跑测把设备时间推到未来并出了
+# 卡，之后再"把时间调回真实日期"，能力 21 就永远过不去 —— 只能让时钟越过
+# 「上次出卡 + 间隔」，否则等多久都没用。所以这里不去改记录（无 root 清不掉
+# brain 的库），而是反过来把时钟往前推到刚过线的那一刻。
+
+def _interval_seconds(value: int, unit: str) -> int:
+    """把 extra 里的 (2, HOUR) 换算成秒。"""
+    if not value:
+        return 0
+    u = (unit or "").upper()
+    if u.startswith("SECOND"):
+        return value
+    if u.startswith("MINUTE"):
+        return value * 60
+    if u.startswith("HOUR"):
+        return value * 3600
+    if u.startswith("DAY"):
+        return value * 86400
+    if u.startswith("WEEK"):
+        return value * 86400 * 7
+    if u.startswith("MONTH"):
+        return value * 86400 * 30
+    return value * 3600
+
+
+def _parse_shown(text: str | None):
+    """把 '2026-11-26 16_05_00' 解析成 datetime；解析不了返回 None。"""
+    if not text:
+        return None
+    import datetime as dt
+
+    try:
+        return dt.datetime.strptime(text.strip(), "%Y-%m-%d %H_%M_%S")
+    except ValueError:
+        return None
+
+
+def _bump_clock_for_interval(dev: Device, r: Runner, info: dict, probe: dict):
+    """把系统时钟推到「上次出卡 + 间隔」之后一点点，返回新的 day。
+
+    找不到可用证据时返回 None，交给调用方放弃。
+    """
+    import datetime as dt
+
+    shown = _parse_shown(probe.get("min_interval"))
+    need = probe.get("min_interval_need")
+    if shown is None or not need:
+        return None
+    # brain 重启后计数会归零成 1970-01-01，那种情况能力 21 本来就是放行的。
+    if shown.year < 2000:
+        return None
+
+    clock = fast_clock.read_clock_text(dev)
+    try:
+        now = dt.datetime.strptime(clock.strip(), "%Y-%m-%d %H:%M:%S")
+    except (ValueError, AttributeError):
+        return None
+
+    ready = shown + dt.timedelta(seconds=need)
+    if now >= ready:
+        return None  # 已经过了还要再拦，就不是 21 的问题了
+
+    target = ready + dt.timedelta(minutes=2)  # 留 2 分钟余量，别卡在边界
+    r.step(f"能力 21：上次出卡是 {shown:%Y-%m-%d %H:%M:%S}，要隔 "
+           f"{need // 60} 分钟才算达标 —— 把时钟推到 {target:%Y-%m-%d %H:%M}")
+    r.log(f"注意：这是 brain 记下的未来时刻，只能靠往前拨时钟越过它，"
+          f"等待或调回真实日期都不会放行。")
+
+    want = (target.hour, target.minute)
+    if info.get("window") and not _in_window(info, want[0], want[1]):
+        # 越过间隔后必须还落在规则时间窗内，否则换个能力接着卡。
+        win = info["window"]
+        start_h, start_m = win[0][0], win[0][1] + 30
+        if start_m >= 60:
+            start_h, start_m = start_h + 1, start_m - 60
+        target = target.replace(hour=start_h, minute=start_m)
+        r.log(f"{want[0]:02d}:{want[1]:02d} 不在规则时间窗内，改用 "
+              f"{target:%H:%M}")
+
+    new_day = target.date()
+    set_system_datetime(dev, r, new_day, target.hour, target.minute)
+    return new_day
 
 
 def _fire_probe(dev: Device, app: str, rule_id: str,
@@ -300,6 +452,7 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
       matched  规则整条通过（有 sendIntent/login conflictGroup 那条）
       usage    brain 自己统计的前台时长（毫秒），没有就 None
       blocked  没通过时 sb= 列表里最后一个能力编号（就是失败的那个）
+      logs     只含本规则那几段日志（别人的规则行已剔除，看日志不会串味）
     """
     dev.shell("logcat -c")
     if trigger == "headset":
@@ -308,20 +461,40 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
         out = _dispatch(dev, "AppSuggestEvent", {"app_list": [app]})
     time.sleep(settle)
     logs = _read_rule_logs(dev)
+    # 只认本规则自己的那几段：brain 重启会把几十条规则一起重评，同窗口里
+    # 别人的能力日志会串进来（matched/blocked 本身按 rule_id 过滤过，
+    # 但能力 21 的时刻行里不带 rule_id，只能靠分段）。
+    scope = _segments_for_rule(logs, rule_id) or [logs]
 
     usage = None
     for m in _RE_USAGE.finditer(logs):
         val = int(m.group(1))
         usage = val if usage is None else max(usage, val)
 
+    # sb= 里最后一个编号才是判定失败的那个，前面都是已经通过的。
+    # 但同一条规则在一段日志里可能出现多条 not match 行（成功后的二轮评估只打
+    # sb=9 这种很短的列表），只取「最后一条」会被短列表覆盖掉真正的失败能力。
+    # 取「元素最多」的那条：通过的能力越多说明评估越完整，末尾才是真失败项。
     blocked = None
+    blocked_all = []
+    best_len = -1
     for m in _RE_NOT.finditer(logs):
-        if m.group(2) == rule_id:
-            ids = [x for x in m.group(1).split(",") if x]
-            # sb 里最后一个编号才是判定失败的那个，前面都是已经通过的。
-            blocked = ids[-1] if ids else None
+        if m.group(2) != rule_id:
+            continue
+        ids = [x for x in m.group(1).split(",") if x]
+        blocked_all.append(",".join(ids))
+        if len(ids) >= best_len and ids:
+            best_len = len(ids)
+            blocked = ids[-1]
 
+    # match 那一行不带 ruleId（见 _RE_MATCH 上面的注释），归属只能靠段：
+    # 段是「这条规则的 isRuleSkip 界桩」到「下一条界桩」，段里出现的 match 就是它的。
     matched = False
+    for piece in scope:
+        for m in _RE_MATCH.finditer(piece):
+            rid = m.group(2)
+            if rid is None or rid == rule_id:
+                matched = True
     for m in _RE_MATCH.finditer(logs):
         if m.group(2) == rule_id:
             matched = True
@@ -332,13 +505,47 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     for m in _RE_COUNTRY.finditer(logs):
         country = country or m.group(1)
 
+    # 能力 21 的取证：只在「本规则自己的那几段」里找。
+    # 一是别的规则也打一模一样的 MinTimeIntervalAbility 行（同窗口里几十条），
+    #    取最后一条会拿到别人的间隔；
+    # 二是段内还要截到本规则的判定行之前 —— brain 总是「能力日志先打完，再打
+    #    isRuleMatch」，算了判定行之后的行会偏。
+    last_shown = None
+    need_sec = None
+    for piece in scope:
+        cut = len(piece)
+        for rx in (_RE_NOT, _RE_MATCH):
+            for m in rx.finditer(piece):
+                # match 行没有 ruleId（group(2) 是 None），段内的就是本规则的。
+                rid = m.group(2)
+                if (rid is None or rid == rule_id) and m.start() < cut:
+                    cut = m.start()
+        head = piece[:cut]
+
+        shown = None
+        for m in _RE_MIN_INTERVAL.finditer(head):
+            shown = m.group(0).split("formatStr=", 1)[1]
+        need = None
+        for m in _RE_MIN_INTERVAL_NEED.finditer(head):
+            need = _interval_seconds(int(m.group(1)), m.group(2))
+        if shown is not None:
+            # 往后遍历，只认最后一次真给了时刻的那段。
+            last_shown, need_sec = shown, need
+
     return {
         "matched": matched,
         "usage": usage,
         "blocked": blocked,
+        "blocked_all": blocked_all,
         "country": country,
+        "min_interval": last_shown,
+        "min_interval_need": need_sec,
         "dispatch_ok": _dispatch_ok(out),
-        "logs": logs,
+        # 规则到底有没有进评估集合。brain 只加载它 assets/rule/ 里有的规则，
+        # 装错构建时这条规则**一行日志都不会打** —— 和「评估了但没给结论」是
+        # 完全不同的两件事，报错文案必须分开，否则会被误当成能力判定问题。
+        "rule_seen": bool(re.search(rf"ruleId={rule_id}\b", logs)),
+        "logs": "\n".join(scope),
     }
 
 
@@ -366,6 +573,8 @@ def ensure_country_cn(dev: Device, r: Runner) -> bool:
         return True
 
     r.log("当前不是 CN（OOBE 国家与 mock 国家码都不是）—— 用厂商调试页设成 CN")
+    # 调试页在 DemoHost 里，没装就点不出来（顺带保证直投通道也在）
+    card_inject.ensure_demo_host(dev, r)
     # 这个页面默认横屏，转竖屏后控件更好点，也方便人工复核
     dev.shell("settings put system accelerometer_rotation 0")
     dev.shell("settings put system user_rotation 0")
@@ -399,11 +608,117 @@ def ensure_country_cn(dev: Device, r: Runner) -> bool:
     return True
 
 
-def _ensure_installed(dev: Device, r: Runner, info: dict) -> str:
-    """保证规则要的那个 App 在设备上，返回最终用的包名。"""
+def _install_from_share(dev: Device, r: Runner, package: str,
+                        path: Path) -> bool:
+    """把盘上的一个包（APK 或 XAPK）装进设备，装完复核 ``pm path``。"""
+    libs = apk_share.abi_of(path)
+    dev_abis = apk_share.device_abis(dev)
+    if libs and dev_abis and not (set(libs) & set(dev_abis)):
+        r.log(f"{path.name} 的 native 库只有 {sorted(libs)}，设备 ABI 是 "
+              f"{list(dev_abis)} —— 大概率 INSTALL_FAILED_NO_MATCHING_ABIS")
+
+    size = path.stat().st_size
+    mods = apk_share.xapk_modules(path) if apk_share.is_xapk(path) else []
+    if mods:
+        r.step(f"安装 {path.name}（XAPK，{len(mods)} 个分包，{size} 字节）")
+        tmp = tempfile.mkdtemp(prefix="xapk_")
+        try:
+            with zipfile.ZipFile(path) as zf:
+                for name in mods:
+                    zf.extract(name, tmp)
+            files = [str(Path(tmp) / n) for n in mods]
+            rc, out = _adb(dev, "install-multiple", "-r", "-t", "-d", *files)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    else:
+        r.step(f"安装 {path.name}（{size} 字节）")
+        rc, out = _adb(dev, "install", "-r", "-t", "-d", str(path))
+
+    if not _pkg_installed(dev, package):
+        raise UiError(
+            f"安装 {path.name} 失败（rc={rc}）：{out.strip()[:400]}\n"
+            f"包名：{package}；路径：{path}"
+        )
+    r.ok(f"安装成功：{package}")
+    return True
+
+
+def _ensure_installed(dev: Device, r: Runner, info: dict,
+                     app: str | None = None) -> str:
+    """保证规则要的那个 App 在设备上，返回最终用的包名。
+
+    ``app`` 是用户显式指定的包名（表单里选的）。没装时不直接报错，而是
+    **按包名去盘上找同名安装包**（共享盘 + 本地 ``apks/``）再装 —— 这正是
+    「选了网易云就该下载安装它」这条诉求的实现点。
+
+    没给 ``app`` 时先按 ``prefer`` 挑国内 App（已装优先），再退回
+    ``info["app"]``。``prefer`` 这一层是为了修一个真实事故：音乐卡原来写死
+    ``app=com.google.android.apps.youtube.music`` 并且「已装就直接用」，
+    国内手机上 YouTube Music 通常也装着，于是白名单里用户真正在用的
+    网易云/酷狗/酷我永远选不到，卡片推荐的是一个打不开的 App。
+
+    注意：卡片点击后跳转到哪个 App，取决于**触发时 app_list 里传的包名**
+    （实测 brain 会按它决定 START 的 cmp，TPK 里的 packageName 不生效）。
+    所以这里必须让「真正被触发的那个包」和用户选的一致。
+    """
+    if app:
+        if _pkg_installed(dev, app):
+            r.ok(f"按指定用：{app}")
+            return app
+        r.step(f"指定的 {app} 没装，去共享盘找安装包")
+        path = apk_share.find(app)
+        if path is None:
+            known = apk_share.available()
+            raise UiError(
+                f"指定的包名没装：{app}，盘上也没找到它的安装包。\n"
+                f"找过这两个目录：\n  {apk_share.SHARE_DIR}\n  {apk_share.LOCAL_DIR}\n"
+                f"现在能认出来的包：\n  "
+                + ("\n  ".join(known) if known else "（一个都没认出来）")
+                + f"\n把 {app} 的安装包（.apk/.xapk）放进上面任一个目录再跑，"
+                f"或者换个已装的 App。"
+            )
+        r.log(f"找到安装包：{path}")
+        _install_from_share(dev, r, app, path)
+        return app
+
+    # 自动模式要守住「优先」这个词。原来的顺序是「prefer 里有已装的才用，
+    # 一个都没装就直接退回 info["app"]」—— 而 info["app"] 通常是 YouTube
+    # Music，国内机器上它往往恰好装着，于是白名单里用户真在用的 App 永远选
+    # 不到，卡片点开跳的还是 YouTube Music（这正是用户报障的现象）。
+    # 现在把「盘上有包就装」插在「退回兜底」之前：
+    #   已装的 prefer → 盘上有包的 prefer → 已装的兜底 → 已装的 alt → 报错
+    prefer = list(info.get("prefer") or ())
+    # prefer 和 alt_apps 常常是同一组包，去重后按 prefer 的顺序排在前面
+    cands = list(dict.fromkeys(prefer + list(info.get("alt_apps") or ())))
+
+    for alt in prefer:
+        if _pkg_installed(dev, alt):
+            r.ok(f"优先用白名单里已装的 {alt}")
+            return alt
+
+    # 扫一遍盘就够了：apk_share.find 每次都重扫（1~2 秒），循环里调用会白等。
+    # cands 为空（如听书卡）时连扫都不扫，别给跑得通的场景平白加两秒。
+    on_disk = apk_share.scan() if cands else {}
+    for cand in cands:
+        apk_path = on_disk.get(cand)
+        if apk_path is not None:
+            r.log(f"优先项 {cand} 没装，但盘上有包 —— 先装它再出卡"
+                  f"（这张卡点开跳的就是它）")
+            _install_from_share(dev, r, cand, apk_path)
+            return cand
+
     app = info["app"]
     if _pkg_installed(dev, app):
-        r.ok(f"已安装：{app}")
+        if prefer:
+            # 一定要说清楚「为什么最后还是它」：用户看到卡片跳的是 YouTube
+            # 会以为选包逻辑没生效，实际是 prefer 里那些一个都没装、盘上
+            # 也没有安装包。不把这段讲出来，等于把前面一整套 prefer 白做。
+            r.log(
+                f"优先用的 {' / '.join(prefer)} 一个都没装，"
+                f"盘上也没有它们的安装包 —— 只能退回已装的 {app}。"
+                f"想让它用国内 App：先在设备上装好，或把安装包放进共享盘。"
+            )
+        r.ok(f"改用已装的 {app}" if prefer else f"已安装：{app}")
         return app
 
     for alt in info.get("alt_apps") or ():
@@ -414,29 +729,19 @@ def _ensure_installed(dev: Device, r: Runner, info: dict) -> str:
 
     apk = info.get("apk")
     if not apk:
+        known = apk_share.available()
         raise UiError(
-            f"{app} 没有安装，而且它不在可自动安装的清单里。"
-            f"请先手动装好 {app} 再跑这个场景。"
+            f"{app} 没有安装，白名单里其它包也没装，盘上还找不到它们的安装包。\n"
+            f"找过这两个目录：\n  {apk_share.SHARE_DIR}\n  {apk_share.LOCAL_DIR}\n"
+            f"现在能认出来的包：\n  "
+            + ("\n  ".join(known) if known else "（一个都没认出来）")
+            + f"\n把安装包（.apk/.xapk）放进上面任一个目录再跑，"
+            f"或者在表单里显式选一个已装的 App。"
         )
     path = Path(apk)
     if not path.is_file():
         raise UiError(f"安装包不在：{apk}（网络共享路径不可达？）")
-
-    libs = _abi_of(path)
-    dev_abis = _device_abis(dev)
-    if libs and dev_abis and not (set(libs) & set(dev_abis)):
-        raise UiError(
-            f"{path.name} 的 native 库只有 {sorted(libs)}，"
-            f"而这台设备的 ABI 是 {list(dev_abis)} —— 装不进去"
-            f"（INSTALL_FAILED_NO_MATCHING_ABIS）。\n"
-            f"规则要的是 {app}，换不到同包名的 64 位安装包时这张卡出不来。"
-        )
-
-    r.step(f"安装 {path.name}（{path.stat().st_size} 字节）")
-    rc, out = _adb(dev, "install", "-r", "-t", "-d", str(path))
-    if not _pkg_installed(dev, app):
-        raise UiError(f"安装 {path.name} 失败（rc={rc}）：{out.strip()[:400]}")
-    r.ok("安装成功")
+    _install_from_share(dev, r, app, path)
     return app
 
 
@@ -579,6 +884,7 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
       9   推荐列表没被采纳 —— 换包名也没用，直接上报
       13  App 没装 —— 已在 _ensure_installed 里处理过
       18  耳机没连 —— 投 HEADSET_PLUG
+      21  距上次出卡不足最小间隔 —— 把时钟推到「上次出卡 + 间隔」之后
       22  当天次数已满 —— 日期推到下一天
       26  前台时长不够 —— 保持前台攒时长（唯一必须真等的一步）
       29  国家不是 CN —— mock 国家码
@@ -617,6 +923,14 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
         _stop_playback(dev, r)
         return day, True
 
+    if blocked == "21":
+        # 距上次出卡的最小间隔不够。判断依据是 brain 记的绝对时刻，
+        # 只能往前拨时钟越过它（详见 _bump_clock_for_interval 顶部的注释）。
+        new_day = _bump_clock_for_interval(dev, r, info, probe)
+        if new_day is None:
+            return day, False
+        return new_day, True
+
     return day, False
 
 
@@ -651,6 +965,17 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
     if blocked is None:
         if not probe["dispatch_ok"]:
             return "事件没投递成功（RuleMockService 没起来），本机可能不是 Transsion 固件。"
+        # 规则压根没进评估集合：brain 只加载它 assets/rule/ 里带的规则，装的是
+        # 精简构建时这条规则一行日志都不会打。和「评估了但没结论」要分开报，
+        # 否则会被当成能力判定问题去查，白费很久（踩过）。
+        if not probe.get("rule_seen", True):
+            return (
+                f"规则 {info['rule_id']} 没进评估集合：系统里的 atomicbrain 是精简"
+                "构建，它的 assets/rule 里没有这条规则，所以一行日志都不会打。"
+                "用 `adb shell pm uninstall-system-updates com.transsion.atomicbrain` "
+                "回退到系统预装版，重启 brain 后重试。"
+                "（别用 pm clear 清 brain 的库，那会把这批规则一起清掉，更难查。）"
+            )
         return "规则没有给出判定结果，日志里既没有 match 也没有 not match。"
 
     hints = {
@@ -658,6 +983,9 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
         "13": "规则要求的 App 没装（AppInstallCheck）。",
         "18": "耳机状态不对（HeadsetPlug）—— 插耳机 / 蓝牙的分支要求不同。",
         "19": "App 使用时段不达标（AppUsagePeriod）。",
+        "21": "距上次出卡还没满最小间隔（MinTimeInterval）。这个时刻记在 brain "
+              "自己的库里，把系统时间调回去并不会让它变小 —— 只能把时钟往前"
+              "越过「上次出卡 + 间隔」。",
         "22": "今天已经出过这张卡了（DayCount，每天有次数上限）。",
         "26": "前台时长不够（AppUsageTime，要最近 7 天累计满 30 分钟）。",
         "29": "国家不是 CN（CountryArea）—— 需要 mock 国家码为 CN 并重启 brain。",
@@ -671,7 +999,8 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
 
 def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         hour=None, minute=None, wait_sec: int = CHECK_WINDOW_SEC,
-        accum_min: int = 0, control: dict | None = None,
+        accum_min: int = 0, pkg: str | None = None,
+        control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     if card not in CARDS:
         raise UiError(f"未知的卡片：{card}（可选：{', '.join(sorted(CARDS))}）")
@@ -689,7 +1018,7 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         "app": info["app"],
     }
 
-    app = _ensure_installed(dev, r, info)
+    app = _ensure_installed(dev, r, info, pkg or None)
     result["app"] = app
     result["app_installed"] = True
 
@@ -735,7 +1064,9 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             result["rule_matched"] = probe["matched"]
             result["usage_ms"] = probe["usage"]
 
-        result["time"] = f"{day} {hh:02d}:{mm:02d}"
+        # 能力 21 会把时钟拨到别的日子，hh/mm 这时已经不代表设备上的时间了。
+        clock = fast_clock.read_clock_text(dev)
+        result["time"] = clock or f"{day} {hh:02d}:{mm:02d}"
 
         if not probe["matched"]:
             now = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
@@ -787,12 +1118,14 @@ def main() -> int:
     ap.add_argument("--minute", type=int, default=None)
     ap.add_argument("--wait-sec", type=int, default=CHECK_WINDOW_SEC)
     ap.add_argument("--accum-min", type=int, default=0)
+    ap.add_argument("--pkg", default=None,
+                    help="显式指定用哪个已装 App 触发（不给就按 prefer 自动挑）")
     args = ap.parse_args()
     try:
         out = run(emit=_cli_emit, dev=Device(serial=args.serial) if args.serial else None,
                   card=args.card, hour=args.hour,
                   minute=args.minute, wait_sec=args.wait_sec,
-                  accum_min=args.accum_min)
+                  accum_min=args.accum_min, pkg=args.pkg)
     except UiError as exc:
         print(f"\n失败：{exc}")
         return 1

@@ -178,6 +178,83 @@ export async function pickDevice(serial: string): Promise<void> {
   }
 }
 
+/** 把设备「自动设置日期和时间」开关恢复成开。
+ *
+ *  为什么需要用户手动点：后端跑重要日卡 / 频控顺延时会把 auto_time 置 0 并把
+ *  设备日期跳到某个假日期，跑完不恢复。之后这台机器的系统时间一直停在那个
+ *  假日期上，再跑航班 / 火车 / 节日这些按**真实日期**算窗口的卡就会全部落空，
+ *  而且不报错、只是不出卡。以前这件事只能手工 adb，前端没有入口。
+ *
+ *  现在**所有卡**都是这个口径（后端见 main.py 的 _keep_time_after_run）：只要
+ *  触发成功就把时钟留在触发时刻，收尾不恢复 auto_time。因为卡能看见的前提就是
+ *  「设备时间还在那一刻」—— 带存活期的卡（通用音乐卡 / 视频卡 置顶 15 分钟、
+ *  存在 60 分钟）一恢复就立刻过期消失，重要日 / 节日这类按日期定的卡也会错位。
+ *  没出卡的场景仍会自动恢复。看完卡点这个按钮回到真实时间。 */
+export async function restoreDeviceTime(): Promise<void> {
+  if (state.restoreTimeBusy) return;
+  state.restoreTimeBusy = true;
+  state.restoreTimeText = "正在恢复…";
+  try {
+    const r = await api.restoreTime(state.selectedSerial ?? undefined);
+    if (r.error) {
+      state.restoreTimeText = r.error;
+      toast("恢复设备时间失败：" + r.error, true);
+      return;
+    }
+    const tzNote = r.time_zone_before === "0" ? "、自动设置时区" : "";
+    if (r.ok) {
+      const when = r.clock ? `，当前 ${r.clock}` : "";
+      state.restoreTimeText = "已恢复自动校时" + when;
+      toast("已恢复自动设置时间" + tzNote + when);
+      appendLine("ok", `已恢复设备自动设置时间（auto_time=1）${tzNote}` + when);
+    } else {
+      state.restoreTimeText = `未生效（auto_time 读回 ${r.after || "空"}${r.time_zone_before === "0" ? `，auto_time_zone 读回 ${r.time_zone_after || "空"}` : ""}）`;
+      toast("恢复设备时间未生效，请检查设备连接", true);
+    }
+    void refreshStatus();
+  } catch {
+    state.restoreTimeText = "本地服务无响应";
+    toast("恢复设备时间失败：本地服务无响应", true);
+  } finally {
+    state.restoreTimeBusy = false;
+  }
+}
+
+/** 把设备系统语言恢复成中文。
+ *
+ *  为什么需要用户手动点：前端「触发语言」选英语/阿拉伯语时，后端会真的调
+ *  `cmd locale set-device-locale` 把整台手机的语言切过去。跑完后端会在
+ *  finally 里自动还原一次，但被看门狗掐掉、或者中途手工 adb 切过之后，手机
+ *  就永久停在那个语言上了 —— 之后所有按中文认卡的场景都会认不出卡（识别是
+ *  纯子串匹配），界面上却完全看不出原因。 */
+export async function restoreDeviceLocale(): Promise<void> {
+  if (state.restoreLocaleBusy) return;
+  state.restoreLocaleBusy = true;
+  state.restoreLocaleText = "正在恢复…";
+  try {
+    const r = await api.restoreLocale(state.selectedSerial ?? undefined);
+    if (r.error) {
+      state.restoreLocaleText = r.error;
+      toast("恢复设备语言失败：" + r.error, true);
+      return;
+    }
+    if (r.ok) {
+      state.restoreLocaleText = `已恢复成 ${r.after || "中文"}`;
+      toast("已恢复系统语言 " + (r.after || ""));
+      appendLine("ok", `已把设备系统语言还原成 ${r.after}（原来是 ${r.before || "未知"}）`);
+    } else {
+      state.restoreLocaleText = `未生效（当前 ${r.after || "未知"}）`;
+      toast("恢复设备语言未生效，请检查设备连接", true);
+    }
+    void refreshStatus();
+  } catch {
+    state.restoreLocaleText = "本地服务无响应";
+    toast("恢复设备语言失败：本地服务无响应", true);
+  } finally {
+    state.restoreLocaleBusy = false;
+  }
+}
+
 export async function launchScrcpy(): Promise<void> {
   try {
     const r = await api.scrcpy();

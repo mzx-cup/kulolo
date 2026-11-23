@@ -83,6 +83,10 @@ def set_datetime(dev: Device, target: dt.date, hour: int, minute: int,
 
     调用后保持 auto_time=0（与旧流程一致，卡片触发期间时间不会被网络覆盖）。
     失败（无权限/命令不存在/校验不一致）返回 False，由旧设置界面流程兜底。
+
+    ⚠️ 关了 auto_time 之后必须由调用方在收尾时用 :func:`restore_auto_time`
+    打开回去，否则这台设备的系统时间会一直停在假日期上，后面按真实日期算
+    窗口的卡（航班/火车/节日）全部会落在错误的日期。
     """
     if not supported(dev):
         return False
@@ -119,3 +123,102 @@ def set_datetime(dev: Device, target: dt.date, hour: int, minute: int,
         if log:
             log(f"直设时间异常，回退设置界面：{type(exc).__name__}: {exc}")
         return False
+
+
+def read_clock_text(dev: Device) -> str:
+    """把当前系统时钟读成 'YYYY-MM-DD HH:MM:SS'，读不到返回空串。"""
+    try:
+        raw = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
+    except Exception:
+        return ""
+    return raw if re.match(r"\d{4}-\d{2}-\d{2} ", raw) else ""
+
+
+def read_auto_time(dev: Device) -> str:
+    """读 auto_time（自动设置时间）开关：'0' / '1' / '' 读不到。"""
+    try:
+        return dev.shell("settings get global auto_time").strip()
+    except Exception:
+        return ""
+
+
+def read_auto_time_zone(dev: Device) -> str:
+    """读 auto_time_zone（自动设置时区）开关：'0' / '1' / '' 读不到。"""
+    try:
+        return dev.shell("settings get global auto_time_zone").strip()
+    except Exception:
+        return ""
+
+
+def restore_auto_time(dev: Device, log=None) -> dict:
+    """把「自动设置日期和时间 / 自动设置时区」两个开关恢复成开。
+
+    为什么需要它
+    ------------
+    所有走 `set_datetime` 的卡都会先 `settings put global auto_time 0`，
+    之后**从来不恢复**（见 set_datetime 的 docstring：设计上「卡片触发期间
+    时间不会被网络覆盖」）。一旦跑过一次重要日卡，这台设备的系统时间就一直
+    停在那个假日期上，且自动校时是关的 —— 紧接着跑航班/火车/节日这些按
+    **真实日期**算窗口的卡，会全部落在错误的日期上，而且不报错、只是不出卡。
+
+    停电卡那套还会额外把 `auto_time_zone` 关成 0（见
+    scenario_power_outage._set_timezone），时区从此不再跟随网络 —— 它自己的
+    finally 会还原，但中途被强杀/看门狗掐掉时就漏了，所以这里一并救回。
+
+    恢复后联网的 NITZ 会自己把时间拉回正确值，所以这里只校验开关本身真的
+    变成 1；时钟内容仅作展示（跳变有几秒延迟，不能拿它判定失败）。
+
+    返回 {ok, before, after, clock, time_zone_before, time_zone_after}，
+    供 /api/device/restore-time 直接回前端。
+    """
+    before = read_auto_time(dev)
+    tz_before = read_auto_time_zone(dev)
+    out: dict = {
+        "ok": False, "before": before, "after": before, "clock": "",
+        "time_zone_before": tz_before, "time_zone_after": tz_before,
+    }
+    # 只救「被关掉的」：读不到（''）时不动，免得把用户自己的设置写坏
+    need_time = before != "1"
+    need_tz = tz_before == "0"
+    if not need_time and not need_tz:
+        out["ok"] = True
+        out["clock"] = read_clock_text(dev)
+        if log:
+            log("自动设置时间 / 时区本来就是开着的，无需恢复")
+        return out
+    ok_time = not need_time
+    ok_tz = not need_tz
+    try:
+        if need_time:
+            dev.shell("settings put global auto_time 1")
+        if need_tz:
+            dev.shell("settings put global auto_time_zone 1")
+    except Exception as exc:
+        if log:
+            log(f"恢复自动设置时间失败：{type(exc).__name__}: {exc}")
+        out["clock"] = read_clock_text(dev)
+        return out
+    # settings put 是异步落库的，短暂轮询确认（实测通常第一次就读到）
+    deadline = time.time() + 2.0
+    while time.time() < deadline:
+        if need_time:
+            out["after"] = read_auto_time(dev)
+            ok_time = out["after"] == "1"
+        if need_tz:
+            out["time_zone_after"] = read_auto_time_zone(dev)
+            ok_tz = out["time_zone_after"] != "0"
+        if ok_time and ok_tz:
+            break
+        time.sleep(0.15)
+    out["ok"] = ok_time and ok_tz
+    out["clock"] = read_clock_text(dev)
+    if log:
+        if out["ok"]:
+            log(f"已恢复自动校时（auto_time {before or '?'} → 1"
+                + (f"，auto_time_zone {tz_before or '?'} → 1" if need_tz else "")
+                + f"），当前系统时间 {out['clock'] or '未知'}，联网后会自动校时")
+        else:
+            log(f"恢复自动校时未完全生效：auto_time 读回 {out['after']!r}"
+                + (f"，auto_time_zone 读回 {out['time_zone_after']!r}" if need_tz else "")
+                + "，期望都是 '1'")
+    return out

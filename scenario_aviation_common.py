@@ -11,12 +11,19 @@ r"""航空三张附属卡的公共直投骨架（易安检 / 行李转盘 / 接�
 --------------------------
 和 ``scenario_courier.py`` / ``scenario_flight.py`` 一样走
 
-    am start-service -n com.transsion.atomicbrain/.debug.DebugService \
-      -a brain.intent.action.DISPATCH_EVENT \
+    am start-service -n <MOCK 组件> -a <DISPATCH action> \
       --es action_type mock_json --es data_type MOCK_INTENT \
       --es request_id <rid> --es json_data <base64> --ez json_b64 true
 
 绕开短信、规则引擎、云端下发。四个必踩坑见 ``card_inject`` 的模块 docstring。
+
+``<MOCK 组件>`` 是**运行时探测**出来的，不是写死的：老固件是
+``com.transsion.atomicbrain/.debug.DebugService``（action 为
+``brain.intent.action.DISPATCH_EVENT``），17.00.00.119 起的 release 包把这个
+调试入口裁掉了，只剩测试包 DemoHost 的
+``com.example.tpk.client/.RuleMockService``（action 为
+``core.intent.action.DISPATCH_EVENT``）。``card_inject.resolve_channel`` 会挑
+一条真能用的，DemoHost 缺包时还会自动从共享盘装。
 
 | 卡片     | intentId                                     | serviceId |
 |----------|----------------------------------------------|-----------|
@@ -42,6 +49,17 @@ from scenario_birthday import Runner, device_date
 
 # 直投后盯多久（轮播要滑几次才露出卡；实测 1~7 屏）
 MOCK_WATCH_SEC = 25
+
+
+def _channel_name(dev) -> str:
+    """报日志用：当前这台机器实际走的是哪条直投通道。"""
+    try:
+        comp, _action = card_inject.resolve_channel(dev)
+    except Exception:  # noqa: BLE001 —— 只为好看的日志，查不到就算了
+        return "MOCK 通道"
+    return ("atomicbrain .debug.DebugService"
+            if comp.startswith("com.transsion.atomicbrain/")
+            else f"DemoHost {comp}")
 
 # 恢复 TPK 注册表时清的包。只清 atomiccore —— 它才是 TPK 清单的宿主。
 TPK_REGISTRY_PKG = "com.transsion.atomiccore"
@@ -106,12 +124,8 @@ def run_card(dev, r: Runner, *, intent_id: str, service_id: str,
     r.step(f"直投{title}（MockIntentEvent → TACS / TPK {service_id}{page_note}）")
     out = card_inject.inject(dev, r, intent_id, texts, tag=tag, page_id=page_id)
     if not card_inject.dispatch_ok(out):
-        raise UiError(
-            "直投失败：" + (out or "（无输出）")
-            + "。常见原因：①包里没有 .debug.DebugService（release 包，"
-              "需要 adb install -r -d 装 full 包）；"
-              "②用了 start-foreground-service（会 5 秒后崩）。")
-    r.ok("intent 已投给 atomicbrain DebugService")
+        raise UiError(card_inject.dispatch_error(out, title))
+    r.ok("intent 已被 TACS 接住（走 " + _channel_name(dev) + "）")
 
     found, kw, box = card_inject.wait_card(
         dev, r, intent_id, keywords, wait_sec=int(wait_sec), shot_tag=title)
@@ -148,9 +162,15 @@ def run_generic(dev=None, emit=None, *, intent_id: str, service_id: str,
                 keywords: tuple[str, ...], tag: str, title: str,
                 wait_sec: int = MOCK_WATCH_SEC,
                 page_id: str | None = None,
+                prepare=None,
                 control: dict | None = None,
                 confirm_fn=None, ask_fn=None) -> dict:
-    """三个附属卡的统一 ``run()`` 实现（由它们各自的 ``run`` 转调）。"""
+    """三个附属卡的统一 ``run()`` 实现（由它们各自的 ``run`` 转调）。
+
+    ``prepare`` 是可选的前置钩子：签名 ``prepare(dev, r) -> str | None``，在清缓存
+    和直投之前调，返回值若不为空就当作本次要投的 pageId。接驳卡用它先装/卸
+    滴滴和支付宝、再按最终装好的情况挑 TPK 页面（见 transfer_apps.py）。
+    """
     from phone_ctl import Device as _Device
 
     dev = dev or _Device()
@@ -161,6 +181,13 @@ def run_generic(dev=None, emit=None, *, intent_id: str, service_id: str,
     lang = card_inject.device_lang(dev)
     texts = card_texts_map.get(lang, card_texts_map["en"])
     target_day = device_date(dev)
+
+    # 前置钩子（装/卸 App、算 pageId）必须在 clear_atomic 和直投之前跑完，
+    # 否则 App 状态变了、卡片已经按旧状态画出来了。
+    if prepare is not None:
+        page_id = prepare(dev, r) or page_id
+        lang = card_inject.device_lang(dev)   # 装/卸 App 可能弹窗改语言，重取一次
+        texts = card_texts_map.get(lang, card_texts_map["en"])
 
     result = {"lang": lang, "wait_sec": wait_sec, "intent_id": intent_id,
               "service_id": service_id, "page_id": page_id or "",

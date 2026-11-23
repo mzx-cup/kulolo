@@ -52,6 +52,7 @@ tvTransitLabel``，只有前两个字段的文案不同。为了不复制那套�
 from __future__ import annotations
 
 import scenario_aviation_common as common
+import transfer_apps
 from phone_ctl import Device, UiError  # noqa: F401
 
 # 跟接驳建议卡完全一样 —— 火车版复用的就是这个 TPK
@@ -106,13 +107,28 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        trigger_app: str = "", drop_other: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
-    """直投一张火车版接驳卡并等它露出来。"""
-    return common.run_generic(
+    """直投一张火车版接驳卡并等它露出来。
+
+    trigger_app / drop_other 与 scenario_transfer_ride.run 完全一致：同一个 TPK
+    40503，同一套「按滴滴 / 支付宝装没装挑 page」的规则，只是文案换成 train_arrived。
+    """
+    def prepare(dev_, r_) -> str:
+        page = transfer_apps.resolve(dev_, r_, trigger_app, drop_other)
+        out["trigger_app"] = trigger_app or "auto"
+        out["page_used"] = page
+        return page
+
+    out: dict = {}
+    got = common.run_generic(
         dev, emit, intent_id=INTENT_ID, service_id=SERVICE_ID,
         card_texts_map=CARD_TEXTS, keywords=CARD_KEYWORDS,
         tag="train_transfer", title=CARD_TITLE, wait_sec=wait_sec,
+        prepare=prepare,
         control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+    got.update(out)
+    return got
 
 
 if __name__ == "__main__":

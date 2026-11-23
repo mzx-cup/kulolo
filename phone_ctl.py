@@ -52,14 +52,71 @@ _NODE_RE = re.compile(r"<node\b[^>]*>")
 _ATTR_RE = re.compile(r'([\w:-]+)="([^"]*)"')
 _BOUNDS_RE = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
 
+# 控件树里的文案是 **XML 转义后**的：卡片里的换行写成 `&#10;`。
+# 实测音乐卡英文版是 `Music for &#10;You`、中文版是 `为你推荐&#10;专属音乐`。
+# 不反转义的话，按文案子串匹配时中间夹着这五个字符，`Music for you`
+# 永远命中不了（中文能中只是因为关键词「专属音乐」落在换行之后）。
+_XML_ENTITY_RE = re.compile(r"&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));")
+_ENTITY_NAMES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+# 只反转义这两个属性：class / bounds / resource-id 里不会有实体，
+# 不动它们可以少一分误伤。
+_UNESCAPE_KEYS = ("text", "content-desc")
+
+
+def xml_unescape(text: str) -> str:
+    """把 dump 出来的属性值反转义成真实文本（`&#10;` → 换行、`&amp;` → `&`）。
+
+    只认 XML 规范里的那五种命名实体和数字实体（十进制 / 十六进制），
+    其它形如 `&foo;` 的内容原样保留 —— 免得把用户文案里的普通 `&` 改坏。
+    """
+    if "&" not in text:
+        return text
+
+    def _sub(m: "re.Match") -> str:
+        if m.group(3):
+            return _ENTITY_NAMES[m.group(3)]
+        code = int(m.group(1)) if m.group(1) else int(m.group(2), 16)
+        if not 0 <= code <= 0x10FFFF:
+            return m.group(0)
+        return chr(code)
+
+    return _XML_ENTITY_RE.sub(_sub, text)
+
+
+def _node_from_attrs(pairs) -> Node:
+    """用属性对建节点，顺手把 text / content-desc 反转义。"""
+    attrs = dict(pairs)
+    for key in _UNESCAPE_KEYS:
+        raw = attrs.get(key)
+        if raw:
+            attrs[key] = xml_unescape(raw)
+    return Node(attrs)
+
+
 # adb 传输层掉线的特征。只有这类错误才值得「等设备回来再重试」；
 # 其它 AdbError（比如 Unknown command、命令本身写错）重试也没用，直接抛。
+#
+# Windows 上最常见的是 ConnectionResetError: [WinError 10054] 远程主机强迫关闭了一个现有的连接。
+# （usbipd / adb server 抖一下就来一条）。它的类名是连写的 ConnectionReset，
+# 报错文本又可能是中文，所以下面既认带空格的英文，也认 WinError 1005x 和那句中文。
+# 早先漏了这几条，这个异常被当成「命令本身写错了」直接上抛、一次都不重试，
+# 上层于是把一次 USB 抖动读成了「这台机器没有直投通道」。
 _TRANSPORT_DOWN_RE = re.compile(
     r"device '[^']*' not found|device offline|device still connecting|"
-    r"no devices/emulators found|connection (?:reset|refused|closed|aborted)|"
-    r"error: closed|broken pipe|EOF|timed? ?out|TimeoutError|socket",
+    r"no devices/emulators found|connection ?(?:reset|refused|closed|aborted)|"
+    r"error: closed|broken pipe|EOF|timed? ?out|TimeoutError|AdbTimeout|socket|"
+    r"forcibly closed|远程主机强迫关闭|远程主机强制关闭|WinError 1005[0-9]",
     re.I,
 )
+
+
+def is_transport_down(text: str) -> bool:
+    """这段报错是不是「adb 传输层掉线」（值得等设备回来重试），而不是命令写错。
+
+    给 card_inject 这类调用方用：它必须区分「设备答了『没有这个服务』」和
+    「这次根本没问着设备」—— 混为一谈就会把一次 USB 抖动报成缺包。
+    """
+    return bool(_TRANSPORT_DOWN_RE.search(str(text or "")))
 
 KEY_BACK = 4
 KEY_HOME = 3
@@ -369,7 +426,7 @@ class Device:
 
             end = xml.find("</hierarchy>")
             if end != -1:
-                return [Node(dict(_ATTR_RE.findall(m.group(0))))
+                return [_node_from_attrs(_ATTR_RE.findall(m.group(0)))
                         for m in _NODE_RE.finditer(xml[: end + 12])]
             self.log("[info] 落盘式 dump 没拿到完整控件树，重试一次")
         return []
@@ -412,7 +469,7 @@ class Device:
             xml = raw[: end + len("</hierarchy>")] if end != -1 else raw
             nodes = []
             for m in _NODE_RE.finditer(xml):
-                nodes.append(Node(dict(_ATTR_RE.findall(m.group(0)))))
+                nodes.append(_node_from_attrs(_ATTR_RE.findall(m.group(0))))
             if nodes:
                 return nodes
             last = raw[:200]

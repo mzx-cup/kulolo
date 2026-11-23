@@ -14,13 +14,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 import time
 import zipfile
 
+import card_inject
 import card_probe
 from phone_ctl import KEY_HOME, Device, UiError
 
@@ -277,41 +277,30 @@ def _service_component(dev: Device) -> str | None:
     """查哪个服务注册了 core.intent.action.DISPATCH_EVENT。
 
     某些系统上 am 对隐式 service intent 会报 "Not found"，必须用
-    cmd package query-services 找到组件名再用 -n 显式启动。
-
-    输出格式两种都认：
-      · 一行一个：com.example.tpk.client/.RuleMockService
-      · 分块格式（XOS 17）：Service #0: / priority=... / com.xxx/.Yyy
-    之前只认第一种，第二种设备上会静默退化成隐式启动，然后报 "Not found"。
+    cmd package query-services 找到组件名再用 -n 显式启动。解析实现收在
+    card_inject 里（两种输出格式都认，XOS 17 是 Service #0: 分块格式），
+    这里只转发，避免三处正则各写一遍、有的认有的不认。
     """
-    out = dev.shell(
-        'cmd package query-services --brief '
-        '-a core.intent.action.DISPATCH_EVENT')
-    for line in out.splitlines():
-        line = line.strip()
-        if re.fullmatch(r"[A-Za-z0-9_.]+/[\w.$]+", line):
-            return line
-    m = re.search(r"^\s*([A-Za-z0-9_.]+/[\w.$]+)\s*$", out, re.MULTILINE)
-    return m.group(1) if m else None
+    return card_inject._query_component(dev, card_inject.CORE_DISPATCH_ACTION)
 
 
 def dispatch_app_suggest(dev: Device, app_package: str) -> str:
-    """发送 AppSuggestEvent，让系统展示该包名的生活服务卡片。"""
+    """发送 AppSuggestEvent，让系统展示该包名的生活服务卡片。
+
+    组件和 action 由 ``card_inject.resolve_channel`` 挑，**只用 am start-service**
+    （早先这里写的是 start-foreground-service，宿主不调 startForeground 时会
+    5 秒后崩成 ForegroundServiceDidNotStartInTimeException 弹框抢焦点）。
+    """
     data = json.dumps({"app_list": [app_package]}, separators=(",", ":"))
-    comp = _service_component(dev)
-    target = f"-n {comp} " if comp else ""
+    component, action = card_inject.resolve_channel(dev)
+    dev.log(f"AppSuggest 服务组件：{component}（{action}）")
     cmd = (
-        "am start-foreground-service --user 0 "
-        f"{target}"
-        '-a "core.intent.action.DISPATCH_EVENT" '
+        f'am start-service --user 0 -n {component} '
+        f'-a "{action}" '
         '--es "data_type" "AppSuggestEvent" '
         '--es "action_type" "listener" '
         f'--es "json_data" \'{data}\''
     )
-    if comp:
-        dev.log(f"AppSuggest 服务组件：{comp}")
-    else:
-        dev.log("没有找到 DISPATCH_EVENT 服务，回退隐式启动")
     return dev.shell(cmd)
 
 

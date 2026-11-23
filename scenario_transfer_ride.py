@@ -46,6 +46,7 @@ TPK 里其实有**三套 page**：
 from __future__ import annotations
 
 import scenario_aviation_common as common
+import transfer_apps
 from phone_ctl import Device, UiError  # noqa: F401
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Transfer_Ride"
@@ -90,13 +91,33 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        trigger_app: str = "", drop_other: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
-    """直投一张接驳建议卡并等它露出来。"""
-    return common.run_generic(
+    """直投一张接驳建议卡并等它露出来。
+
+    trigger_app 决定这次投哪一页、以及要不要动设备上的 App：
+      ""       自动 —— 按设备现状复刻真实链路（都不装时照样画两按钮的首页）
+      "both"   两个都装 → index.json
+      "didi"   只要滴滴 → index_taxi_only.json（底部只剩打车）
+      "alipay" 只要支付宝 → index_transit_only.json（底部只剩公交地铁）
+      "none"   都不装 → index.json，但点按钮不会有反应（用户看到的现场）
+    drop_other="0" 时，只装不改动另一个 App（直投能切页，只是点按钮仍可能跳不过去）。
+    """
+    def prepare(dev_, r_) -> str:
+        page = transfer_apps.resolve(dev_, r_, trigger_app, drop_other)
+        out["trigger_app"] = trigger_app or "auto"
+        out["page_used"] = page
+        return page
+
+    out: dict = {}
+    got = common.run_generic(
         dev, emit, intent_id=INTENT_ID, service_id=SERVICE_ID,
         card_texts_map=CARD_TEXTS, keywords=CARD_KEYWORDS,
         tag="transfer", title=CARD_TITLE, wait_sec=wait_sec,
+        prepare=prepare,
         control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+    got.update(out)
+    return got
 
 
 if __name__ == "__main__":

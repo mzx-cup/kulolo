@@ -47,6 +47,7 @@ import re
 import sys
 import time
 
+import card_inject
 import card_probe
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 from scenario_birthday import (
@@ -114,8 +115,8 @@ BODY_REFUND = (
 )
 
 # ── 内部动作 ────────────────────────────────────────────────────────────
-CORE_ACTION = "core.intent.action.DISPATCH_EVENT"
-MOCK_COMPONENT = "com.example.tpk.client/.RuleMockService"
+# 组件和 action 不写死（见 _dispatch）：老固件是 atomicbrain 的 DebugService，
+# 新固件只剩 DemoHost 的 RuleMockService，由 card_inject 运行时挑。
 
 CARD_TITLE_KEYWORDS = {"first": "首次展示", "change": "改签", "transfer": "待出行接驳"}
 
@@ -132,15 +133,16 @@ def _run(dev: Device, cmd: str) -> str:
 def _dispatch(dev: Device, data_type: str, payload: str = "{}") -> str:
     """派发一个 mock 事件（TIME_TICK / CLEAR_TRAIN_CHECK 等）。
 
-    必须走 `com.example.tpk.client/.RuleMockService`：
-    `com.transsion.atomicbrain/.debug.DebugService` 会报
-    ``Error: Not found; no service started``。
+    通道交给 ``card_inject.resolve_channel`` 挑：17.00.00.119 起的 atomicbrain
+    release 包裁掉了 .debug.DebugService，实际入口是 DemoHost 的
+    .RuleMockService（缺包时那边会自动从共享盘装）。**只用 am start-service**。
     """
+    component, action = card_inject.resolve_channel(dev)
     return _run(
         dev,
-        "am start-foreground-service --user 0 "
-        f"-n {MOCK_COMPONENT} "
-        f'-a {CORE_ACTION} '
+        "am start-service --user 0 "
+        f"-n {component} "
+        f'-a {action} '
         f'--es data_type {data_type} --es action_type listener '
         f"--es json_data {_shq(payload)}",
     )
@@ -160,6 +162,111 @@ def _log_tail(dev: Device, pattern: str, lines: int = 40) -> list[str]:
 
 
 _RE_USAGE = re.compile(r"isAbilityMatch:usage=(\d+)")
+
+# has cache 死局的自愈参数。旧行程的发车时间可能比新行程还远（例如上一轮写的是
+# 一个月后的票），所以「推到新发车 +1 天」常常推不动它；这里统一推到「新发车 +
+# 400 天」，任何残留行程都必然已发车超过 1 小时，checkTrain 一定会把它裁掉。
+PURGE_DAYS_AHEAD = 400
+# 收件箱里同车次的旧 fixture 短信必须先删掉：感知器按 date 增量扫，旧短信留着
+# 只会在清理后又被重新解析入库，把刚清空的 TRAIN_SET 再次写回同一条行程。
+SMS_URI = "content://sms"
+
+_RE_TRAIN_SET_SIZE = re.compile(r"checkTrain: TRAIN_SET size=(\d+)")
+
+# TimeTickEvent 真的被 brain 收到的证据（BrainEventManager 打 eventName，TimeWorkManager 转发）。
+_RE_TICK_SEEN = re.compile(r"BrainEventManager: TimeTickEvent|onBusEvent:.*TimeTickEvent")
+
+_RE_SMS_ID = re.compile(r"_id=(\d+)")
+
+
+def _wipe_train_sms(dev: Device, r: Runner | None = None) -> int:
+    """删掉收件箱里所有含本车次的 fixture 短信，返回删掉的条数。
+
+    必须删：短信感知器按 date 增量扫，收件箱里只要还留着同车次的旧短信，
+    TRAIN_SET 清理完之后它会被重新解析入库，死局会立刻复发。
+    """
+    where = _shq(f"body LIKE '%{TRAIN_NO}%'")
+    before = _run(dev, f"content query --uri {SMS_URI} --projection _id --where {where} 2>&1")
+    count = len(_RE_SMS_ID.findall(before))
+    if count:
+        _run(dev, f"content delete --uri {SMS_URI} --where {where} 2>&1")
+    if r is not None:
+        r.log(f"收件箱里删掉 {count} 条 {TRAIN_NO} 旧短信")
+    return count
+
+
+def _train_set_size(dev: Device) -> int | None:
+    """读最近一次 checkTrain 日志里的 TRAIN_SET 条数（没有日志返回 None）。"""
+    for ln in reversed(_log_tail(dev, "checkTrain: TRAIN_SET size=", 20)):
+        m = _RE_TRAIN_SET_SIZE.search(ln)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _wait_log(dev: Device, pattern: str, secs: float) -> bool:
+    """在 secs 秒内轮询，直到 logcat 里出现匹配 pattern 的行。"""
+    end = time.monotonic() + secs
+    while True:
+        if _log_tail(dev, pattern, 8):
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.8)
+
+
+def _tick(dev: Device, r: Runner | None = None, tries: int = 3) -> bool:
+    """派发 TimeTickEvent 并确认 brain 真的收到（返回是否确认送达）。
+
+    时间跳变之后 am start-service 偶尔会回
+    「Error: app is in background uid null」—— 服务根本没起来，checkTrain 不会跑，
+    logcat 里自然一片空白。上层若把「没有日志」当成「集合本来就是空的」，
+    自愈就会静默失灵，所以这里必须靠 EventManager 的回执确认送达、没回执就重派。
+    """
+    for k in range(tries):
+        _run(dev, "logcat -c")
+        out = _dispatch(dev, "TIME_TICK")
+        if not ("Error" in out or "Exception" in out) and _wait_log(dev, _RE_TICK_SEEN.pattern, 8.0):
+            return True
+        if r is not None:
+            lines = out.strip().splitlines()
+            last = lines[-1][:110] if lines else "无回显"
+            r.log(f"TimeTickEvent 没送达（{last}），第 {k + 1}/{tries} 次重派")
+    return False
+
+
+def _purge_train_set(dev: Device, r: Runner, base: dt.datetime) -> bool:
+    """把系统时间推到 base+PURGE_DAYS_AHEAD 再派发 TIME_TICK，让 checkTrain 裁掉残留行程。
+
+    TrainUtils 把行程存在 MMKV 的 TRAIN_CHECK_DATA 里，没有任何对外 data_type
+    能直接清空；checkTrain 末尾会遍历集合、把「当前时间 - 发车 > 1 小时」的项
+    remove 掉，这是唯一可靠的清理路径（README 火车卡章节有完整推导）。
+    """
+    purge_at = base + dt.timedelta(days=PURGE_DAYS_AHEAD)
+    r.step(f"把时间推到 {purge_at:%Y-%m-%d %H:%M} 触发 TRAIN_SET 过期清理")
+    set_system_datetime(dev, r, purge_at.date(), purge_at.hour, purge_at.minute)
+    for _ in range(3):
+        if not _tick(dev, r):
+            continue
+        size = None
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            size = _train_set_size(dev)
+            if size is not None:
+                break
+            time.sleep(0.8)
+        if size == 0:
+            r.ok("checkTrain: TRAIN_SET size=0（残留行程已清空）")
+            return True
+        if size is None:
+            # checkTrain 开头 Set.isEmpty 为真就直接 return、一行都不打（反编译
+            # classes16.dex 确认、真机复验过）。TIME_TICK 已确认送达却没有任何
+            # checkTrain 输出 —— 集合里已经没有残留行程了。
+            r.ok("TIME_TICK 已送达且 checkTrain 无播报（集合里已无残留行程）")
+            return True
+        r.log(f"清理后 TRAIN_SET 还剩 {size} 条，再派发一次 TIME_TICK")
+    r.log("清理后没看到 checkTrain: TRAIN_SET size=0")
+    return False
 
 
 def _target_depart(day: dt.date) -> dt.datetime:
@@ -294,13 +401,11 @@ def run(
         result["trigger"] = trigger.strftime("%Y-%m-%d %H:%M")
 
         if attempt > 1:
-            # 把时间推到「所有残留行程都已发车超过 1 小时」之后，让 checkTrain 自己清空
-            purge_at = depart + dt.timedelta(days=1)
-            r.step(f"把时间推到 {purge_at:%m-%d %H:%M} 触发 TRAIN_SET 过期清理")
-            set_system_datetime(dev, r, purge_at.date(), purge_at.hour, purge_at.minute)
-            _run(dev, "logcat -c")
-            _dispatch(dev, "TIME_TICK")
-            time.sleep(4)
+            # 死局自愈：先删旧短信，再把时间推到远期让 checkTrain 裁掉残留行程。
+            # 顺序不能反 —— 短信还在，清理完会立刻被重新解析、死局复发。
+            _wipe_train_sms(dev, r)
+            if not _purge_train_set(dev, r, depart):
+                r.log("残留行程没能清掉，本轮重发大概率还会撞 has cache")
 
         r.step(f"系统时间调到 {write_at:%Y-%m-%d %H:%M}（先写短信，需在发车前 6 小时内）")
         set_system_datetime(dev, r, write_at.date(), write_at.hour, write_at.minute)
@@ -355,20 +460,24 @@ def run(
         if cached and attempt < _MAX_DAY_TRIES:
             r.log(
                 f"TRAIN_SET 里已有 {TRAIN_NO}（去重只看车次号、不看日期），"
-                "先做一次过期清理再重试"
+                f"删掉收件箱里的旧短信、把时间推到 {PURGE_DAYS_AHEAD} 天后触发过期清理，再重发一条新短信"
             )
             continue
         break
 
     if not parsed:
         if cached:
+            size = _train_set_size(dev)
             raise UiError(
                 f"连续 {_MAX_DAY_TRIES} 次都撞上「saveTrainData:has cache trainNo={TRAIN_NO}」。\n"
                 "TrainUtils.saveTrainData 的去重只看 train_no、不看日期（反编译确认），"
                 "所以只要 TRAIN_SET 里还留着同车次的旧行程，新短信就会被丢掉。\n"
-                "清它的唯一可靠办法是让 checkTrain 按「发车超过 1 小时」自动移除："
-                "把系统时间推到旧行程发车 1 小时之后，再派发一次 TIME_TICK。\n"
-                "如果上一趟发车时间还没到，就只能换车次，或等时间自然走过。"
+                "自动自愈已经跑过「删短信 + 把时间推到发车 "
+                f"{PURGE_DAYS_AHEAD} 天后派发 TIME_TICK」这套流程，但仍然没清掉"
+                f"（最后一次 checkTrain 播报的 TRAIN_SET size={size if size is not None else '未播报'}）。\n"
+                "可以手动确认：adb shell content query --uri content://sms --projection _id:body "
+                f"看还有没有含 {TRAIN_NO} 的短信；"
+                "adb shell logcat -d | grep 'checkTrain: TRAIN_SET size=' 看残留条数。"
             )
         tail = "\n".join(_log_tail(dev, "SmsRegex|TrainUtils|TrainChinaUtils|SmsDataPercept", 20))
         raise UiError(
@@ -391,9 +500,10 @@ def run(
         dev.key(KEY_WAKEUP)
         time.sleep(1.0)
     r.step("派发 TimeTickEvent 驱动 checkTrain()")
-    out = _dispatch(dev, "TIME_TICK")
-    if "Error" in out or "Exception" in out:
-        r.log(f"提示：TimeTickEvent 回显异常（{out.strip()[:120]}）")
+    # 刚改过系统时间，第一次 am start-service 可能被拒（app is in background uid
+    # null），checkTrain 不跑就不会出卡 —— 用带回执的 _tick 重派。
+    if not _tick(dev, r):
+        r.log("TimeTickEvent 始终没送达，checkTrain 可能不会执行")
 
     # ⑤ 等 checkTrain 命中
     r.step("等 checkTrain 命中并生成卡片")

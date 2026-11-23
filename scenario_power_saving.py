@@ -54,6 +54,8 @@ from scenario_power_outage import (
     _clear_atomic,
     _ensure_network,
     _set_timezone,
+    ensure_region_snapshot,
+    restore_region_after_run,
 )
 
 # KPLC 调试区（TransAtomicBrain 17.11.00.104 起的 debug 页）
@@ -387,8 +389,8 @@ def _run_mock(dev: Device, r: Runner, *, lang: str, wait_sec: int) -> dict:
     """主路：直接把这套卡的 `index_v2.json` 页投给 TACS。
 
     与 KPLC / 电量 / 时区全都无关 —— 这条路上唯一可能失败的是
-    `am start-service` 本身（包里没有 DebugService 的老固件），
-    以及小部件被别的高优先级卡占满。
+    `am start-service` 本身（宿主没有 MOCK 入口），以及小部件被别的
+    高优先级卡占满。走哪条通道由 `card_inject.resolve_channel` 挑。
     """
     r.step(f"清掉原子化缓存（当前语言 {lang}）")
     card_inject.clear_atomic(dev, r)
@@ -397,11 +399,7 @@ def _run_mock(dev: Device, r: Runner, *, lang: str, wait_sec: int) -> dict:
     out = card_inject.inject(dev, r, card_inject.INTENT_OUTAGE, saving_texts(lang),
                              tag="saving", page_id=PAGE_SAVING)
     if not card_inject.dispatch_ok(out):
-        raise UiError(
-            "直投失败：" + (out or "（无输出）")
-            + "。常见原因：①包里没有 .debug.DebugService（release 包，"
-              "需要 adb install -r -d 装 full 包）；"
-              "②用了 start-foreground-service（会 5 秒后崩）。")
+        raise UiError(card_inject.dispatch_error(out))
     r.ok("已投递 intent")
 
     found, kw, box = card_inject.wait_card(
@@ -494,6 +492,9 @@ def run(dev: Device | None = None, emit=None, *,
     # ── 备路：真实链路（root + KPLC 公告 + 时区 + 电量 mock + 息屏解锁）──
     ensure_installed(dev, r)
     _ensure_network(dev, r)
+    # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
+    # 下面 finally 里写回（main.py 的 finally 还会再兜一次，幂等）。
+    ensure_region_snapshot(dev)
     _set_timezone(dev, r)
 
     # 先解锁回桌面，否则 pm clear 之后的第一次解锁会被这次用掉
@@ -565,6 +566,10 @@ def run(dev: Device | None = None, emit=None, *,
     finally:
         # 电池 mock 不还原会污染后续所有跟电量相关的卡片
         reset_battery(dev, r)
+        # 时区/国家同理：残留成 KE/Africa/Nairobi 会让 8 张 festival_* 在前端
+        # 被置灰，且界面看不出是上一张卡留下的。restore 内部自带 try/except，
+        # 收尾绝不抛异常（把已成功的卡判失败比留脏数据更糟）。
+        restore_region_after_run(dev, r, result)
 
     dev.stayon(False)
     result["device_time_after"] = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()

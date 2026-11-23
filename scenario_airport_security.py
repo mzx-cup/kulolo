@@ -32,6 +32,21 @@ ability 13 就是 ``AppInstallCheckAbility`` —— 真机日志里没装支付�
 
 **直投路径不经过规则引擎**，所以本机没装支付宝也能出卡（本页的素材就是这么采的）。
 
+点「立即预约」为什么也不跳
+--------------------------
+``pages/index.json`` 里 ``onClickCard`` 与 ``onClickReserve`` 是**同一个** action：
+
+    {"type": "activity", "action": "android.intent.action.VIEW",
+     "uri": "alipays://platformapi/startapp?appId=2021001175631285&page=%2FsubPages%2FeSecurity%2FqueryForm&..."}
+
+纯 deeplink，没装支付宝时点整张卡和点按钮都毫无反应 —— 和接驳卡的
+``onClickTransit``（``alipays://platformapi/startapp?appId=200011235``）同一机制。
+所以「装没装支付宝」决定的是：真实链路出不出卡 + 点下去跳不跳得过去，
+而**系统不会因为需要它就去下载**（反编译里没有任何安装调用）。
+
+装/卸开关见 ``transfer_apps.resolve_alipay``，参数是 ``trigger_app`` /
+``drop_other``（与接驳卡同名同语义，只是选项里没有滴滴）。
+
 和 fans 门槛的关系
 ------------------
 ``AirportSecurityIntent``（classes4.dex）的 8 个方法里**没有** ``IS_FANS_ROM``
@@ -47,6 +62,7 @@ ability 13 就是 ``AppInstallCheckAbility`` —— 真机日志里没装支付�
 from __future__ import annotations
 
 import scenario_aviation_common as common
+import transfer_apps
 from phone_ctl import Device, UiError  # noqa: F401  (UiError 供调用方 except)
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Airport_Security"
@@ -92,13 +108,32 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        trigger_app: str = "", drop_other: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
-    """直投一张易安检预约卡并等它露出来。"""
-    return common.run_generic(
+    """直投一张易安检预约卡并等它露出来。
+
+    trigger_app 决定要不要动设备上的支付宝（这张卡只跟支付宝有关）：
+      ""       不动设备 —— 直投照样出卡（素材就是这么采的）
+      "alipay" 确保支付宝装着（共享盘 XAPK 自动装）→ 点「立即预约」真能跳
+      "none"   卸掉支付宝 —— 用户看到的现场：真实链路出不了卡、点也没反应
+    drop_other="0" 时只装不卸（这张卡只有支付宝一个 App，实际只在 "none" 有意义）。
+    """
+    out: dict = {}
+
+    def prepare(dev_, r_) -> None:
+        # 这张卡没有变体页，钩子只负责装/卸支付宝；返回 None = 用默认首页。
+        transfer_apps.resolve_alipay(dev_, r_, trigger_app, drop_other)
+        out["trigger_app"] = trigger_app or "auto"
+        return None
+
+    got = common.run_generic(
         dev, emit, intent_id=INTENT_ID, service_id=SERVICE_ID,
         card_texts_map=CARD_TEXTS, keywords=CARD_KEYWORDS,
         tag="security", title=CARD_TITLE, wait_sec=wait_sec,
+        prepare=prepare,
         control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+    got.update(out)
+    return got
 
 
 if __name__ == "__main__":

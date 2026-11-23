@@ -252,6 +252,11 @@ def _set_timezone(dev: Device, r: Runner) -> None:
     接口，shell 有 `android.permission.SET_TIME_ZONE`，当场生效、实测可读回）。
 
     setprop 留作兜底：万一某些机型 `cmd alarm` 不可用，再试一次老路径。
+
+    ⚠️ 这里会改掉**设备级**的时区 / OOBE 国家 / 自动设置时区。跑前必须先
+    调 :func:`_snapshot_region` 存一份，跑完（含抛错/被停）用
+    :func:`restore_region_after_run` 写回去 —— 否则跑一张停电卡就把整台设备
+    搬到肯尼亚，之后 8 张 festival_* 在前端全部被置灰。
     """
     r.step(f"时区改到内罗毕（{TIMEZONE}）、国家改到 {COUNTRY}")
     dev.shell("settings put global auto_time_zone 0")
@@ -271,6 +276,164 @@ def _set_timezone(dev: Device, r: Runner) -> None:
             "`cmd alarm set-timezone` 与 `setprop persist.sys.timezone` 都没生效，"
             "这台机器可能禁用了 shell 的 SET_TIME_ZONE 权限。")
     r.ok(f"timezone={tz} country={country}")
+
+
+# 停电卡真实链路会改掉的**设备级**开关。改了不还原 = 污染后续所有卡，
+# 所以跑前记一份、跑完（含失败/中断）原样写回，见 _restore_region。
+REGION_PROPS = ("persist.sys.timezone", "persist.tr_oobe.country")
+
+
+def _get_prop(dev: Device, name: str) -> str:
+    try:
+        return dev.shell(f"getprop {name}").strip()
+    except Exception:  # noqa: BLE001 —— 读不到就当空，还原时跳过
+        return ""
+
+
+def _get_global(dev: Device, key: str) -> str:
+    try:
+        return dev.shell(f"settings get global {key}").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _set_prop(dev: Device, name: str, value: str) -> str:
+    """尽力把属性写回 value，返回写后的读回值（失败时仍是原值）。
+
+    value 为空时有讲究：`setprop name` 少一个参数会直接报错，所以显式补一个
+    空串参数，把它设成空 —— 与「这条属性从没被写过」在 getprop 眼里等价。
+    """
+    cmd = f"setprop {name} {value}" if value else f"setprop {name} ''"
+    try:
+        dev.shell(cmd)
+    except Exception:  # noqa: BLE001
+        pass
+    return _get_prop(dev, name)
+
+
+def _snapshot_region(dev: Device) -> dict:
+    """记下「时区 / OOBE 国家 / 自动设置时区」当前的值。"""
+    snap: dict = {p: _get_prop(dev, p) for p in REGION_PROPS}
+    snap["auto_time_zone"] = _get_global(dev, "auto_time_zone")
+    return snap
+
+
+def ensure_region_snapshot(dev: Device) -> dict:
+    """只在本轮还没记过快照时记一份（重复调用不会覆盖跑前的值）。
+
+    三张停电卡都在调 _set_timezone 之前调它；main.py 的 finally 再兜一次，
+    这样即使某张卡自己忘了记、或者中途被看门狗掐掉，也能把设备搬回去。
+    """
+    key = _stash_key(dev)
+    if key not in _REGION_STASH:
+        _REGION_STASH[key] = _snapshot_region(dev)
+    return _REGION_STASH[key]
+
+
+def _restore_region(dev: Device, before: dict, r: Runner | None = None,
+                    result: dict | None = None) -> dict:
+    """把 _set_timezone 改过的三样东西还原成跑之前的样子。
+
+    为什么必须还原
+    --------------
+    `_set_timezone` 干的是「把整台设备搬到肯尼亚」：
+
+      * `cmd alarm set-timezone Africa/Nairobi` + `setprop persist.tr_oobe.country KE`
+        —— 跑完之后 `main._device_country()` 一直读回 KE，前端 `oobe.ts` 的
+        `countryBlocksFestivals()` 于是把 8 张 `festival_*` 全部置灰：跑一张停电卡
+        就把一堆节日卡变成「跑不了」，而且界面上没有任何提示说这是上一张卡留下的；
+      * `settings put global auto_time_zone 0` —— 自动设置时区被关掉，之后换时区
+        （包括这里自己）都不会自动生效。
+
+    这些以前都是「改了就走」。还原只记日志、**绝不抛异常**：收尾把已经成功的
+    卡判成失败比留点时区脏数据还糟。返回 {ok, before, after} 供排查。
+    """
+    log = r.log if r is not None else (lambda _m: None)
+    out: dict = {"ok": True, "before": dict(before), "after": {}}
+    try:
+        # ── 1. 时区 ────────────────────────────────────────────────
+        tz_before = str(before.get("persist.sys.timezone") or "")
+        if not tz_before:
+            log("跑之前读不到设备时区，跳过时区还原")
+        elif _get_prop(dev, "persist.sys.timezone") != tz_before:
+            try:
+                dev.shell(f"cmd alarm set-timezone {tz_before}")
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.6)
+            if _get_prop(dev, "persist.sys.timezone") != tz_before:
+                # 与 _set_timezone 同一套兜底：个别机型 cmd alarm 不通，setprop 反而行
+                _set_prop(dev, "persist.sys.timezone", tz_before)
+                time.sleep(0.4)
+        tz_now = _get_prop(dev, "persist.sys.timezone")
+        out["after"]["persist.sys.timezone"] = tz_now
+        if tz_before and tz_now == tz_before:
+            log(f"已还原设备时区：{tz_before}")
+        elif tz_before:
+            out["ok"] = False
+            log(f"还原设备时区未生效：读回 {tz_now!r}，期望 {tz_before!r}；"
+                f"可手动 adb shell cmd alarm set-timezone {tz_before}")
+
+        # ── 2. OOBE 国家 ───────────────────────────────────────────
+        country_before = str(before.get("persist.tr_oobe.country") or "")
+        if _get_prop(dev, "persist.tr_oobe.country") != country_before:
+            _set_prop(dev, "persist.tr_oobe.country", country_before)
+            time.sleep(0.3)
+        country_now = _get_prop(dev, "persist.tr_oobe.country")
+        out["after"]["persist.tr_oobe.country"] = country_now
+        if country_now == country_before:
+            log(f"已还原 OOBE 国家：{country_before or '（原本为空）'}")
+        else:
+            out["ok"] = False
+            log(f"还原 OOBE 国家未生效：读回 {country_now!r}，"
+                f"期望 {country_before or '（原本为空）'!r}；"
+                "这会让节日卡（festival_*）在前端被置灰")
+
+        # ── 3. 自动设置时区 ────────────────────────────────────────
+        atz_before = str(before.get("auto_time_zone") or "")
+        if atz_before in ("0", "1"):
+            if _get_global(dev, "auto_time_zone") != atz_before:
+                try:
+                    dev.shell(f"settings put global auto_time_zone {atz_before}")
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.3)
+            atz_now = _get_global(dev, "auto_time_zone")
+            out["after"]["auto_time_zone"] = atz_now
+            if atz_now != atz_before:
+                out["ok"] = False
+                log(f"还原「自动设置时区」未生效：读回 {atz_now!r}，"
+                    f"期望 {atz_before!r}")
+    except Exception as exc:  # noqa: BLE001 —— 收尾绝不抛
+        out["ok"] = False
+        out["error"] = f"{type(exc).__name__}: {exc}"
+        log(f"还原设备时区/国家时出错（不影响本次结果）：{out['error']}")
+    if result is not None:
+        result["region_restored"] = out
+    return out
+
+
+# 跑前快照暂存：_set_timezone 是**全仓唯一**改设备时区/国家的地方，三张停电卡
+# （预警 / 省电 / 恢复）都调它。快照就记在它动手之前那一刻，谁调的都能还原。
+_REGION_STASH: dict[str, dict] = {}
+
+
+def _stash_key(dev: Device) -> str:
+    return str(getattr(dev, "serial", "") or "")
+
+
+def restore_region_after_run(dev: Device, r: Runner | None = None,
+                             result: dict | None = None) -> dict | None:
+    """把本轮 _set_timezone 改掉的时区/国家/自动时区写回跑前值。
+
+    幂等：快照取走即删，第二次调用直接返回 None（main.py 的 finally 和
+    场景自己的 finally 都会调，先到的那个干活，后到的什么都不做）。
+    没碰过时区（比如走的直投分支）同样返回 None，不产生日志噪声。
+    """
+    before = _REGION_STASH.pop(_stash_key(dev), None)
+    if before is None:
+        return None
+    return _restore_region(dev, before, r, result)
 
 
 def _tce(dev: Device, action: str, *extras: str) -> str:
@@ -553,8 +716,8 @@ def _run_mock(dev: Device, r: Runner, *, target: _dt.date, hour: int, minute: in
     """主路：跳过规则引擎，直接把停电卡投给 TACS。
 
     不用 root、不用常住区、不用 KPLC 公告、不用息屏解锁 —— 这条路上
-    唯一可能失败的是 `am start-service` 本身（包里没有 DebugService 的
-    老固件），所以成功率接近 100%。
+    唯一可能失败的是 `am start-service` 本身（宿主没有 MOCK 入口），
+    所以成功率接近 100%。走哪条通道由 `card_inject.resolve_channel` 挑。
     """
     lang = card_inject.device_lang(dev)
     texts = card_texts(lang)
@@ -568,10 +731,7 @@ def _run_mock(dev: Device, r: Runner, *, target: _dt.date, hour: int, minute: in
     r.step("直投停电预警卡片（MockIntentEvent → TACS）")
     out = card_inject.inject(dev, r, card_inject.INTENT_OUTAGE, texts, tag="outage")
     if not card_inject.dispatch_ok(out):
-        raise UiError(
-            "直投失败：" + (out or "（无输出）")
-            + "。常见原因：①包里没有 .debug.DebugService（老固件）；"
-              "②用了 start-foreground-service（会 5 秒后崩）。")
+        raise UiError(card_inject.dispatch_error(out))
     r.ok("已投递 intent")
 
     texts_found, kw_found, box = card_inject.wait_card(
@@ -650,28 +810,36 @@ def run(dev: Device | None = None, emit=None, *,
         else:
             mock = None
             _ensure_network(dev, r)
-            _set_timezone(dev, r)
-
-            # 先把自己解锁回桌面，否则 pm clear 后的第一次解锁会被这次用掉
-            r.step("先解锁回桌面（把「首次解锁」留给真正的触发）")
-            dev.stayon(True)
-            dev.key(KEY_WAKEUP)
-            time.sleep(1.0)
-            if dev.locked():
-                _unlock_with_retries(dev, r, unlock_retries)
-            dev.key(KEY_HOME)
-            time.sleep(1.0)
-            r.ok("已在桌面")
-
-            # 顺序很关键：TceCountyResidentMgr 只把「相对设备当前日期最近几夜」
-            # 算进 resident 投票，所以必须先把时间拨到目标日，再注入那 5 个夜晚。
-            r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
-            set_system_datetime(dev, r, target, int(hour), int(minute))
-            now = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
-            r.ok(f"设备时间 {now}")
-
+            # 跑之前先记下「时区 / OOBE 国家 / 自动设置时区」，跑完（含中途抛错）
+            # 原样写回。这三样是**设备级**开关，改了不还原会连累后面所有按国家
+            # 判能力的卡：8 张 festival_* 靠 persist.tr_oobe.country=CN 才放行，
+            # 跑一张停电卡就全被前端置灰，而界面上看不出这是上一张卡留下的。
+            region_before = ensure_region_snapshot(dev)
+            r.log(f"设备原时区 {region_before.get('persist.sys.timezone') or '未知'}、"
+                  f"原 OOBE 国家 {region_before.get('persist.tr_oobe.country') or '（空）'}；"
+                  "跑完会原样写回")
             hit = None
             try:
+                _set_timezone(dev, r)
+
+                # 先把自己解锁回桌面，否则 pm clear 后的第一次解锁会被这次用掉
+                r.step("先解锁回桌面（把「首次解锁」留给真正的触发）")
+                dev.stayon(True)
+                dev.key(KEY_WAKEUP)
+                time.sleep(1.0)
+                if dev.locked():
+                    _unlock_with_retries(dev, r, unlock_retries)
+                dev.key(KEY_HOME)
+                time.sleep(1.0)
+                r.ok("已在桌面")
+
+                # 顺序很关键：TceCountyResidentMgr 只把「相对设备当前日期最近几夜」
+                # 算进 resident 投票，所以必须先把时间拨到目标日，再注入那 5 个夜晚。
+                r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
+                set_system_datetime(dev, r, target, int(hour), int(minute))
+                now = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+                r.ok(f"设备时间 {now}")
+
                 _mock_locate_nairobi(dev, r)
                 _inject_county(dev, r, target)
                 _clear_atomic(dev, r)
@@ -686,6 +854,10 @@ def run(dev: Device | None = None, emit=None, *,
             finally:
                 # mock 定位不能留在设备上（会污染后续所有定位相关的卡片）
                 _clear_mock_location(dev, r)
+                # 时区/国家同理，而且它们影响的是「这张设备能不能跑节日卡」，
+                # 比定位更隐蔽。放在 finally 里：中途 raise（没网、没权限、
+                # 用户点结束）也要把设备搬回原来的国家。
+                restore_region_after_run(dev, r, result)
 
             if hit:
                 mock = {"card_texts": (hit,), "card_box": None,
@@ -718,7 +890,8 @@ def run(dev: Device | None = None, emit=None, *,
             "常见原因：①常住区没变成 KE-30（看上面 QUERY_COUNTY 的结果）；"
             f"②{target.isoformat()} 次日 KPLC 没有该地区的停电公告；"
             "③当天已经出过这张卡（规则 22 每天最多 1 次，pm clear 才能重置）；"
-            "④直投通道也不可用（包里没有 .debug.DebugService）。")
+            "④直投通道也不可用（新固件裁掉了 .debug.DebugService，得靠 DemoHost 的"
+            " .RuleMockService，缺包会自动从共享盘装，看下面 throw 的通道探测结果）。")
     shown = (mock.get("card_texts") or ("人工确认",))[0]
     r.ok(f"已确认停电预警卡片：{shown}")
 

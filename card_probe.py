@@ -297,21 +297,34 @@ def card_area_texts(nodes: list[Node], box: tuple[int, int, int, int]) -> list[s
 
 # ── 文案匹配 ─────────────────────────────────────────────────────
 
+def _norm_ws(text: str) -> str:
+    """空白折叠：连续空白（含 \n、\t）压成一个空格并去掉首尾。
+
+    卡面文案里的换行是从 dump 的 `&#10;` 反转义出来的，卡片标题常常
+    是「Music for \nYou」「为你推荐\n专属音乐」这种折行排版。不折叠的话
+    `Music for you` 这种跨行关键词永远命中不了（中间隔着换行符）。
+    """
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
 def match_any(texts: list[str], keywords) -> tuple[str, str] | None:
     """在文案列表里找关键词，返回 (命中的整条文案, 命中的关键词)。
 
     关键词按传入顺序试 —— 调用方应该把**最具体**的放前面（比如先试卡片标题
     「今天是Bday」，再退到更泛的「抽取你的幸运四叶草」）。
-    英文关键词按不区分大小写比。
+    英文关键词按不区分大小写比，且**两边都折叠空白**（见 `_norm_ws`）：
+    卡面折行不影响匹配。返回的整条文案是折叠后的版本。
     """
     if isinstance(keywords, str):
         keywords = (keywords,)
-    lows = [(t, t.lower()) for t in texts]
+    normed = [(_norm_ws(t), _norm_ws(t).lower()) for t in texts]
     for kw in keywords:
         if not kw:
             continue
-        kw_low = kw.lower()
-        for raw, low in lows:
+        kw_low = _norm_ws(kw).lower()
+        if not kw_low:
+            continue
+        for raw, low in normed:
             if kw_low in low:
                 return raw, kw
     return None

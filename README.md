@@ -229,9 +229,74 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
 | --- | --- | --- | --- |
 | `navi_amap_widget` | 高德通勤卡（查路线 / 回家 / 去公司） | 10057 | 高德已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
 | `qqmusic_played_widget` | 我喜欢（真机文案「喜欢」） | 10044 | QQ 音乐已装 + 前台满 30 分钟 + 没插耳机 + 没在放歌 |
-| `video_recent_widget` | 为你推荐 / 精彩视频 | 10102 | 白名单视频 App 之一 + 当天出卡 < 3 次 + 没在放视频 |
-| `music_recent_widget` | 为你推荐 / 专属音乐 | 10043 | 白名单音乐 App 之一 + 没插耳机 + 没在放音频 |
+| `video_recent_widget` | 为你推荐 / 精彩视频 | 10102 | 白名单视频 App 之一 + 没在放视频 + 10:00~22:00 + 当天 ≤ 2 次 + 距上次出卡 ≥ 2 小时 |
+| `music_recent_widget` | 为你推荐 / 专属音乐 | 10043 | 白名单音乐 App 之一 + 没插耳机 + 没在放音频 + 当天 ≤ 2 次 + 距上次出卡 ≥ 2 小时 |
 | `ximalaya_audiobook_widget` | 最近订阅 / 暂无已订阅的专辑 / 发现专辑 | 10056 | 喜马拉雅已装 + 前台满 30 分钟 |
+
+**视频卡和音乐卡的包名可以让用户自己选**（抽屉里的「用哪个 App」参数，键名 `pkg`）。
+留空 = 自动，按 `CARDS[key]["prefer"]` 的顺序挑：优先用**已装的**第一个；都没装
+就按同样顺序去盘上**找包装**（装上了就用它，见下一节）；盘上也找不到才退回写死的
+`app`。音乐卡顺序是 网易云 → 酷狗 → 酷我 → YouTube Music，视频卡是抖音 → B站 →
+快手 → 腾讯视频 → 爱奇艺 → 优酷。
+
+⚠️ 兜底那一跳必须说话。`prefer` 里一个都没装、盘上也没有它们的包时，代码会退回
+`info["app"]`（YouTube 系），这时一定要打一行：
+`优先用的 com.netease… / com.kugou… / com.kuwo… 一个都没装，盘上也没有它们的安装包 —— 只能退回已装的 com.google.android.apps.youtube.music。`
+否则用户看到卡片跳 YouTube，只会以为选包逻辑没生效，又回到「我明明装了网易云」这个报障上。
+（测试机 `ASALE3741B000022` 就是这样：`pm list packages` 里没有 `com.netease.cloudmusic`，
+共享盘 `apk/` 里也没有网易云的包 —— 13 个可识别包里只有 QQ 音乐、喜马拉雅等，所以它必然
+退回 YouTube Music。这不是 bug，是环境缺包。）
+
+⚠️ 「盘上有包就装」必须排在「退回兜底的 YouTube」**之前**。旧实现是"prefer 里一个
+已装的都没有，就直接用兜底 App"，而 YouTube 系列在国内机器上恰好装着，结果用户
+在表单里选了网易云、卡片点开还是跳 YouTube —— 这正是被报障的那个现象。
+
+这一层是修一个真实事故：原来两张卡都写死 `app`（YouTube Music / YouTube）并且
+"`_pkg_installed` 命中就直接 `return`"，`alt_apps` 只有在主包**没装**时才会被遍历。
+国内机器上 YouTube 系列往往装着但打不开（没网 / 没登录），于是白名单里用户真正
+在用的 App 一次都选不到，卡片推荐的是一个点不开的 App。现在 `_ensure_installed()`
+先看用户显式选的 `pkg`，再走 `prefer`，最后才退回写死的 `app`。
+
+**选了没装的 App 会自动从共享盘装**（`apk_share.py`）。共享盘上的文件名是人手工起的
+（`yango_full.apk` / `Ximalaya_android.apk` / `Didi_8.0.20_arm64.apk`），按文件名猜包名
+必然猜错，所以 `apk_share.find(package)` 直接读每个安装包自己的 `AndroidManifest.xml`
+（Android 二进制 AXML，用标准库 `struct` 解析，不依赖 androguard），拿真实 `package`
+比对；XAPK 没有 `AndroidManifest.xml`，包名从里面的 `manifest.json` 读，安装时拆包走
+`adb install-multiple`（base 包必须排第一，否则 `INSTALL_FAILED_INVALID_APK`）。
+扫描范围是共享盘 `apk/` 加本地 `phone-remote/apks/`（后者默认不存在，手工放包用），
+限 3 层、25 秒预算，一次全扫 1~2 秒能认出 13 个包。找不到就报错并把**盘上现有能认出
+的包名列出来**，别让人对着「没装」四个字猜。
+
+⚠️ `AndroidManifest.xml` 里根元素名是小写的 `manifest`（不是 `AndroidManifest`），
+写错会让每个 APK 都静默返回 `None`；AXML 的字符串池起点要用 `unpack_from("<H", data, 2)[0]`
+（偏移 4 处那个 4 字节是**整个文件长度**），取错会报 `unpack_from requires a buffer`。
+
+⚠️ **卡片点开后跳到哪个 App，由触发时 `app_list` 里传的包名决定**，不是 TPK 里写的。
+音乐卡 TPK（`assets/prebuild_tpk/com.transsion.atomicbrain.aitips.music.recommend.tpk`，
+serviceId 35059）的 `actions.cardClick.packageName` 写死 `com.afmobi.boomplayer`，
+但实测点卡片时 ActivityTaskManager 起的是 `cmp=<app_list 里那个包>`，
+`logcat` 里一条 boomplayer 的 START 都没有 —— brain 侧按推断结果覆盖了 TPK 的字段
+（brain dex 里有 `cannot resolve inference click target: ` 这条串，指向这条推断链）。
+所以「点卡跳错 App」不需要改 TPK、不需要重打包 core，把用户选的那个 App 真的装上
+就对了。全部 157 个 TPK 里只有这一个带硬编码 `packageName`。
+
+⚠️ 下拉里每个包都必须**逐条核对过在对应规则的白名单里**，否则能力 9 直接不过：
+10043（音乐）95 条、10102（视频）59 条。已知**不在**白名单的常见包：
+`com.tencent.qqmusic`（QQ 音乐，音乐卡不能用，它走的是另一条 10044）。
+
+**出卡成功后一律不自动恢复系统时间**（`main.py` 的 `_keep_time_after_run`）。
+这条规则对**所有卡**生效，不再是音乐卡 / 视频卡的特例：卡能看见的前提就是「设备时间
+还停在触发时刻」。后端收尾的默认动作是把 `auto_time` 置回 1，联网 NITZ 几秒内就把
+时钟拉回真实时间 —— 带存活期的卡（音乐卡 / 视频卡：置顶 15 分钟、存在 60 分钟）当场
+过期从智慧建议里消失，重要日 / 节日这类按日期定的卡也会跟着错位，表现就是
+「跑完了但看不到卡」。所以收尾判断改成看**这一轮到底出没出卡**，出卡就把时钟留在原地，
+日志里提示「出卡成功，先不恢复系统时间」，看完卡点设备面板的「恢复自动校时」
+（`POST /api/device/restore-time` → `fast_clock.restore_auto_time`）才回到真实时间。
+
+不收的条件只有两个：`confirmed_ok is False`（自动识别判定没出卡）、或者场景直接抛异常 /
+被结束（`_run_ok` 为假）。这两种情况照常恢复，免得把时钟白停在假日期上、害得后面按真实
+日期算窗口的卡（航班/火车/节日）静默落空。不走自动识别的卡 `confirmed_ok` 是 `None`
+（不知道出没出卡），按成功算 —— 与结算口径 `sess.prev_run.update(ok=...)` 一致。
 
 听歌卡为什么不用 10023（`QQ_MUSIC`，耳机分支）：那条规则的 `active_abilities` 是
 **18（HeadsetPlug）**，只认耳机插拔事件，必须投 `HEADSET_PLUG` 才会被评估；而且它还要
@@ -251,14 +316,17 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
 `assets/rule/*.json` 反编译出来的，真机上用 `logcat -d | grep 'TAB\.'` 能看到
 `TAB.RuleManager: isRuleMatch AND match/not match:sb=... ruleId=...`。
 
-**三个真机上必须知道的坑**（改这个模块前先看，全是踩过的）：
+**真机上必须知道的坑**（改这个模块前先看，全是踩过的）：
 
 1. **`sb=` 列表里最后一个编号才是失败的那个**，前面的都是已经通过的。
    所以 `not match:sb=9,13,22,26 ruleId=10057` 的意思是「9/13/22 都过了，
    卡在 26（前台时长）」，而不是「9 一开始就失败」。模块里的 `_fire_probe()`
    按这个语义取 `blocked`，`_handle_blocker()` 再按编号做对应补救
-   （22 → 日期推到下一天，26 → 保持前台攒时长，18 → 投 HEADSET_PLUG，
-   29 → mock 国家码，57 → 暂停播放）。
+   （21 → 时钟推过「上次出卡 + 间隔」，22 → 日期推到下一天，
+   26 → 保持前台攒时长，18 → 投 HEADSET_PLUG，29 → mock 国家码，57 → 暂停播放）。
+   **注意别只取「最后一条」not match 行**：同一条规则在一段日志里可能出多条
+   （成功后的二轮评估只打 `sb=9` 这种很短的列表），会把真正的失败能力覆盖掉。
+   `_fire_probe()` 改成取「元素最多」的那条，原始候选都放在返回值的 `blocked_all` 里。
 2. **brain 的 `AppUsageCollector` 只在 App 失焦时结算会话**。保持前台不切走
    时 usage 一直是上一次结算的旧值（实测卡在 19468 二十多分钟不动），
    跳系统时间也刷不出来（`cmd alarm set-time` 之后 usage 完全不变）。
@@ -270,6 +338,58 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
    `DeviceInfoHelper.getCountry()` 优先读走 —— 但**有静态缓存，写完必须
    `am force-stop com.transsion.atomicbrain` 重启才生效**。
    `ensure_country_cn()` 把这一整套（含转竖屏）都做了。
+4. **能力 21（`MinTimeIntervalAbility`）记的是「上次成功出卡的时刻」，不是间隔数**。
+   日志里 `isAbilityMatch:formatStr=2026-11-28 14_02_00` + `value=2 type=HOUR`
+   表示「上次出卡时间 = 11-28 14:02，要求间隔 2 小时」，必须
+   `now - formatStr >= 2h` 才放行。这个时刻存在 brain 自己的库里，**把系统时间
+   调回真实日期不会让它变小** —— 之前跑测把时钟推到过未来并出过卡，之后按真实
+   日期跑就永远卡在 21。所以补救只能是「把时钟往前拨过 formatStr + 间隔」，
+   `_bump_clock_for_interval()` 就是这么做的（越过后还要落回规则的 10:00~22:00
+   时间窗，否则接着卡能力 2）。`formatStr` 读到 `1970-01-01` 表示 brain 重启后
+   记录归零，此时 21 无条件通过。
+   音乐卡的能力组合是 **9 / 18 / 2 / 21 / 22 / 57**，全天候能撞上的典型序列是
+   21（不到 2 小时）→ 22（当天 2 次已满）→ 次日 12:00 才通，所以一张音乐卡跑
+   两分钟以上是正常的，别以为卡死了。
+5. **控件树里的文案是 XML 转义过的**，卡片里的换行写成 `&#10;`
+   （实测音乐卡：`Music for &#10;You`、`为你推荐&#10;专属音乐`）。
+   `phone_ctl.dump()` 现在在建 `Node` 时就把 `text` / `content-desc` 反转义
+   （`xml_unescape()`，`&#10;` → 换行、`&amp;` → `&`），`card_probe.match_any()`
+   再把两边空白折叠成单个空格 —— **两处缺一不可**：不反转义的话
+   `Music for you` 中间夹着五个字符永远命中不了；只反转义不折叠的话，
+   跨行关键词（`Music for you`）仍然拼不起来。中文卡之所以一直能认到，
+   只是因为「专属音乐」恰好落在换行之后。
+6. **规则没进评估集合 = 装错 brain 构建，不是能力判定问题**。brain 只加载
+   自己 `assets/rule/` 里带的规则，被覆盖安装过精简构建时，那批规则**一行日志
+   都不会打** —— 现象和「评估了但没有结论」一模一样，但处理方式完全不同。
+   实测：覆盖版 `17.11.00.104` 的 assets 里只有 75 条规则、**没有**
+   `AITIPS_VIDEO_RECENT.json`，于是 10102 从来不出现；回退到系统预装的
+   `17.00.00.119`（82 条）后 `parseAbility:rules:` 里立刻重新出现 10102，
+   卡片当场渲染出来。
+   排查与修复：
+   ```
+   # 1) 看规则到底有没有被解析（有 10102 才说明进了评估集合）
+   adb logcat -d -v time | Select-String "parseAbility:rules:"
+   # 2) 看当前 brain 是系统预装还是被覆盖安装
+   adb shell dumpsys package com.transsion.atomicbrain | Select-String "codePath|versionName"
+   # 3) 回退到系统预装版，再重启 brain
+   adb shell pm uninstall-system-updates com.transsion.atomicbrain
+   adb shell am force-stop com.transsion.atomicbrain
+   ```
+   `_fire_probe()` 的返回值里带 `rule_seen`（日志里有没有 `ruleId=<id>`），
+   `_brief_blocked()` 在 `blocked is None and not rule_seen` 时直接给这条提示。
+   **千万别用 `pm clear com.transsion.atomicbrain` 去「治」不出卡**：它会把
+   `10097~10104` 这批规则的注册/配置一起清掉，规则直接不再评估，比原来更难查。
+7. **`isRuleMatch AND match:` 那一行不带 `ruleId`**，`not match` 才有。真机原样：
+   ```
+   I/TAB.RuleManager: isRuleMatch AND match:sb=9,18,2,21,22,57,        <- 没有 ruleId
+   I/TAB.RuleManager: isRuleMatch AND not match:sb=9, ruleId=10102    <- 才有
+   ```
+   原来的正则要求 match 行必须带 `ruleId=(\d+)`，于是**整条规则全通过也被判成没通过**，
+   对外报的却是「规则没有给出判定结果」/「卡在能力 21：未知能力」—— 这就是最初那条
+   `!! UiError: 通用音乐卡片 没出卡` 的另一半根因。现在 `_RE_MATCH` 的 ruleId 是可选组
+   （`(?:ruleId=(\d+))?`），归属交给 `_segments_for_rule()` 切出来的段判定：段里出现的
+   `match:` 就算这条规则的（段 = 本规则的 `isRuleSkip:ruleId=` 界桩到下一条界桩）。
+   改这里之前先确认两件事：match 行确实不带 ruleId、能力 21 取「本规则判定行之前」的时刻。
 
 **QQ 音乐这张卡要用 arm64 的包**：官方下载站那两个（`QQMusic_20.9.9.8_official.apk`
 197930211 字节、APKPure `QQMusic_20.6.0.8`）的 native 库**只有 `armeabi-v7a`**
@@ -286,6 +406,22 @@ apkpure 也都抓不到 `com.tencent.qqmusic` 的直链。
 包名与签名都没动，`adb install -r -t -d` 能直接装回去。
 
 模块会先数 APK 里的 `lib/<abi>/` 条目，ABI 对不上就直接报清楚原因，不会白等一轮。
+
+**共享盘上现在这四个 App 的安装包都在**（2026-11-23 补齐，都是 arm64-v8a 单 APK，
+`adb install -r -t -d` 能直接装，X6765 实测全部 `Success`）：
+
+| 文件 | 字节 | 包名 | 版本 |
+|---|---|---|---|
+| `QQMusic_20.9.5.8_arm64.apk` | 202419558 | `com.tencent.qqmusic` | 20.9.5.8 (7508) |
+| `Didi_8.0.20_arm64.apk` | 76449476 | `com.sdu.didi.psnger` | 8.0.20 (1208002005) |
+| `Railway12306_5.9.6.8_arm64.apk` | 179817557 | `com.MobileTicket` | 5.9.6.8 (280) |
+| `Umetrip_8.6.8_arm64.apk` | 188517889 | `com.umetrip.android.msky.app` | 8.6.8 (700) |
+
+> 滴滴/12306/航旅纵横是从应用宝（`a.app.qq.com/o/simple.jsp?pkgname=<包名>`）的
+> 详情页里抽的 CDN 直链下的。同一个版本号在应用宝上有两份包，先下的那份 `lib/` 里
+> 只有 `armeabi-v7a`（`com.sdu.didi.psnger_8.0.20.apk`，72881811 字节），X6765 装必报
+> `INSTALL_FAILED_NO_MATCHING_ABIS`，所以留的是 arm64 那份。apkpure / apkmirror 在
+> 本机网络下全 403，小米商店的下载按钮已改成「维护中」，只有应用宝这条路通。
 
 > 安装全程只用网络共享上的安装包，不需要任何 Google 账号密码；后端装完用 `pm path`
 > 校验，两个 App 都已在 X6765 上实测装好并成功触发卡片。
@@ -315,31 +451,70 @@ apkpure 也都抓不到 `com.tencent.qqmusic` 的直链。
 
 **四个必须知道的坑**（全是真机试出来的，改这个模块前先看）：
 
-1. **发件人不能写 `12306`。** `TrainUtils.saveTrainData` 里有一条
+1. **发件人要跟着 `persist.sys.fans.support` 走，两边相反。**
+   `TrainUtils.saveTrainData` 里有一条
    「`!IS_FANS_ROM && FANS_SENDER_SET.contains(senderId)` → 打日志后 **return**」，
-   而 `TrainUtils.init()` 硬编码 `FANS_SENDER_SET.add("12306")` —— 也就是说
-   在这台非 FANS ROM 的机器上，发件人填 12306 反而不入库，填 `10690300` 之类的
-   普通号码才会入库。日志分别是 `saveTrainData:not fans rom,but 12306 train.`
+   而 `TrainUtils.init()` 硬编码 `FANS_SENDER_SET.add("12306")`：
+   - **FANS ROM（`persist.sys.fans.support=1`）**：发件人必须 `12306`，否则走 China 管线的
+     那条会把它当「不是中国管线的短信」丢掉（`saveTrainData:skip sender not owned by
+     china pipeline.`），国际线也被 `contains` 判死。
+   - **非 FANS ROM**：发件人填 `12306` 反而不入库，填 `10690300` 之类的普通号码才会入库。
+
+   模块用 `_fans_rom(dev)` 读这个属性自动选 `SENDER_FANS` / `SENDER_NON_FANS`，
+   两台机器都能直接跑。日志分别是 `saveTrainData:not fans rom,but 12306 train.`
    （丢弃）和 `saveTrainData: departTime=... size=1`（入库）。
-2. **去重只看车次号、不看日期。** `saveTrainData` 遍历 `TRAIN_SET`，拿到缓存里的
-   `train_no` 跟当前的比，相同就 `saveTrainData:has cache trainNo=<x>` 直接 return
-   （反编译 `classes16.dex` 字节 218-286 确认过）。所以换一天写短信照样被拦。
-   唯一可靠的清法是借 `checkTrain` 自己的过期清理：「当前时间 − 发车时间 > 1 小时」
-   的行程会被移出 `TRAIN_SET`。模块在第二轮重试前会把时间推到旧行程发车 1 天后，
-   派一次 `TIME_TICK` 让它自己清。`CLEAR_TRAIN_CHECK` 那条 mock 通道清的是
-   `TrainChinaUtils` 的 `TRAIN_CHECK_DATA_CHINA`，本机走的是 `TrainUtils` 的
-   `TRAIN_CHECK_DATA`，**清不到**，只能当尽力而为。
+2. **去重只看车次号、不看日期 —— 撞上了会自动自愈。** `saveTrainData` 遍历 `TRAIN_SET`，
+   拿到缓存里的 `train_no` 跟当前的比，相同就 `saveTrainData:has cache trainNo=<x>`
+   直接 return（反编译 `classes16.dex` 字节 218-286 确认过）。所以换一天写短信照样被拦。
+   唯一可靠的清法是借 `checkTrain` 自己的过期清理：「当前时间 − 发车时间 > 1 小时」的行程
+   会被移出 `TRAIN_SET`。
+
+   第二轮重试前模块自己会做三件事（顺序不能反）：
+
+   ```
+   _wipe_train_sms(dev, r)       # ① content delete 掉收件箱里所有含 G3357 的短信
+   _purge_train_set(dev, r, depart)  # ② 时间推到 新发车 + 400 天 → 派 TIME_TICK → 等 TRAIN_SET size=0
+   重发新短信                      # ③ 时间拨回 write_at，insert_sms 一条新行程
+   ```
+
+   - **① 必须删短信**：感知器按 `date` 增量扫，TRAIN_SET 清空后那条旧短信会被**重新解析**、
+     死局立刻复发。`content delete --uri content://sms --where "body LIKE '%G3357%'"`
+     在 shell 上直接生效（无需 root）。
+   - **② 推 400 天而不是「旧行程发车 1 天后」**：旧行程的发车时间可能比新行程更远，
+     按旧行程 +1 天推得不够就清不掉；+400 天保证任何残留行程都已发车超 1 小时。
+     清成功会打 `checkTrain: TRAIN_SET size=0（残留行程已清空）`。
+   - **② 派 tick 必须确认送达**（`_tick`）：刚改过系统时间的那一次
+     `am start-service` 会被系统拒，回显末尾多一行 `Error: app is in background uid null`，
+     服务根本没起来、`checkTrain` 不会跑、logcat 一片空白。而 `checkTrain` 在 `TRAIN_SET`
+     为空时**一行日志都不打**（入口 `Set.isEmpty` 直接 return，反编译 `classes16.dex` 确认），
+     于是「没日志」既可能是「已清空」也可能是「tick 没送达」。
+     `_tick()` 以 `BrainEventManager: TimeTickEvent` / `onBusEvent: ... TimeTickEvent`
+     作为回执，8 秒没回执就重派（最多 3 次），确认送达后「没日志」才能安全地读作「集合已空」。
+   - 只在 `attempt > 1` 时触发，正常情况一次就过，不多花这几秒。
+
+   `CLEAR_TRAIN_CHECK` 那条 mock 通道：FANS ROM 上清的是当前使用的那份
+   （`clearTrainCheckDataForDebug: TRAIN_SET cleared`）**直接有效**；非 FANS ROM 上
+   清的是 `TrainChinaUtils` 的 `TRAIN_CHECK_DATA_CHINA`，而真正在用的是 `TrainUtils`
+   的 `TRAIN_CHECK_DATA`，**清不到** —— 所以仍保留它当尽力而为，真正的兜底是上面三步。
+
+   > 已知边界：如果新行程的 `date` 与旧行程完全相同（同一天同一时刻），删掉后重发**不会**
+   > 被再次解析（感知器按 date 去重）。正常流程里 `_pick_day` 会每天 +1 天，碰不到；
+   > 万一撞上，`_MAX_DAY_TRIES` 的下一轮会换日期，仍然能自愈。
 3. **出卡时刻是发车前 3 小时，不是 6 小时。** `checkTrain` 里
    `v13 = IS_FANS_ROM || FANS_SENDER_SET.contains(senderId)`：`v13` 为真才判
    `depart-6h`（主卡）和 `depart-4h`（检票口），`!v13` 判的是 `depart-3h`
    （走 `sendIndiaTrainIntent`，但渲染出来的还是 `AITIPS_Train_Reminder`，
    文案与主卡一致）。所以「3 小时」这个数字恰好跟 FANS 无关，是本任务能跑通的关键。
-4. **必须手动派发 `TimeTickEvent`，且只能走 `RuleMockService`。**
-   `am start-foreground-service -n com.example.tpk.client/.RuleMockService
+4. **必须手动派发 `TimeTickEvent`，且只能走 DemoHost 的 `RuleMockService`。**
+   `am start-service -n com.example.tpk.client/.RuleMockService
    -a core.intent.action.DISPATCH_EVENT --es data_type TIME_TICK
    --es action_type listener --es json_data '{}'`。
+   **改完系统时间后的第一次派发常常被拒**（回显末尾 `Error: app is in background uid null`），
+   所以模块统一走 `_tick(dev, r)`：派一次、等 `TimeTickEvent` 回执、没回执重派。
+   出卡前那次 `TIME_TICK` 也用它 —— 只 log 回显异常就继续，会漏掉「卡片根本没被驱动」的情况。
    改用 `com.transsion.atomicbrain/.debug.DebugService` 会报
-   `Error: Not found; no service started`。
+   `Error: Not found; no service started`（新型号 release 包已把那个服务裁掉，
+   本机 `query-services -a brain.intent.action.DISPATCH_EVENT` 直接 `No services found`）。
 
 **接驳卡为什么出不来**：`AITIPS_Transfer_Ride` 只由
 `TrainChinaCardPublisher.sendTransferRide` 发出，它的唯一上游是
@@ -527,8 +702,9 @@ intent 被 TACS 的 intentDefinition 白名单过滤（213 条白名单里没有
 也可以直接命令行跑（绕过后端）：`python scenario_cross_region.py --method mock_city_1148`，
 `--method` 仍认原来的四个值。
 
-- 发事件用 `am start-foreground-service -n <组件> -a core.intent.action.DISPATCH_EVENT`，
-  组件由 `cmd package query-services --brief` 查出（XOS 17 的分块输出也认）
+- 发事件用 `am start-service -n <组件> -a core.intent.action.DISPATCH_EVENT`，
+  组件由 `cmd package query-services --brief` 查出（XOS 17 的分块输出也认）。
+  代码里直接用 `card_inject.resolve_channel(dev)` 拿 `(组件, action)`，省掉这段探测
 - `location` 路径用 test provider 打点：`appops set 2000 android:mock_location allow` →
   `add-test-provider gps` → `set-test-provider-location` → `set-test-provider-enabled gps true`
 - 收尾必须**先 `remove-test-provider gps` 再重开一次定位开关**（`settings put secure location_mode`
@@ -1110,6 +1286,50 @@ TAB.RuleManager: isRuleMatch AND not match:sb=13, ruleId=10099
 
 **直投路径不经过规则引擎**，所以本机没装支付宝也能出卡 —— 三语素材就是这么采的。
 
+反编译 `classes8.dex` 的 `AppInstallCheckAbility.isAbilityMatch()` 只有四步：
+`getValues()` → 逐个字符串调 `PMUtils.isAppInstalled` → （有 `minVersionCode` 时再比
+`PMUtils.getPkgVersionCode`）→ 打 `isAbilityMatch:value=… matched.` /
+`isAbilityMatch:values=… not match.`。**全程只有包管理查询，没有任何下载、安装、
+应用商店跳转的调用。** 同族的 `AirportSecurityAbility.isAbilityMatch()`（ability 61）
+和 `TransferRideAbility`（ability 62）都只有两条指令、恒返回 true —— 所以「装没装」这件事
+完全由 ability 13 决定，卡出不出来就看那个 App 在不在本机。
+
+这不是易安检/接驳的特例：`assets/rule/*.json` 里带 ability 13 的规则有 32 条
+（`AITIPS_COUNTRY_APPS`→`com.transsnet.store`、`AITIPS_COMMUTE_WIDGET_AMAP`→
+`com.autonavi.minimap`、`SPOTIFY_RECENT_HABIT`→`com.spotify.music`、
+`DIANPING`→`com.dianping.v1` ……），**「装了某个 App 才出这张卡」是整个引擎的通用设计**，
+不是某个 TPK 写死的。
+
+#### 点「立即预约」为什么也不跳
+
+TPK 里 `onClickCard` 与 `onClickReserve` 是**同一个 action**：
+
+```json
+{"type": "activity", "action": "android.intent.action.VIEW",
+ "uri": "alipays://platformapi/startapp?appId=2021001175631285&page=%2FsubPages%2FeSecurity%2FqueryForm&..."}
+```
+
+纯 `alipays://` deeplink。没装支付宝时既没有能接这个 scheme 的 Activity、也没有兜底
+网页，所以**点整张卡和点「立即预约」都毫无反应**，不会弹应用商店。
+（接驳卡的 `onClickTransit` 是同一机制，`alipays://platformapi/startapp?appId=200011235`；
+`onClickTaxi` 则是显式 `componentName` 拉起滴滴的
+`com.didi.sdk.app.launch.splash.SplashActivity`，没装同样点不动。）
+
+#### 抽屉里的「支付宝」参数
+
+`scenario_airport_security.run(trigger_app=..., drop_other=...)` 由
+`transfer_apps.resolve_alipay` 执行，三档：
+
+| 取值 | 行为 |
+|---|---|
+| `""`（默认） | 不动设备，只在日志里说明「直投照样出卡，但真实链路会因 ability 13 不成立而不出卡」 |
+| `alipay` | 共享盘 `Alipay_12.12.36.7600_APKPure.xapk` 自动安装（XAPK 走 `install-multiple`），装好后点「立即预约」真能跳 |
+| `none` | 卸掉支付宝（`drop_other=1` 时才卸），复现「真实链路不出卡 + 点了没反应」 |
+
+`run_generic` 为此新增了 `prepare(dev, r) -> str | None` 钩子：在 `clear_atomic` 和直投
+**之前**调用，返回值不为空就当作本次要投的 pageId。装/卸 App 会弹窗、可能改语言，
+所以钩子跑完会重取一次 `device_lang` 与文案。
+
 ### 三张卡都不受 fans 门槛限制
 
 用 `dex2.py` 逐方法体 grep `IS_FANS_ROM`：`AirportSecurityIntent`（classes4.dex）与
@@ -1147,15 +1367,67 @@ TAB.RuleManager: isRuleMatch AND not match:sb=13, ruleId=10099
 
 ### 接驳建议卡的三套 page
 
-TPK 40503 里有三份页面配置，真实链路会按可用情况挑：
+TPK 40503 里有三份页面配置，**真实链路按「滴滴 / 支付宝装没装」自己挑**：
 
-| 文件 | 行为 |
-|---|---|
-| `pages/index.json` | 打车 + 公交地铁**都显示**（直投走这套） |
-| `pages/index_taxi_only.json` | `tvTransitLabel` 的 `visibility` = `gone` |
-| `pages/index_transit_only.json` | `tvTaxiLabel` 的 `visibility` = `gone` |
+| 文件 | 行为 | 真实链路什么时候用 |
+|---|---|---|
+| `pages/index.json` | 打车 + 公交地铁**都显示** | 两个 App 都装了（直投默认也是这套） |
+| `pages/index_taxi_only.json` | `tvTransitLabel` 的 `visibility` = `gone` | 只装了滴滴 |
+| `pages/index_transit_only.json` | `tvTaxiLabel` 的 `visibility` = `gone` | 只装了支付宝 |
+| —— | **根本不出卡** | 两个都没装 |
 
-直投不传 page 选择参数，所以统一落在 `index.json`（两个按钮都在）。
+挑页的逻辑在 `classes4.dex` 的 `TransferRideIntent.resolvePageId()`，逐条指令是：
+
+```
+PMUtils.isAppInstalled("com.sdu.didi.psnger")      → hasDidi
+PMUtils.isAppInstalled("com.eg.android.AlipayGphone") → hasAlipay
+  hasDidi && hasAlipay → "index.json"
+  hasDidi             → "index_taxi_only.json"
+  hasAlipay            → "index_transit_only.json"
+  都没有               → null   → getCardData 直接 return，不出卡
+```
+
+`getCardData()` 里对应的日志串是 `getCardData: no didi/alipay, pageId null` ——
+**「两个都没装就不出卡」是写死在业务代码里的判断，不是配置。** 同一段里也没有任何
+下载/安装调用（`PMUtils.isAppInstalled` 就是 `getPackageManager().getPackageInfo()` 套了
+try/catch），所以「装上滴滴才出打车那半个按钮」这件事，引擎从来不打算替你装。
+
+#### 抽屉里的「用哪个 App 承接」参数
+
+`scenario_transfer_ride.run(trigger_app=..., drop_other=...)` 与
+`scenario_train_transfer.run(...)` 由 `transfer_apps.resolve` 执行：
+
+| 取值 | 行为 | 落到哪一页 |
+|---|---|---|
+| `""`（默认） | 只看现状、不装不卸（＝真实链路行为），日志里报当前两个 App 的状态 | 按现状算 |
+| `didi` | 确保有滴滴、`drop_other=1` 时卸掉支付宝 | `index_taxi_only.json` |
+| `alipay` | 确保有支付宝、`drop_other=1` 时卸掉滴滴 | `index_transit_only.json` |
+| `both` | 两个都确保装着 | `index.json` |
+| `none` | `drop_other=1` 时两个都卸 | `index.json`（但真实链路此时不出卡） |
+
+> 共享盘 `\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk` 里两个包都有：
+> 支付宝是 XAPK（`Alipay_12.12.36.7600_APKPure.xapk`，`install-multiple` 两个分包），
+> 滴滴是单 APK（`Didi_8.0.20_arm64.apk`，76449476 字节）。`ensure_didi()` / `ensure_alipay()`
+> 都能自动装；装不上才抛 `UiError` 并报共享路径与 `_zip_broken` 根因。
+> 不想动设备也能看「只有打车」这一页 —— 走下面两个 UI 变体场景，它们只把 `cardData.pageId` 换掉。
+>
+> **实测（X6765 / 中文）**：只装支付宝、`trigger_app=""` 时 `resolve()` 现算出
+> `index_transit_only.json`，出卡文案「接驳建议」，与真实链路一致；只装滴滴时同理走
+> `index_taxi_only.json`。两个都没装时直投仍按 `index.json` 画出来（真实链路此时不出卡）。
+
+| 场景 id | pageId | 版式 |
+|---|---|---|
+| `transfer_ride` | 按 `trigger_app` / 现状 | 主场景，默认 `index.json` |
+| `transfer_ride_taxi_only` | `index_taxi_only.json` | 底部只剩「打车」，公交地铁 `gone` |
+| `transfer_ride_transit_only` | `index_transit_only.json` | 底部只剩「公交地铁」，打车 `gone` |
+
+前两个变体挂 `scenario_transfer_variant.py`（`hidden={"variant": ...}`），**只换 page、不动设备**；
+`transfer_ride` 本体挂 `scenario_transfer_ride.py`，会按 `trigger_app` 真去装/卸 App。
+
+真机 dump 验证过两张变体页的控件树：`taxi_only` 里只有 `接驳建议` + `打车`、`transit_only` 里
+只有 `接驳建议` + `公交地铁` —— 缺失的那侧确实是 `gone`，不是被裁掉。`index.json` 那次 dump 时
+轮播已经翻走（`wait_card` 命中后控件树被回收，`dump` 里一个文案都没有），所以「两个按钮都在」
+这一条以真机截图为准，不拿那次 dump 当证据。
 
 ## 火车待出行接驳卡片（train_transfer_ride）
 
@@ -1561,13 +1833,14 @@ launcher 被清后会自己重启，实测清完首页控件仍齐全、`at_laun
 mock 投递是**双通道**的：
 
 ```bash
-# 通道 1：需求给的原命令（要装 com.example.tpk.client/.RuleMockService）
-adb shell am start-foreground-service --user 0 \
+# 通道 1：DemoHost 的 .RuleMockService（要装 com.example.tpk.client）
+adb shell am start-service --user 0 \
+  -n com.example.tpk.client/.RuleMockService \
   -a "core.intent.action.DISPATCH_EVENT" \
   --es "data_type" "AppSuggestEvent" --es "action_type" "listener" \
   --es "json_data" '{"app_list":["com.afmobi.boomplayer"]}'
 
-# 通道 2：通道 1 报 "Not found; no service started." 时自动改走 TransAtomicBrain
+# 通道 2：老固件的 TransAtomicBrain（.debug.DebugService 还在时才可用）
 adb shell am start-service --user 0 \
   -n com.transsion.atomicbrain/.debug.DebugService \
   -a "brain.intent.action.DISPATCH_EVENT" \
@@ -1575,15 +1848,19 @@ adb shell am start-service --user 0 \
   --es "json_data" '{"state":1,"type":1}'
 ```
 
-> 通道 2 **只能用 `am start-service`**。`am start-foreground-service` 会在 5 秒后抛
-> `ForegroundServiceDidNotStartInTimeException: Context.startForegroundService()
-> did not then call Service.startForeground()`，然后弹「Application Error:
-> com.transsion.atomicbrain」把桌面焦点抢走（X6765 实测已复现）。
+> **两条通道都统一用 `am start-service`，不要用 `am start-foreground-service`。**
+> 后者对 atomicbrain 会在 5 秒后抛 `ForegroundServiceDidNotStartInTimeException:
+> Context.startForegroundService() did not then call Service.startForeground()`，
+> 然后弹「Application Error: com.transsion.atomicbrain」把桌面焦点抢走（X6765 实测已复现）；
+> 对 RuleMockService 虽然能跑通，但没有必要冒前台服务超时的风险。
 >
-> **LK7k 上通道 2 不存在**：`cmd package query-services --brief -a
+> **LK7k / X6765 上通道 2 不存在**：`cmd package query-services --brief -a
 > brain.intent.action.DISPATCH_EVENT` 返回 `No services found`，所以事件类 mock
-> （AppSuggestEvent / HEADSET_PLUG）在 LK7k 只能走通道 1；而渲染数据类直投要走
+> （AppSuggestEvent / HEADSET_PLUG）在这些机器上只能走通道 1；而渲染数据类直投要走
 > 下面「直投 render data」那条 `MOCK_INTENT` 通道。
+>
+> 代码里不用手写这套判断：`card_inject.resolve_channel()` 会按上表顺序探测，
+> 挑到能用的那条返回 `(组件, action)`；DemoHost 缺失时先自动从共享盘装。
 
 投递有没有送达，看 logcat 的 `TAB.DebugService: onAction:ACTION_DISPATCH_EVENT`
 （通道 1 则是 `TAB.RuleMockProvider: call method=dispatchEvent`）。
@@ -1664,14 +1941,19 @@ adb shell am start-foreground-service --user 0 \
 
 三语标题：zh「最近播放」/ en「Recently Played」/ ar「تم تشغيله مؤخرًا」。
 
-> **必须用 `am start-foreground-service`**，用 `am start-service` 会报
-> `Error: Not found; no service started.`（即使 `cmd package query-services` 能查到
-> `com.example.tpk.client/.RuleMockService`）。
+> `am start-service` 和 `am start-foreground-service` **都能用**，代码里统一用
+> `am start-service`（早先这里写过「必须 start-foreground-service、否则报
+> `Error: Not found; no service started`」，实测在 X6765 / Android 17 上不成立：
+> `RuleMockService` 用 start-service 同样能收到事件并打到 `TAB.RuleMockService:
+> onStartCommand`）。真报 `Not found` 只有两种原因：组件写错，或那台机器上根本没装
+> DemoHost。
 >
-> LK7k 出厂**没有** `com.transsion.atomicbrain/.debug.DebugService`
+> LK7k / X6765 出厂**没有** `com.transsion.atomicbrain/.debug.DebugService`
 > （`query-services -a brain.intent.action.DISPATCH_EVENT` → `No services found`），
-> 所以上面的通道 2 在本机不可用；实际入口一律是 `com.example.tpk.client/.RuleMockService`
+> 所以上面的通道 2 在多数机器上不可用；实际入口一律是 `com.example.tpk.client/.RuleMockService`
 > （APK 从 X6766 pull 出来，38959021 B，`adb install -r -g` 即可）。
+> `card_inject.resolve_channel()` 会在运行时探测两条通道并自动选，DemoHost 缺失时
+> 自动从共享盘装，调用方不用关心本机是哪一种。
 
 ### 卡面
 
@@ -2118,17 +2400,19 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_power_restore.py` | 停电建议：停电恢复卡片。**主路 `mode=mock`（默认）** 直投 TPK 64379 的 `pages/index_v3.json`，不需要 root；`mode=real` 才是原链路（先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡）。**英文标题必须 `Power restoration`**，`Power restored` 会被 TPK 截断成 `Power restore…` 导致识别不上 |
 | `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain（直投 `direct` 与调试页 `mock` 触发方式已删除） |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
-| `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。含 `device_lang` / `inject` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`，快递·停电·路况三个场景共用 |
-| `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 `com.transsion.atomicbrain/.debug.DebugService`（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |
+| `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 MOCK 入口（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。入口组件**运行时探测**：`resolve_channel()` 先看 atomicbrain 的 `.debug.DebugService`（老固件），没有就改走 DemoHost `com.example.tpk.client/.RuleMockService`，缺包时 `ensure_demo_host()` 自动从共享盘装 `DemoHost-16.02.00.000-3cff59d-0721-release_signed.apk`，两个入口都没有才报错。含 `device_lang` / `inject` / `dispatch_ok` / `dispatch_error` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`；所有走直投的场景共用这套通道 |
+| `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 MOCK 入口（组件由 `card_inject.resolve_channel` 挑，`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |
 | `scenario_flight.py` | 出行&快递服务：航班出行卡片（`serviceId=65376`）。**主路** mock 直投，三语言各实测出卡；**备路**保留用户口径的「发航班短信 → 起飞前 24h/6h 前 1 分钟 → 息屏 1 分钟 → 解锁」，但真实链路在 `rule/engine/flight/FlightManager.isEnabled()` 里被 `IS_FANS_ROM`（ROM 属性 `persist.sys.fans.support=1`）挡死，非 FANS 版 ROM 上必然不出卡且无日志。`mode=auto` 先真实后直投 |
 | `scenario_aviation_common.py` | 航空三张附属卡（易安检 / 行李转盘 / 接驳建议）的公共直投骨架：`run_card`（投卡 + 滑轮播找卡）、`run_generic`（统一 `run()`）、`reset_tpk_registry`（`pm clear com.transsion.atomiccore` 重建 TPK 注册表）。某张卡直投后报 `filter by service not found` 时，用 `reset_tpk_registry` 即可 —— 设备 Room 库只登记 133 条 TPK，APK `assets/prebuild_tpk` 有 156 条，clear 之后 `prebuildTpkToDownloadInfo` 会重新导入 |
-| `scenario_airport_security.py` | 出行&快递服务：易安检预约卡片（`serviceId=01468`）。mock 直投 `AITIPS_Airport_Security`。真实规则 `rule_id=10099` 里带 `app installed check ability`（`values=["com.eg.android.AlipayGphone"]`），所以真实链路**必须装了支付宝**才出卡 —— 这就是「下了支付宝才出易安检」的代码级出处；直投不经过规则引擎，没装支付宝也能出 |
+| `scenario_airport_security.py` | 出行&快递服务：易安检预约卡片（`serviceId=01468`）。mock 直投 `AITIPS_Airport_Security`。真实规则 `rule_id=10099` 里带 `app installed check ability`（`values=["com.eg.android.AlipayGphone"]`），所以真实链路**必须装了支付宝**才出卡 —— 这就是「下了支付宝才出易安检」的代码级出处；直投不经过规则引擎，没装支付宝也能出。卡片 `onClickCard` / `onClickReserve` 都是 `alipays://` deeplink，没装支付宝点了没反应。`trigger_app` 参数（`resolve_alipay`）可自动装/卸支付宝 |
+| `scenario_transfer_variant.py` | 出行&快递服务：接驳建议卡的 UI 变体（`transfer_ride_taxi_only` / `transfer_ride_transit_only`，也含 `index` 那一页）。**只换 `cardData.pageId`、不动设备**，用来复现「只装滴滴 → 底部只剩打车」「只装支付宝 → 底部只剩公交地铁」。共用 `scenario_transfer_ride` 的 intentId / 文案 / 关键词，只是 `variant_keywords()` 按页收窄 |
+| `transfer_apps.py` | 接驳 / 易安检两条链路的 App 前置：`resolve()`（接驳，装/卸滴滴+支付宝并返回 pageId）、`resolve_alipay()`（易安检，只管支付宝）、`ensure_alipay()`（共享盘 XAPK 自动装）、`ensure_didi()`（共享盘 `Didi_8.0.20_arm64.apk` 自动装）、`_uninstall()`。全部只用 `pm path` 查、`adb install/uninstall` 动手，**不碰下载** |
 | `scenario_baggage_carousel.py` | 出行&快递服务：行李转盘卡片（`serviceId=22568`）。mock 直投 `AITIPS_Baggage_Carousel`，渲染字段 `tvFlightNo / tvBaggageNo / tvBaggageLabel / tvFromCode / tvToCode / tvDepartsTime / tvArrivesTime`。这张卡在 atomicbrain 的 81 个预置规则 json 里**没有对应规则**，真实链路只能靠云端 regular 配置，所以只走直投 |
 | `scenario_transfer_ride.py` | 出行&快递服务：接驳建议卡片（`serviceId=40503`）。mock 直投 `AITIPS_Transfer_Ride`，渲染字段 `tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel`。规则 `rule_id=10100` 只有一条恒满足的空条件，但它只在航班抵达后由 `FlightManager` 发出，所以真实链路同样被 fans 门槛挡住 |
 | `scenario_train_transfer.py` | 出行&快递服务：火车待出行接驳卡片。**就是 `scenario_transfer_ride.py` 那张卡的火车变体**（同一个 TPK 40503、同一个 intentId），只是把 `tvTitle` 换成 TPK i18n 里现成的 `train_arrived`「火车将发车」。复用 `scenario_aviation_common.run_generic`，实测三语各 3 轮全中 |
 | `scenario_train_gate.py` | 出行&快递服务：火车检票口变更卡片（`serviceId=49171`，`AITIPS_Train_Reminder_China`）。**不是新卡**，是 TPK `trainreminder_China` 换 page 到 `index_ticket_gate_change.json`；切页靠载荷顶层 `cardData.pageId`。黄方块控件 `tvGateChangeChip` 贴在 `tvGateNo` 右边。`change=False` 出无黄方块的常态页。火车四条真实入口全被 fans 挡，只有直投。实测 5/5 = 100%，约 26 秒 |
 | `scenario_flight.py` 的 `variant="delay"` | 出行&快递服务 / `flight_delay` 场景：航班延误卡片。同样是 TPK `65376` 换 page 到 `index_depart_delay.json`，黄方块控件 `tvStatus` 贴在 `tvDepartsTime` 右边，同时 `checkInVisibility`/`separatorVisibility` 变 `gone`。延误分支被 `IS_FANS_ROM` 挡，`run()` 里强制 `mode="mock"`。实测 5/5 = 100%，约 31 秒 |
-| `scenario_life_card.py` | 生活：导航 / 听歌 / 视频 / 音乐 / 听书五张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
+| `scenario_life_card.py` | 生活：导航 / 听歌 / 视频 / 音乐 / 听书五张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（21 时钟推过「上次出卡+间隔」/ 22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
 | `locale_kit.py` | 三语词表与解析：月份/星期/阿拉伯-印度数字归一化、日期格候选、UI 标签表、RTL 方向判定 |
 | `locale_switch.py` | 触发语言切换：`cmd locale set-device-locale` 即时生效（不重启），并还原语言列表；老系统退回重启路径 |
 | `seed_important_days.py` | 一次性预置生日/纪念日/考试/观演日/重要日五类 fixture |
@@ -2140,6 +2424,7 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `tools/make_icon.py` | 由源图重新生成 `app.ico` / `app.png`（`python tools/make_icon.py`） |
 | `tools/gms_guard.py` | **LK7k 防自动重置守护**：GMS 被重新启用就再次 `pm disable-user`，同时盯前台窗口，命中 ZTP `FactoryResetActivity` 就按 BACK。`--once` 单次排查，默认常驻；日志 `_gms_guard/guard.log` |
 | `tools/install_gms_guard.ps1` | 把 `gms_guard.py` 挂到当前用户「启动」文件夹并立刻拉起；`-Status` 看状态，`-Uninstall` 移除。不需要管理员 |
+| `tools/check_train_deadlock.py` | **火车卡 has cache 死局自愈的回归**：打桩 `_fans_rom=False` + 让 `CLEAR_TRAIN_CHECK` 空操作，造出「残留行程发车在未来」的死局，跑 `scenario_train_card.run()`，断言走了自愈（删短信 → `TRAIN_SET size=0` → 重发）且卡片出得来。`python tools/check_train_deadlock.py --wait 40`，跑完自动恢复设备时间与收件箱 |
 | `fixtures.json` | 设备 fixture 登记（首次 seed 后自动生成；可删除重置） |
 
 ## 性能

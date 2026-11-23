@@ -36,7 +36,15 @@ from scenario_birthday import (
     ensure_home_before_confirm,
     set_system_datetime,
 )
-from scenario_power_outage import COUNTRY, TIMEZONE, _clear_atomic, _ensure_network, _set_timezone
+from scenario_power_outage import (
+    COUNTRY,
+    TIMEZONE,
+    _clear_atomic,
+    _ensure_network,
+    _set_timezone,
+    ensure_region_snapshot,
+    restore_region_after_run,
+)
 from scenario_power_saving import (
     DEFAULT_DAY,
     DEFAULT_MONTH,
@@ -119,11 +127,7 @@ def _run_mock(dev: Device, r: Runner, *, lang: str, wait_sec: int) -> dict:
     out = card_inject.inject(dev, r, card_inject.INTENT_OUTAGE, restore_texts(lang),
                              tag="restore", page_id=PAGE_RESTORE)
     if not card_inject.dispatch_ok(out):
-        raise UiError(
-            "直投失败：" + (out or "（无输出）")
-            + "。常见原因：①包里没有 .debug.DebugService（release 包，"
-              "需要 adb install -r -d 装 full 包）；"
-              "②用了 start-foreground-service（会 5 秒后崩）。")
+        raise UiError(card_inject.dispatch_error(out))
     r.ok("已投递 intent")
 
     found, kw, box = card_inject.wait_card(
@@ -214,6 +218,9 @@ def run(dev: Device | None = None, emit=None, *,
     # ── 备路：真实链路 ──
     ensure_installed(dev, r)
     _ensure_network(dev, r)
+    # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
+    # 下面 finally 里写回（main.py 的 finally 还会再兜一次，幂等）。
+    ensure_region_snapshot(dev)
     _set_timezone(dev, r)
 
     # 上一轮省电卡留下的 battery mock 是持久的，不清会让省电卡一直先出、
@@ -260,6 +267,9 @@ def run(dev: Device | None = None, emit=None, *,
         result["card_text"] = hit
     finally:
         reset_battery(dev, r)
+        # 时区/国家不还原会残留成 KE/Africa/Nairobi，之后 8 张 festival_* 在
+        # 前端被置灰且看不出原因。restore 内部自带 try/except，绝不抛。
+        restore_region_after_run(dev, r, result)
 
     r.step("确认智慧建议卡片")
     ensure_home_before_confirm(dev, r)

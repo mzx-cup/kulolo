@@ -1,6 +1,7 @@
 <script lang="ts">
 import { computed, defineComponent } from "vue";
 import { state } from "@/stores/core";
+import { restoreDeviceLocale, restoreDeviceTime } from "@/actions/device";
 import { manualShot, openLightbox, setShotGap } from "@/actions/shot";
 import { refs } from "@/lib/refs";
 
@@ -38,6 +39,8 @@ export default defineComponent({
       onScreenClick,
       manualShot,
       openLightbox,
+      restoreDeviceTime,
+      restoreDeviceLocale,
       hasBattery,
       batteryLow,
       batteryTone,
@@ -147,6 +150,50 @@ export default defineComponent({
         </label>
         <span id="shot-state" class="state" :class="{ on: state.shotStateOn }" aria-live="polite">{{ state.shotStateText }}</span>
       </div>
+
+      <!-- 恢复自动校时：现在所有卡出卡成功后都故意把时钟留在触发时刻（卡一恢复
+           校时就过期 / 错位），要用户看完卡手动点这里回到真实时间。没出卡的场景
+           后端仍会自动恢复。 -->
+      <div class="time-ctrl">
+        <button
+          id="btn-restore-time"
+          class="ghost-btn sm"
+          type="button"
+          :class="{ 'is-busy': state.restoreTimeBusy }"
+          title="把设备的「自动设置日期和时间」恢复成开（auto_time=1），停电卡关掉的「自动设置时区」也一并打开。现在任何一张卡出卡成功后都会把设备时间留在触发时刻（卡一被联网校时拉回真实时间就过期 / 错位），没出卡的场景后端仍会自动恢复。看完卡点这里恢复，联网自动校时。"
+          :aria-busy="state.restoreTimeBusy"
+          :disabled="state.restoreTimeBusy || state.connected !== true"
+          @click.stop="restoreDeviceTime"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.2" /><path d="M12 7.6V12l3 1.8" />
+          </svg>
+          <span>{{ state.restoreTimeBusy ? "恢复中…" : "恢复自动校时" }}</span>
+        </button>
+        <span v-if="state.restoreTimeText" class="time-state" aria-live="polite">{{ state.restoreTimeText }}</span>
+      </div>
+
+      <!-- 恢复系统语言：跑过（或中途被打断的）英语/阿拉伯语触发后，整台手机
+           的语言会停在目标语言上，之后所有按中文认卡的场景都认不出卡。 -->
+      <div class="time-ctrl">
+        <button
+          id="btn-restore-locale"
+          class="ghost-btn sm"
+          type="button"
+          :class="{ 'is-busy': state.restoreLocaleBusy }"
+          title="把设备系统语言恢复成中文。前端「触发语言」选英语/阿拉伯语时后端会真的把整台手机的语言切过去，跑完只自动还原一次；被结束/超时打断或手工切过之后，点这里掰回来。"
+          :aria-busy="state.restoreLocaleBusy"
+          :disabled="state.restoreLocaleBusy || state.connected !== true"
+          @click.stop="restoreDeviceLocale"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.2" /><path d="M3.8 12h16.4" /><path d="M12 3.8c2.2 2.4 3.3 5.2 3.3 8.2s-1.1 5.8-3.3 8.2c-2.2-2.4-3.3-5.2-3.3-8.2S9.8 6.2 12 3.8z" />
+          </svg>
+          <span>{{ state.restoreLocaleBusy ? "恢复中…" : "恢复系统语言" }}</span>
+        </button>
+        <span v-if="state.restoreLocaleText" class="time-state" aria-live="polite">{{ state.restoreLocaleText }}</span>
+      </div>
+
       <p class="device-tip">点击画面可放大查看</p>
     </div>
   </aside>

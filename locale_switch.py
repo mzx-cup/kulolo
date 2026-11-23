@@ -377,6 +377,66 @@ def ensure_locale(dev: Device, target: str, r=None, *,
         return False
 
 
+def restore_locale(dev: Device, target: str = "", r=None, *,
+                   timeout: float = BOOT_TIMEOUT) -> dict:
+    """把设备语言**切回去**，返回 {"ok","before","target","after"}。
+
+    为什么需要它
+    --------------------------------------------------
+    ensure_locale 只负责「跑之前切到目标语言」，跑完**不还原**：
+    选一次「阿拉伯语」触发，这台手机从此就是阿拉伯语 —— 桌面、系统弹窗、
+    其它所有按中文认卡（card_probe 是纯子串匹配）的场景全跟着变。
+    以前这件事只能手工 adb，前端连个入口都没有，等于后端有能力、界面调不出来。
+
+    target 留空时还原成 locale_kit.DEFAULT_LOCALE（中文）；自动兜底那条路
+    会传入「本轮跑之前读到的真实语言」，避免把本来就是英文的机器硬掰成中文。
+
+    整段 try/except 吞异常、绝不往上抛：卡已经出成功了，因为收尾切语言失败
+    就把这一轮判成失败，比留个错误语言更糟（和 restore_region_after_run 同理）。
+    """
+    want = lk.normalize_locale(target or lk.DEFAULT_LOCALE)
+    out = {"ok": False, "before": "", "target": want, "after": ""}
+    try:
+        out["before"] = read_locale(dev)
+    except Exception:  # noqa: BLE001 —— 读不到就继续尝试切
+        pass
+    if not want:
+        # 读不出目标语言时别乱切：宁可报未生效，也不要把设备切成别的语言
+        if r:
+            r.log("提示：读不到要还原成哪种语言，已跳过")
+        out["after"] = out["before"]
+        return out
+    if out["before"] and lk.same_locale(out["before"], want):
+        # ok 必须是 bool（前端 if (r.ok) 会拿它判成功），after 才是 locale 串
+        out["ok"] = True
+        out["after"] = out["before"]
+        if r:
+            r.log(f"手机系统语言已经是{lk.label_for_locale(out['before'])}"
+                  f"（{out['before']}），不用还原")
+        return out
+    try:
+        if r:
+            r.log(f"把系统语言还原成{lk.label_for_locale(want)}（{want}）…")
+        switch_locale(dev, want, r, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001
+        if r:
+            r.log(f"提示：还原系统语言没成功（{exc}），手机可能还停在"
+                  f"{lk.label_for_locale(out['before'] or want)}")
+    try:
+        out["after"] = read_locale(dev)
+    except Exception:  # noqa: BLE001
+        pass
+    out["ok"] = bool(out["after"]) and lk.same_locale(out["after"], want)
+    if r:
+        if out["ok"]:
+            r.log(f"系统语言已还原成{lk.label_for_locale(out['after'])}"
+                  f"（{out['after']}）")
+        else:
+            r.log(f"提示：系统语言仍是 {out['after'] or '未知'}，"
+                  "可点设备面板的「恢复系统语言」再试一次")
+    return out
+
+
 if __name__ == "__main__":
     import sys
 

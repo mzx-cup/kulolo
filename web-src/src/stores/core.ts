@@ -130,6 +130,14 @@ export const state = reactive({
   batteryStatus: "",
   /** 系统版本，形如 "Android 14"；空串表示不可用 */
   androidVer: "",
+  /** 「恢复设备时间」的进行中标记：按钮挂 loading、避免连点 */
+  restoreTimeBusy: false,
+  /** 最近一次恢复结果的说明文案（成功/失败都写这里），给按钮旁边的提示用 */
+  restoreTimeText: "",
+  /** 「恢复设备语言」的进行中标记（与 restoreTimeBusy 同构） */
+  restoreLocaleBusy: false,
+  /** 最近一次语言恢复结果的说明文案 */
+  restoreLocaleText: "",
   scrcpyPath: "",
   scrcpyDisabled: true,
   devices: [] as DeviceEntry[],

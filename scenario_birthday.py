@@ -321,13 +321,18 @@ def restart_brain(dev: Device, r: Runner | None = None) -> None:
     r.step("重启 atomicbrain 清空内存态窗口桶（防止未来时间戳污染）")
     dev.shell("am force-stop com.transsion.atomicbrain")
     time.sleep(1.0)
-    # 拉起重启后的 brain。优先走 DebugService 的 INIT 广播（LK7K 等带调试入口
-    # 的机型会重新初始化规则引擎）；但有的机型（如 X6766 的 atomicbrain 17.00.00.117）
-    # 根本没注册 DebugService（query-services 返回 No services found），广播是空转，
-    # brain 会一直处于已杀状态。所以这里兜底：广播后若 brain 仍未起来，
-    # 改走 PushActivity 把进程拉起来。
-    dev.shell("am broadcast -a brain.intent.action.INIT -n "
-              "com.transsion.atomicbrain/.debug.DebugService")
+    # 拉起重启后的 brain。INIT 的形态两条通道不一样（老固件是 brain 的
+    # INIT 广播、新固件得走 DemoHost 的 core.intent.action.INIT 服务），
+    # 由 card_inject.init_rules 按设备实际注册情况挑，别在这里写死组件。
+    # 但有的机型（如 X6766 的 atomicbrain 17.00.00.117）两条 INIT 都没有，
+    # 发了是空转、brain 会一直处于已杀状态，所以保留了 PushActivity 兜底。
+    # 局部导入：card_inject 顶层就 `from scenario_birthday import Runner`，
+    # 这里再顶层 import 它会成环。
+    import card_inject
+    try:
+        card_inject.init_rules(dev, r)
+    except Exception as exc:  # noqa: BLE001 —— 拉不起 brain 不该让整个场景挂掉
+        r.log(f"发送 INIT 失败（{type(exc).__name__}: {exc}），继续走兜底拉起")
     time.sleep(3.0)
     if not _pid_alive(dev, "com.transsion.atomicbrain"):
         dev.shell("am start -n com.transsion.atomicbrain/"

@@ -65,7 +65,7 @@ from phone_ctl import Device
 #: 单位只有三种，对应三条真实存在的频控：
 #:   * `month` —— 重要日 8 卡：产品是「同一个月里同一个重要日只推一次」，
 #:     所以顺延一个月正好进入下一个可触发周期；
-#:   * `day`   —— 每天 N 次的卡（通用视频/音乐/听书 3 次、Boomplay 2 次、
+#:   * `day`   —— 每天 N 次的卡（通用视频/音乐各 2 次、听书 3 次、Boomplay 2 次、
 #:     闹钟类「同一天只下发一次」、火车卡「同车次一天一次」）；
 #:   * `hour`  —— 纯冷却窗口（Boomplay 2 小时）。
 SCENARIO_FREQ: dict[str, tuple[str, int, int]] = {
@@ -89,6 +89,11 @@ SCENARIO_FREQ: dict[str, tuple[str, int, int]] = {
     "alarm_early_close": ("day", 1, 2),
     "train_first_show": ("day", 1, 2),
     "train_change": ("day", 1, 2),
+    # 火车检票口两张：同车次一天一次。它们是**纯直投**卡（TPK intent 直接投
+    # pageId，不读设备日期、不算目标日），所以顺延日期是安全的 —— 以前漏登记，
+    # 导致这两张既没有「第几次触发」下拉、也不会自动重试。
+    "train_gate": ("day", 1, 2),
+    "train_gate_change": ("day", 1, 2),
     "smart_traffic": ("day", 1, 2),
     "courier_parcel": ("day", 1, 2),
     "flight_reminder": ("day", 1, 2),
@@ -182,7 +187,7 @@ def advance(dev: Device, unit: str, steps: int, log=None) -> bool:
 #: TACS 规则里出现过的能力号 → (代码, 人话)。只收「和频控/等待有关」的那几个，
 #: 其它能力号（App 没装、国家不对…）属于配置问题，重试也修不好。
 _ABILITY_HINTS: dict[str, tuple[str, str]] = {
-    "21": ("freq_interval", "两次触发间隔不够（能力 21 要求隔 N 天）"),
+    "21": ("freq_interval", "距上次出卡没满最小间隔（能力 21；音乐卡是 2 小时，\n其它规则可能是 N 天 —— 具体值看日志里的 type=HOUR/DAY）"),
     "22": ("freq_quota", "这个周期的次数已经用满（能力 22 每天有上限）"),
     "35": ("freq_quota", "次数已用满（能力 35 是同类计数）"),
     "43": ("freq_cooldown", "还在冷却窗口里（能力 43 冷却未过）"),

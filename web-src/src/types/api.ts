@@ -191,6 +191,19 @@ export interface ScenarioResult {
   summary?: string;
   ok?: boolean;
   steps?: number;
+  /** 后端自动换时间重试了几轮（main.py 在 attempt>1 时写） */
+  retry_rounds?: number;
+  /** 自动重试时把设备日期顺延了几次、单位是什么（day / month / hour）。
+   *  后端一直在写，但前端从来没显示过 —— 用户只看到「试了 3 次都没出」
+   *  却不知道系统已经把日期推了 3 天，容易以为是原地重试。 */
+  shifted?: number;
+  shift_unit?: string;
+  /** 没出卡时的机器码与人话（见 freq_control.classify_failure） */
+  reason?: string;
+  reason_text?: string;
+  /** 出卡成功后后端把设备时间留在了触发时刻（main.py 的 _keep_time_after_run）
+   *  时给的当前时钟文本（YYYY-MM-DD HH:MM:SS）；没保留时缺省。 */
+  kept_clock?: string;
   [key: string]: unknown;
 }
 

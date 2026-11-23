@@ -92,6 +92,13 @@ export function specValue(
       raw = state.params[key];
     }
     if (raw === undefined && param) raw = String(param.value ?? "");
+    /* select 型：raw 是选项的提交值（"1" / "auto" / "0"），直接显示就成了
+       裸枚举 —— 卡片规格行会写「第几次：1」而不是「第几次：第 1 次（当天）」。
+       这里映射回选项文案；映射不到（选项被后端改了名字）就退回原值。 */
+    if (raw !== undefined && param?.type === "select") {
+      const hit = param.options?.find((o) => String(o.v) === raw);
+      if (hit?.t) raw = hit.t;
+    }
     return `${sp.prefix ?? ""}${raw ?? ""}${sp.suffix ?? ""}`;
   }
   return sp.v === undefined || sp.v === null ? "" : String(sp.v);

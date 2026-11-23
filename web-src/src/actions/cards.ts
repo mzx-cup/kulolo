@@ -1,6 +1,6 @@
 import { state } from "@/stores/core";
 import type { CardShot } from "@/types/api";
-import { cardArt, cardLangArts, immersiveGallery, shotUrl, type CardLangArt } from "@/lib/cardArt";
+import { cardArt, cardLangArts, cardVariantLabel, immersiveGallery, shotUrl, type CardLangArt } from "@/lib/cardArt";
 
 /** 卡片实拍：放大查看 + 取图地址。
  *
@@ -97,13 +97,22 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
   const sc = state.scenarios.find((s) => s.id === id);
   const shot = shotOf(id);
   const langs = cardLangArts(id);
+  const gallery = immersiveGallery(id);
+  const variant = cardVariantLabel(id);
   return {
     title: sc?.title ?? id,
-    sub: langs.length
-      ? `真机${langs.length > 1 ? "多语" : ""}卡片 · ${langs.map((a) => a.label).join(" / ")}`
-      : shot
-        ? `${shot.where === "lock" ? "锁屏" : "桌面"}识别 · ${shot.text || ""}`
-        : "示意素材",
+    // 沉浸图库优先：跨国/跨城那批「同一次触发可能出哪几张」，一组摆开。
+    // 火车卡六个 UI 变体不走沉浸图库了（同一张卡的六个 page 摆一起分不清，
+    // 现在各显示各的），改由 variant 报出「这一页叫什么」。
+    sub: gallery.length > 1
+      ? `同一次触发可能出的 ${gallery.length} 张卡 · ${gallery.map((a) => a.label).join(" / ")}`
+      : variant
+        ? `同一张卡的 UI 变体 · ${variant}`
+        : langs.length
+          ? `真机${langs.length > 1 ? "多语" : ""}卡片 · ${langs.map((a) => a.label).join(" / ")}`
+          : shot
+            ? `${shot.where === "lock" ? "锁屏" : "桌面"}识别 · ${shot.text || ""}`
+            : "示意素材",
     src: artFor(id),
   };
 }

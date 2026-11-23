@@ -41,16 +41,17 @@ r"""航班出行卡片：在桌面智慧建议里唤起「MU9191 → 办理值�
 2. 否则直接说明原因、跳过备路，主路直投兜底（主路不看这个属性）。
 
 装 full 包只解决「有没有 DebugService」这一个问题，不解决 fans 属性门槛
-（两条是独立的）。``adb install -r -d`` 可以把 full 包覆盖装到 release 机上
-（``-d`` 允许同版本号降级，签名不同也能装），装完 ``.debug.Test`` /
-``.debug.DebugService`` 就都可用。
+（两条是独立的）。不过 17.00.00.119 起的 release 包已经把
+``.debug.DebugService`` 裁掉了，此时直投改走 DemoHost（``com.example.tpk.client``）
+的 ``.RuleMockService``，缺包会自动从共享盘装 —— 不用再为了直投去装 full 包。
 
-主路调用方式（真机 2026-11-20 中/英/阿三种语言各出卡一次）
-----------------------------------------------------------
+主路调用方式（真机 2026-11-20 中/英/阿三种语言各出卡一次；组件由
+``card_inject.resolve_channel`` 运行时挑，下面写的是老固件那条通道）
+----------------------------------------------------------------------
 ::
 
-    am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
-      -a brain.intent.action.DISPATCH_EVENT \
+    am start-service --user 0 -n <resolve_channel 返回的组件> \
+      -a <resolve_channel 返回的 action> \
       --es action_type mock_json --es data_type MOCK_INTENT \
       --es request_id <任意> --es json_data <BASE64> --ez json_b64 true
 
@@ -372,7 +373,7 @@ DELAY_PAGE_ID = card_inject.PAGE_FLIGHT_DELAY
 
 def inject_card(dev: Device, r: Runner, data: dict,
                 page_id: str | None = None) -> str:
-    """把航班卡直投给 atomicbrain 的 DebugService。"""
+    """把航班卡直投进 TACS（通道由 card_inject.resolve_channel 挑）。"""
     return card_inject.inject(dev, r, FLIGHT_INTENT_ID, data, tag="flight",
                               page_id=page_id)
 
@@ -397,12 +398,8 @@ def _run_mock(dev: Device, r: Runner, *, lang: str,
     r.step(f"直投{shown_title}（MockIntentEvent → TACS / TPK 65376{note}）")
     out = inject_card(dev, r, texts, page_id=page_id)
     if not card_inject.dispatch_ok(out):
-        raise UiError(
-            "直投失败：" + (out or "（无输出）")
-            + "。常见原因：①包里没有 .debug.DebugService（release 包，"
-              "需要 adb install -r -d 装 full 包）；"
-              "②用了 start-foreground-service（会 5 秒后崩）。")
-    r.ok("intent 已投给 atomicbrain DebugService")
+        raise UiError(card_inject.dispatch_error(out))
+    r.ok("intent 已被 TACS 接住")
 
     found, kw, box = card_inject.wait_card(
         dev, r, FLIGHT_INTENT_ID, keywords,
@@ -654,9 +651,9 @@ def run(dev: Device | None = None, emit=None, *,
         if not ok:
             raise UiError(
                 f"两条路都没在窗口内看到{shown_title}。"
-                "①直投也失败时先确认这台机器装的是 full 包"
-                "（adb shell dumpsys package com.transsion.atomicbrain | "
-                "grep -c debug.DebugService）；"
+                "①直投没被接住时看上面 inject 的返回值：新固件的 atomicbrain"
+                " 裁掉了 .debug.DebugService，直投改走 DemoHost（com.example.tpk.client）"
+                " 的 .RuleMockService，缺包会自动从共享盘装；"
                 "②真实链路还需要 fans 版 ROM（persist.sys.fans.support=1）。")
         shown = r.card_hint or "（自动识别确认）"
 

@@ -47,10 +47,13 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import re
+import subprocess
 import time
 
 from card_probe import find_widget, match_any
-from phone_ctl import KEY_HOME, Device, UiError
+from phone_ctl import KEY_HOME, Device, UiError, is_transport_down
 from scenario_birthday import Runner
 
 # ── 调试入口 ────────────────────────────────────────────────────────
@@ -62,6 +65,7 @@ INTENT_PICKUP = "transsion.intent.aitips.AITIPS_Express_Pickup"
 INTENT_OUTAGE = "transsion.intent.aitips.AITIPS_Power_outage"
 INTENT_TRAFFIC = "transsion.intent.aitips.AITIPS_Road_conditions"
 INTENT_FLIGHT = "transsion.intent.aitips.AITIPS_Flight_Reminder"
+INTENT_TRAIN = "transsion.intent.aitips.AITIPS_Train_Reminder"
 INTENT_TRAIN_CN = "transsion.intent.aitips.AITIPS_Train_Reminder_China"
 INTENT_TRANSFER_RIDE = "transsion.intent.aitips.AITIPS_Transfer_Ride"
 INTENT_AIRPORT_SECURITY = "transsion.intent.aitips.AITIPS_Airport_Security"
@@ -73,6 +77,7 @@ SERVICE_ID = {
     INTENT_OUTAGE: "64379",
     INTENT_TRAFFIC: "90819",
     INTENT_FLIGHT: "65376",
+    INTENT_TRAIN: "36092",
     INTENT_TRAIN_CN: "49171",
     INTENT_TRANSFER_RIDE: "40503",
     INTENT_AIRPORT_SECURITY: "01468",
@@ -88,6 +93,27 @@ PAGE_FLIGHT_NO_CHECKIN = "index_no_checkin.json"
 PAGE_TRAIN_GATE = "index_ticket_gate.json"           # 火车检票口（49171）
 PAGE_TRAIN_GATE_CHANGE = "index_ticket_gate_change.json"   # 火车检票口变更
 
+# 通用版火车 TPK（36092 · AITIPS_Train_Reminder）的六个页面。
+# 这个 TPK 有 9 个 page（另有 3 个 *_nodest 无到达站变体），
+# 前六个是实机上真的会出现的 UI 形态，见 scenario_train_variant.py。
+PAGE_TRAIN_V_INDEX = "index.json"                       # 竖排四段（首次展示）
+PAGE_TRAIN_V_2INFO = "index_2info.json"                 # 同版式，发车时间行改黑字
+PAGE_TRAIN_V_3WORD = "index_3word.json"                 # 三站名同行 + 「发车」灰字
+PAGE_TRAIN_V_DEPART_TIME = "index_depart_time.json"     # 发车时间紧跟出发站名下
+PAGE_TRAIN_V_SEAT = "index_seat.json"                   # 座位号大字
+PAGE_TRAIN_V_GATE = "index_ticket_gate.json"            # 检票口大字
+
+# 接驳建议 TPK（40503 · AITIPS_Transfer_Ride）的三套页面。
+# 真实链路由 TransferRideIntent.resolvePageId() 按「滴滴 / 支付宝装没装」挑：
+#   两个都装 → index.json；只装滴滴 → index_taxi_only.json（公交地铁那侧 gone）；
+#   只装支付宝 → index_transit_only.json（打车那侧 gone）；
+#   都没装 → resolvePageId 返回 null，getCardData 直接不出卡。
+# 直投可以指定 pageId，所以想看哪一页不必真去卸 App —— 但点按钮要真能跳，
+# 那个 App 必须真的装着（onClickTaxi 显式 componentName，onClickTransit 走 alipays://）。
+PAGE_TRANSFER_BOTH = "index.json"                       # 打车 + 公交地铁
+PAGE_TRANSFER_TAXI_ONLY = "index_taxi_only.json"        # 只有打车
+PAGE_TRANSFER_TRANSIT_ONLY = "index_transit_only.json"  # 只有公交地铁
+
 # 清掉这两个包的数据 = 清掉轮播里所有别的卡和曝光计时。
 # 只清 launcher 不够：卡片数据在 atomicbrain / atomiccore 里，
 # 而曝光计时存在 launcher 的 sp 里，两个都要清。
@@ -97,15 +123,87 @@ WIDGET_SETTLE_SEC = 2.5      # 回桌面后等小部件渲染出文字节点
 SWIPE_SETTLE_SEC = 1.8       # 每滑一次等它换一屏
 MAX_SWIPES = 8
 
+# ── 直投通道（两条，按设备实际注册了哪条自动挑）────────────────────
+#
+# 老固件的 atomicbrain 带 `.debug.DebugService`，把 MOCK_INTENT 直接喂给
+# IntentDispatcher。但 17.00.00.119 起的 release 包把这个 debug 入口裁掉了 ——
+# `dumpsys package com.transsion.atomicbrain` 的 Service Resolver Table 里
+# 根本没有它，`am start-service -n .../.debug.DebugService` 必然返回
+# `Error: Not found; no service started.`。这就是「直投失败」最常见的那条。
+#
+# 这类机器上唯一还在的 MOCK 入口是测试用的 DemoHost（com.example.tpk.client）
+# 里的 `.RuleMockService`，它注册的 action 是 core.intent.action.DISPATCH_EVENT
+# （不是 brain 那个）。载荷格式与 brain 那条完全一致 —— 同一套
+# MOCK_INTENT → RuleMockProvider.dispatchEvent → BrainEventManager → TACS ——
+# 所以只要把「组件 + action」换掉，其余命令一个字都不用改。
+CORE_DISPATCH_ACTION = 'core.intent.action.DISPATCH_EVENT'
+DEMO_HOST_PKG = 'com.example.tpk.client'
+DEMO_HOST_SERVICE = 'com.example.tpk.client/.RuleMockService'
+DEMO_HOST_ACTIVITY = 'com.example.tpk.client/.CloudActivity'
+# 预热用的界面。实测 :.MainActivity 能起（resolve-activity 也认它），
+# 起完 focus 立刻变成它，随后 start-service 就不再被后台限制拦。
+DEMO_HOST_MAIN = 'com.example.tpk.client/.MainActivity'
+
+# DemoHost 缺包时的安装源（网络共享盘，项目里其它 APK 也放这里）
+SHARE_APK_DIR = '\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk'
+DEMO_HOST_APK = SHARE_APK_DIR + '\\DemoHost-16.02.00.000-3cff59d-0721-release_signed.apk'
+# 实测大小（38959021 字节）只在安装失败时用于组织提示，不当安装门槛：
+# 共享盘上的包会被重新上传，拿固定字节数当白名单迟早会永远报「疑似没传完」。
+DEMO_HOST_APK_REF_SIZE = 38959021
+
+# INIT（让规则引擎重新走一遍初始化）在两条通道上**形态不同**，不能混用：
+#   · 老固件的 atomicbrain：INIT 是**广播** `brain.intent.action.INIT`，收件人
+#     写 .debug.DebugService；改用 start-service 发同一个 action 是 Not found。
+#   · DemoHost：INIT 是**服务 action** `core.intent.action.INIT`，RuleMockService
+#     收到后经 TAB.RuleMockProvider.call(method=init) 转进 atomicbrain 进程，
+#     logcat 能看到 `TAB.EurekaActionHandler: onAction:ACTION_INIT start/end`。
+# 发 INIT 一律走 init_rules()，别在场景里写死组件。
+BRAIN_INIT_ACTION = 'brain.intent.action.INIT'
+CORE_INIT_ACTION = 'core.intent.action.INIT'
+
 
 # ── 基础工具 ────────────────────────────────────────────────────────
 
+class _TransportError(UiError):
+    """adb 传输层失联 —— 设备**没答话**，而不是答了「没有这个东西」。
+
+    两者混为一谈是这套代码早先最贵的一个 bug：``pm path`` 因为 USB 抖了一下
+    返回空串，被读成「DemoHost 没装」，于是去共享盘重装一遍 39 MB 的包；
+    ``query-services`` 同理，被读成「这台机器没有直投通道」，于是**每一张卡**
+    同时报「找不到可用的直投通道」——看上去像卡片/TPK 坏了，其实是线抖了一下。
+    """
+
+
 def _run(dev: Device, cmd: str) -> str:
-    """跑一条 shell 命令，输出压成一行（判定用，不抛异常）。"""
+    """跑一条 shell 命令，输出压成一行（判定用，不抛异常）。
+
+    注意：异常也被翻成了字符串，调用方**无法**分辨「命令答了空」和「命令没跑成」。
+    凡是「结果会决定后续动作」的查询（查通道、查包是否安装）必须用
+    :func:`_run_checked`，不能用这个。
+    """
     try:
         return (dev.shell(cmd) or "").strip()
     except Exception as exc:  # noqa: BLE001
         return f"{type(exc).__name__}: {exc}"
+
+
+def _run_checked(dev: Device, cmd: str, *, what: str = "", tries: int = 3) -> str:
+    """跑一条查询命令；分不清「设备说没有」和「没问着设备」时**抛异常**，不猜。
+
+    ``Device.shell`` 内部已经对传输层错误等设备回来重试过 3 次，这里再兜一层
+    是针对「重试完仍失败」的情况：那说明线/端口真断了，此时**绝不能**把结果
+    当成「设备上没有这个东西」继续往下走。
+    """
+    out = ""
+    for attempt in range(max(1, int(tries))):
+        out = _run(dev, cmd)
+        if not is_transport_down(out):
+            return out
+        if attempt + 1 < tries:
+            time.sleep(0.8 + attempt)
+    raise _TransportError(
+        f"adb 与设备 {dev.serial} 失联，读不到{what or cmd!r}（重试 {tries} 次）："
+        f"{out.strip()[:200]}")
 
 
 def device_lang(dev: Device) -> str:
@@ -130,8 +228,27 @@ def dispatch_ok(out: str) -> bool:
     ``Error: Not found; no service started.``，权限问题报 ``SecurityException``。
     """
     bad = ("Not found" in out or "no service started" in out
-           or "Error:" in out or "Exception" in out)
+           or "Error:" in out or "Exception" in out
+           or "No service found" in out or "does not exist" in out)
     return not bad
+
+
+def dispatch_error(out: str, title: str = "") -> str:
+    """把一条失败的 am 输出翻成看得懂的中文报错（各 scenario 共用一份文案）。
+
+    直投失败的排查顺序和代码里早先写的那两句「常见原因」**已经不是一回事**了：
+    真正常见的是「宿主没有 MOCK 入口」，而不是「装错了包」或「用错了命令」。
+    这里先跑一次通道探测，把**实际查到的东西**写进报错，省得下次还得登机 adb 猜。
+    """
+    head = f"直投{title}失败：" if title else "直投失败："
+    return (head + (out or "（无输出）")
+            + "。排查顺序：①宿主有没有 MOCK 入口 —— 新固件的 atomicbrain 裁掉了"
+              " .debug.DebugService，得靠 DemoHost（com.example.tpk.client）的"
+              " .RuleMockService，缺包时本程序会自动从共享盘装；"
+              "②确认设备上装了 DemoHost 16.02（"
+              f"{DEMO_HOST_APK}）；"
+              "③am 的 start-service 输出里若带 'app is in background uid'，"
+              "是刚 pm clear 完的瞬时状态，重试即可。")
 
 
 # ── 载荷与直投 ──────────────────────────────────────────────────────
@@ -162,7 +279,8 @@ def device_epoch_ms(dev: Device) -> int:
 
 
 def build_payload(intent_id: str, data: dict, ts: int | None = None,
-                  page_id: str | None = None) -> str:
+                  page_id: str | None = None,
+                  actions: dict | None = None) -> str:
     """拼一条 TACS 认的 intent JSON（紧凑、UTF-8、不转义中文）。
 
     ``businessData.data`` 里必须同时有 ``intentID`` 和渲染字段 —— 只有
@@ -182,6 +300,11 @@ def build_payload(intent_id: str, data: dict, ts: int | None = None,
         "serviceInstanceId": intent_id,
         "businessData": {"data": {"intentID": intent_id, **data}},
     }
+    if actions:
+        # 真实 brain 链路的 businessData 里带 actions（cardClick 指向实际包的
+        # launcher Activity），mock 直投不带时点击会回落到 TPK 里写死的
+        # com.afmobi.boomplayer。要保住「点卡跳目标 App」就得显式给。
+        payload["businessData"]["actions"] = actions
     if page_id:
         payload["cardData"] = {"pageId": page_id, "updateTime": stamp}
     payload["dataVersion"] = 1
@@ -192,8 +315,9 @@ def build_payload(intent_id: str, data: dict, ts: int | None = None,
 def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
            tag: str = "card", ts: int | None = None,
            page_id: str | None = None,
+           actions: dict | None = None,
            tries: int = 4) -> str:
-    """把一张卡直投给 atomicbrain 的 DebugService（主路）。
+    """把一张卡直投进 TACS（主路）。
 
     参数
     ----
@@ -207,6 +331,9 @@ def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
     page_id   : 切 TPK 页面（见 :func:`build_payload`）。``None`` = 默认首页，
                 比如火车检票口变体要传 ``"index_ticket_gate_change.json"``、
                 航班延误要传 ``"index_depart_delay.json"``。
+    actions   : 点击动作覆盖，如 ``{"cardClick": {"type": "activity",
+                "packageName": "com.netease.cloudmusic", "action": "MAIN",
+                "category": "LAUNCHER"}}``。不传时点击回落到 TPK 默认。
     tries     : 重试次数（见下面的「刚 pm clear 完的坑」）
 
     返回 am 的原始输出，调用方用 :func:`dispatch_ok` 判成败。
@@ -217,15 +344,21 @@ def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
     （早先还见过 ``Error: app is in background uid null``）。实测等 2 秒就恢复，
     但 ``pm clear launcher3`` + ``pm clear atomicbrain`` 连着跑时窗口会飘，
     所以这里做「失败就等一下重试」，并在连续失败时用 monkey 把包唤醒一次。
+
+    **走哪条通道是自动挑的**（见 :func:`resolve_channel`）：新固件的
+    atomicbrain 裁掉了 `.debug.DebugService`，这时改用 DemoHost 的
+    `.RuleMockService`，两者命令只差组件名与 action，载荷完全一样。
+    DemoHost 没装时会先从共享盘装一次，所以这里不再硬编码 BRAIN_COMPONENT。
     """
     if ts is None:
         ts = device_epoch_ms(dev)
-    raw = build_payload(intent_id, data, ts, page_id).encode("utf-8")
+    component, action = resolve_channel(dev, r)
+    raw = build_payload(intent_id, data, ts, page_id, actions).encode("utf-8")
     b64 = base64.b64encode(raw).decode("ascii")
     rid = f"{tag}{int(time.time() * 1000) % 10 ** 7}"
     cmd = (
-        f"am start-service --user 0 -n {BRAIN_COMPONENT} "
-        f"-a {DISPATCH_ACTION} "
+        f"am start-service --user 0 -n {component} "
+        f"-a {action} "
         "--es action_type mock_json --es data_type MOCK_INTENT "
         f"--es request_id {rid} "
         f"--es json_data {b64} --ez json_b64 true"
@@ -243,14 +376,286 @@ def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
                   "等 2 秒重试 —— 多半是刚 pm clear 完的 transient 状态")
         time.sleep(2.0 + attempt)
         if attempt >= 1:
-            # 两次都失败就把包唤醒一下（monkey 只发一个 LAUNCHER 事件，
-            # 不弹界面也能让 uid 记录回到前台状态）
-            _run(dev, "monkey -p com.transsion.atomicbrain "
+            # 两次都失败就把宿主包唤醒一下（monkey 只发一个 LAUNCHER 事件，
+            # 不弹界面也能让 uid 记录回到前台状态）。唤醒的是通道所属的包：
+            # 走 DemoHost 时唤醒 atomicbrain 没用，得把 DemoHost 拉起来。
+            host = component.split("/", 1)[0]
+            _run(dev, f"monkey -p {host} "
                       "-c android.intent.category.LAUNCHER 1")
             time.sleep(1.5)
             _run(dev, f"input keyevent {KEY_HOME}")
             time.sleep(1.0)
+    if is_transport_down(out):
+        # 四次都没问着设备：别把这个问题报成「卡片投不进去」。
+        raise _TransportError(
+            f"直投 {intent_id} 时 adb 与设备 {dev.serial} 失联（试了 {tries} 次）："
+            f"{out.strip()[:200]}")
     return out
+
+
+# ── 直投通道解析与装包 ──────────────────────────────────────────────
+
+# am 认的 `pkg/.Cls` 形态（DemoHost / launcher 这类都是这种）
+_COMPONENT_RE = r'([A-Za-z0-9_.]+/[\w.$]+)'
+
+
+def _adb(dev: Device, *args: str) -> tuple[int, str]:
+    """在**本机**跑 adb（装包要传文件，走不了 deviceside 的 shell）。
+
+    adb 可执行文件优先走 runtime_paths.find_adb()，找不到才退回裸 'adb'；
+    不能硬编码，打包后的 exe 里 adb 是跟着程序一起分发的。
+    """
+    exe = 'adb'
+    try:
+        import runtime_paths
+        found = runtime_paths.find_adb()
+        if found:
+            exe = found
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        p = subprocess.run(
+            [exe, '-s', dev.serial, *args],
+            capture_output=True, text=True, encoding='utf-8',
+            errors='replace', timeout=900)
+        return p.returncode, (p.stdout or '') + (p.stderr or '')
+    except Exception as exc:  # noqa: BLE001
+        return 1, f'{type(exc).__name__}: {exc}'
+
+
+def _pkg_installed(dev: Device, package: str) -> bool:
+    """这个包装没装。
+
+    ``pm path`` 对「没装」的回应是**空串**，对「命令没跑成」也是空串 ——
+    所以这里必须走 :func:`_run_checked`：拿不准就抛，绝不能把一次 adb 抖动
+    读成「没装」，否则 :func:`ensure_demo_host` 会去共享盘白装一遍 39 MB 的包。
+    """
+    out = _run_checked(dev, f'pm path {package}',
+                       what=f'{package} 是否已安装')
+    return 'package:' in out
+
+
+def _query_component(dev: Device, action: str) -> str | None:
+    """问系统「这个 action 现在由哪个服务接管」，没有就返回 None。
+
+    用 `cmd package query-services` 而不是 dumpsys：dumpsys 的输出格式
+    各版本差异大，query-services 只回"有没有 + 组件名"，解析稳定。
+    注意 XOS 17 的输出是多行分块的，组件名独占一行::
+
+        1 services found:
+          Service #0:
+            priority=0 preferredOrder=0 match=0x108000 ...
+            com.example.tpk.client/.RuleMockService
+
+    所以不能用「整行就是组件名」的 fullmatch，得在全文里找那个 `pkg/Cls`。
+    传输层出错时抛 :class:`_TransportError`，**不返回 None** —— 返回 None 等于
+    对外宣称「这台机器没有这条通道」，会把一次 USB 抖动升级成「所有卡片都直投失败」。
+    """
+    out = _run_checked(dev, f'cmd package query-services --brief -a {action}',
+                       what=f'直投通道 {action} 的注册情况')
+    if not out or 'No services found' in out:
+        return None
+    m = re.search(r'^\s*' + _COMPONENT_RE + r'\s*$', out, re.MULTILINE)
+    if m:
+        return m.group(1)
+    m = re.search(_COMPONENT_RE, out)
+    return m.group(1) if m else None
+
+
+def _zip_broken(path: str) -> str | None:
+    """装之前先看一眼共享上的包是不是没传完 / 被改名的 XAPK。
+
+    不比对字节数：共享盘上的包会被重新上传，拿固定大小当白名单，
+    遇到一次重新上传就永远报「疑似没传完」，反而挡死安装。
+    """
+    import zipfile
+    try:
+        size = os.path.getsize(path)
+    except OSError as exc:
+        return f'读不到共享文件：{exc}'
+
+    def _issue(what: str) -> str:
+        return f'{what}（文件大小 {size} 字节）'
+
+    try:
+        with zipfile.ZipFile(path) as zf:
+            bad = zf.testzip()
+            if bad:
+                return _issue(f'压缩包内部条目 {bad} 已损坏')
+            names = set(zf.namelist())
+            if 'AndroidManifest.xml' not in names and 'manifest.json' not in names:
+                return _issue('压缩包里既没有 AndroidManifest.xml 也没有 manifest.json，'
+                              '不像正常的 APK/XAPK')
+    except zipfile.BadZipFile:
+        return _issue('不是完整的 zip 包（缺少中央目录/EOCD，典型是上传过程中被截断）')
+    except Exception as exc:  # noqa: BLE001
+        return f'预检失败：{type(exc).__name__}: {exc}'
+    return None
+
+
+def ensure_demo_host(dev: Device, r: Runner | None = None) -> None:
+    """确保 DemoHost（com.example.tpk.client）在位 —— 没有就从共享盘装。
+
+    为什么要它：17.00.00.119 之后的 release 包把 atomicbrain 的
+    `.debug.DebugService` 裁掉了，直投唯一还能走的入口就是 DemoHost 里的
+    `.RuleMockService`。机器上没装 DemoHost 时直投只会报
+    "Not found; no service started"，看上去像卡片/TPK 的毛病，其实是缺包。
+
+    已装就直接返回（**不比 versionCode**：历史教训是拿某个 build 号当门槛，
+    结果每台机器都判成「需要重装」，白装一遍还慢几十秒）。
+    """
+    if _pkg_installed(dev, DEMO_HOST_PKG):
+        return
+    log = (r.log if r is not None else (lambda *_a, **_k: None))
+    log(f'设备上没有 {DEMO_HOST_PKG}（DemoHost），从共享盘装：{DEMO_HOST_APK}')
+    problem = _zip_broken(DEMO_HOST_APK)
+    if problem:
+        raise UiError(
+            f'需要 DemoHost 才能直投，但共享盘上的安装包不能用：{problem}。'
+            f'请先把 DemoHost 16.02 传到 {SHARE_APK_DIR} 再重跑。')
+    rc, out = _adb(dev, 'install', '-r', '-t', '-d', DEMO_HOST_APK)
+    if not _pkg_installed(dev, DEMO_HOST_PKG):
+        raise UiError(
+            f'从共享盘安装 DemoHost 失败（adb 退出码 {rc}）：{out.strip()[:400]}；'
+            f'安装源 {DEMO_HOST_APK}（正常约 {DEMO_HOST_APK_REF_SIZE} 字节）。')
+    log(f'DemoHost 已装好（{DEMO_HOST_PKG}）')
+
+
+# 预热过 DemoHost 的 serial（进程已经在跑，不用每张卡都再拉一次界面）。
+_demo_host_warm: set[str] = set()
+
+
+def _pidof(dev: Device, pkg: str) -> str:
+    """进程在用就返回 pid，否则空串。走 _run：查不到等价于「没在跑」。"""
+    out = _run(dev, f"pidof {pkg}")
+    return out if out.isdigit() else ""
+
+
+def warm_demo_host(dev: Device, r: Runner | None = None) -> None:
+    """把 DemoHost 拉到前台，让后续 am start-service 不被后台限制拦。
+
+    为什么需要：DemoHost 的 targetSdkVersion=35，设备是 Android 14+，
+    am start-service 从 shell(uid 2000) 拉起一个**进程已经退到后台**的服务
+    会被系统直接拒（logcat 原文）：
+
+        W/ActivityManager: Background start not allowed: service Intent
+          { act=core.intent.action.INIT xflg=0x4
+            cmp=com.example.tpk.client/.RuleMockService } ... startFg?=false
+        am: Error: app is in background uid UidRecord{... procs:0 ...}
+
+    Shell 是 uid 2000 但没有 SYSTEM_UID，deviceidle 白名单 / standby bucket /
+    appops 都救不回来；唯一每次稳定有效的是**先让它自己在前台跑起来**：
+    am force-stop 清掉残留的 "Application Error" 弹框 → am start 界面 →
+    这时进程是 foreground，紧接着的 start-service 就放行。进程已经在跑时
+    直接跳过，免得每张卡都闪一次界面。
+    """
+    log = (r.log if r is not None else (lambda *_a, **_k: None))
+    if _pidof(dev, DEMO_HOST_PKG):
+        _demo_host_warm.add(dev.serial)
+        return
+    _demo_host_warm.discard(dev.serial)
+    log('DemoHost 进程没在跑，先拉到前台预热一次（Android 14+ 的后台启动限制）')
+    _run(dev, f'am force-stop {DEMO_HOST_PKG}')
+    time.sleep(0.8)
+    _run(dev, f'am start -n {DEMO_HOST_MAIN}')
+    time.sleep(2.2)
+    _run(dev, f'input keyevent {KEY_HOME}')
+    time.sleep(1.0)
+    _demo_host_warm.add(dev.serial)
+
+
+def resolve_channel(dev: Device, r: Runner | None = None) -> tuple[str, str]:
+    """挑一条真的能用的直投通道，返回 ``(组件, action)``。
+
+    顺序与理由：
+
+    1. atomicbrain 的 ``.debug.DebugService`` —— 最正统，载荷直达
+       IntentDispatcher，不经过 Provider 层。存在就用它。
+    2. DemoHost 的 ``.RuleMockService`` —— release 包的唯一出口。
+       缺失时**自动从共享盘装**，装完再查一次。
+    3. 都没有才报错，文案里带上「查过的两个 action」，省得下次再猜。
+
+    传输层失联（USB 抖动 / adb server 重启）会抛 :class:`_TransportError`，
+    **不会**走上面第 3 步报「找不到通道」—— 那两者对用户是完全不同的两件事。
+    """
+    log = (r.log if r is not None else (lambda *_a, **_k: None))
+
+    comp = _query_component(dev, DISPATCH_ACTION)
+    if comp == BRAIN_COMPONENT or (comp and comp.startswith('com.transsion.atomicbrain/')):
+        return comp, DISPATCH_ACTION
+
+    ensure_demo_host(dev, r)
+    comp = _query_component(dev, CORE_DISPATCH_ACTION)
+    if comp:
+        log(f'atomicbrain 没有 .debug.DebugService，直投改走 DemoHost：{comp}')
+        # 走 DemoHost 就必须先把它预热到前台，否则 Android 14+ 会拒
+        # start-service（见 warm_demo_host 的注释）。放在这里而不是
+        # dispatch_command 里，是因为所有场景都从 resolve_channel 拿通道。
+        warm_demo_host(dev, r)
+        return comp, CORE_DISPATCH_ACTION
+
+    raise UiError(
+        '找不到可用的直投通道：'
+        f'① {DISPATCH_ACTION} → {comp or "无服务"}；'
+        f'② {CORE_DISPATCH_ACTION} → 无服务。'
+        f'② 需要有 {DEMO_HOST_PKG}（DemoHost 16.02），可从 {DEMO_HOST_APK} 安装；'
+        '也检查一下 USB 线 / adb 有没有在抖（通道查询本身会抛异常，不会静默返回无服务）。')
+
+
+def dispatch_command(dev: Device, extras: list[str],
+                     r: Runner | None = None) -> tuple[str, str]:
+    """拼一条「往当前直投通道发任意 extras」的 am 命令并执行。
+
+    返回 ``(am 输出, 用到的组件)``。组件由 :func:`resolve_channel` 运行时挑，
+    所以调用方**不要**再写死 ``.debug.DebugService`` —— 17.00.00.119 起的
+    release 包把它裁掉了，写死的命令必然回 `Error: Not found; no service`
+    ``started.``（实测，正是「行李转盘直投失败」那条报错的来源）。
+
+    只用 ``am start-service``：宿主没有调 ``startForeground()``，用
+    ``start-foreground-service`` 会在 5 秒后抛
+    ``ForegroundServiceDidNotStartInTimeException`` 弹框抢焦点。
+    """
+    component, action = resolve_channel(dev, r)
+    cmd = (f'am start-service --user 0 -n {component} -a {action} '
+           + " ".join(extras))
+    out = _run(dev, cmd)
+    if is_transport_down(out):
+        raise _TransportError(
+            f"发直投事件时 adb 与设备 {dev.serial} 失联：{out.strip()[:200]}")
+    return out, component
+
+
+def init_rules(dev: Device, r: Runner | None = None) -> str:
+    """让 atomicbrain 的规则引擎重新初始化一次（各场景重启 brain 用）。
+
+    两条通道的 INIT **形态不同**，这里按设备实际情况挑：
+
+    1. 老固件 atomicbrain 有 ``.debug.DebugService`` → 发广播
+       ``brain.intent.action.INIT``（这条通道从没注册过 INIT 服务，
+       用 start-service 会 Not found）。
+    2. DemoHost 的 ``.RuleMockService`` → ``am start-service -a
+       core.intent.action.INIT``，宿主会转进 atomicbrain 进程。
+    3. 两条都没有 → 返回空串，由调用方自己兜底拉起进程（PushActivity 等）。
+
+    返回 am 的原始输出（没通道时是空串），调用方用
+    :func:`dispatch_ok` 判成败即可。
+    """
+    log = (r.log if r is not None else (lambda *_a, **_k: None))
+
+    comp = _query_component(dev, DISPATCH_ACTION)
+    if comp == BRAIN_COMPONENT or (comp and comp.startswith('com.transsion.atomicbrain/')):
+        return _run(dev, f'am broadcast -a {BRAIN_INIT_ACTION} -n {comp}')
+
+    ensure_demo_host(dev, r)
+    comp = _query_component(dev, CORE_INIT_ACTION)
+    if comp:
+        warm_demo_host(dev, r)
+        log(f'INIT 走 DemoHost 的 {comp}（{CORE_INIT_ACTION}）')
+        return _run(dev, f'am start-service --user 0 -n {comp} -a {CORE_INIT_ACTION}')
+
+    log('这台机器两条 MOCK 通道都没注册 INIT（atomicbrain 没有 .debug.DebugService，'
+        f'也没装 {DEMO_HOST_PKG}），跳过 INIT')
+    return ''
 
 
 def tacs_tail(dev: Device, intent_id: str, lines: int = 3) -> str:

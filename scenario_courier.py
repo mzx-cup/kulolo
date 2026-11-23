@@ -41,14 +41,18 @@ Kilimall 验证码正文，让 atomicbrain 的感知器抽出 pickup_code。实�
 -----------------------------------------------------------
 ::
 
-    am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
-      -a brain.intent.action.DISPATCH_EVENT \
+    am start-service --user 0 -n <resolve_channel 返回的组件> \
+      -a <resolve_channel 返回的 action> \
       --es action_type mock_json --es data_type MOCK_INTENT \
       --es request_id <任意> --es json_data <BASE64> --ez json_b64 true
 
+（老固件是 atomicbrain 的 ``.debug.DebugService`` + ``brain.intent.action.DISPATCH_EVENT``，
+17.00.00.119 起裁掉了它，改走 DemoHost 的 ``.RuleMockService`` +
+``core.intent.action.DISPATCH_EVENT``；载荷完全一样，由 ``card_inject.resolve_channel`` 挑。）
+
 四个必踩的坑：
 
-1. **必须 ``am start-service``**，不能 ``start-foreground-service``。DebugService
+1. **必须 ``am start-service``**，不能 ``start-foreground-service``。宿主服务
    不调 ``startForeground()``，用 foreground 会在 5 秒后抛
    ``ForegroundServiceDidNotStartInTimeException`` 并弹「Application Error」抢焦点。
 2. **JSON 必须 base64**。``--es json_data '{"k":"v"}'`` 经过 PowerShell → adb →
@@ -103,12 +107,11 @@ Kilimall 验证码正文，让 atomicbrain 的感知器抽出 pickup_code。实�
 """
 from __future__ import annotations
 
-import base64
 import datetime as dt
-import json
 import re
 import time
 
+import card_inject
 import card_probe
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
@@ -128,8 +131,9 @@ SMS_PROVIDER = "content://sms"
 SHELL_PKG = "com.android.shell"
 
 # ── mock 直投（主路）──
-BRAIN_COMPONENT = "com.transsion.atomicbrain/.debug.DebugService"
-DISPATCH_ACTION = "brain.intent.action.DISPATCH_EVENT"
+# 宿主组件和 action 不在本模块写死：新固件的 atomicbrain 裁掉了
+# .debug.DebugService，实际入口可能是 DemoHost 的 .RuleMockService。
+# 由 card_inject.resolve_channel 运行时挑（缺 DemoHost 会自动装）。
 PICKUP_INTENT_ID = "transsion.intent.aitips.AITIPS_Express_Pickup"
 
 # 卡片四段文案，按系统语言给。顺序：大字 / 标题 / 小字 / 按钮。
@@ -225,63 +229,27 @@ def card_texts(lang: str) -> tuple[str, str, str, str]:
 
 # ── 主路：mock 直投 ──────────────────────────────────────────────
 
-def _pickup_json(code: str, sub: str, secondary: str, button: str,
-                 ts: int | None = None) -> str:
-    """拼一条 TACS 认的 intent JSON。
-
-    ``businessData.data`` 里除了 ``intentID`` 必须**同时**放渲染字段：
-    放顶层 ``cardData`` 无效，卡片会退回 TPK 默认占位（A1-2345 / Delivery Notice）。
-    """
-    stamp = int(ts if ts is not None else time.time() * 1000)
-    payload = {
-        "intentId": PICKUP_INTENT_ID,
-        "intentTimestamp": stamp,
-        "code": 0,
-        "serviceInstanceId": PICKUP_INTENT_ID,
-        "businessData": {
-            "data": {
-                "intentID": PICKUP_INTENT_ID,
-                "suggestion_title": code,
-                "suggestion_subTitle": sub,
-                "suggestion_secondary_subTitle": secondary,
-                "image_suggestion_icon": button,
-            }
-        },
-        "dataVersion": 1,
-        "intentParams": {},
-    }
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+# 载荷统一由 card_inject.build_payload 拼：``businessData.data`` 里必须同时有
+# ``intentID`` 和渲染字段，放顶层 ``cardData`` 无效，卡片会退回 TPK
+# 默认占位（A1-2345 / Delivery Notice）。这里只留快递卡自己的字段名。
 
 
 def inject_card(dev: Device, r: Runner, *, code: str, sub: str,
                 secondary: str, button: str) -> str:
-    """把快递卡直投给 atomicbrain 的 DebugService（主路）。
+    """把快递卡直投进 TACS（主路）。
 
-    返回 am 的原始输出，调用方自己判 ``Error`` 关键字。命令里所有值都走了
-    base64，所以正文里的引号 / 中文 / 阿语都不会被三层 shell 解析吃掉。
+    返回 am 的原始输出，调用方用 ``card_inject.dispatch_ok`` 判成败。
+    通道 / 载荷组装都交给 ``card_inject.inject``：那边会把所有值走 base64，
+    正文里的引号 / 中文 / 阿语不会被三层 shell 解析吃掉。
     """
-    raw = _pickup_json(code, sub, secondary, button).encode("utf-8")
-    b64 = base64.b64encode(raw).decode("ascii")
-    rid = f"courier{int(time.time())}"
-    cmd = (
-        f"am start-service --user 0 -n {BRAIN_COMPONENT} "
-        f'-a {DISPATCH_ACTION} '
-        "--es action_type mock_json --es data_type MOCK_INTENT "
-        f"--es request_id {rid} "
-        f"--es json_data {b64} --ez json_b64 true"
-    )
-    return _run(dev, cmd)
-
-
-def _dispatch_ok(out: str) -> bool:
-    """这条 start-service 有没有真的被接收。
-
-    正常输出是 ``Starting service: Intent {...}``；没有该组件时报
-    ``Error: Not found; no service started.``，权限问题报 ``SecurityException``。
-    """
-    bad = ("Not found" in out or "no service started" in out
-           or "Error:" in out or "Exception" in out)
-    return not bad
+    data = {
+        "intentID": PICKUP_INTENT_ID,
+        "suggestion_title": code,
+        "suggestion_subTitle": sub,
+        "suggestion_secondary_subTitle": secondary,
+        "image_suggestion_icon": button,
+    }
+    return card_inject.inject(dev, r, PICKUP_INTENT_ID, data, tag="courier")
 
 
 def _tacs_seen(dev: Device, since_clear: bool = True) -> str:
@@ -621,9 +589,9 @@ def run(dev: Device | None = None, emit=None, *,
         out = inject_card(dev, r, code=title, sub=head,
                           secondary=secondary, button=button)
         result["dispatch"] = out[:200]
-        if not _dispatch_ok(out):
-            raise UiError(f"mock 直投没被接收：{out[:300]}")
-        r.ok("intent 已投给 atomicbrain DebugService")
+        if not card_inject.dispatch_ok(out):
+            raise UiError(card_inject.dispatch_error(out, "快递服务卡片"))
+        r.ok("intent 已被 TACS 接住")
         hit = _watch_card(dev, r, max(wait_sec, MOCK_WATCH_SEC))
         if hit:
             r.pre_hit = hit
@@ -679,14 +647,14 @@ def run(dev: Device | None = None, emit=None, *,
 
     # ⑦ 没出卡就 mock 直投兜底（主路）
     if not hit and mode in ("auto", "sms"):
-        r.step("插短信没出卡，改走 mock 直投（直投给 atomicbrain DebugService）")
+        r.step("插短信没出卡，改走 mock 直投（MockIntentEvent → TACS）")
         out = inject_card(dev, r, code=title, sub=head,
                           secondary=secondary, button=button)
         result["dispatch"] = out[:200]
-        if not _dispatch_ok(out):
-            r.log(f"mock 直投也没被接收：{out[:200]}")
+        if not card_inject.dispatch_ok(out):
+            r.log("mock 直投也没被接收：" + card_inject.dispatch_error(out))
         else:
-            r.ok("intent 已投给 atomicbrain DebugService")
+            r.ok("intent 已被 TACS 接住")
             time.sleep(1.0)
             tail = _tacs_seen(dev)
             if tail:
@@ -702,8 +670,9 @@ def run(dev: Device | None = None, emit=None, *,
         r.shot("快递服务卡片")
     else:
         r.log("两条路都没在窗口内认出卡片。可点重试再跑一次；"
-              "若这台机器连 DebugService 都没有（非 Transsion 固件），"
-              "这张卡在本机无法触发。")
+              "若这台机器既没有 atomicbrain 的 .debug.DebugService、也没装"
+              " DemoHost（com.example.tpk.client），直投就无处可发，"
+              "这张卡只能靠短信真实链路。")
         r.ok("窗口结束，转由统一确认流程再看一次")
 
     r.step("确认快递服务卡片是否出现")
