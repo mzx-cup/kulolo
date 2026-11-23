@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { estimateRunSeconds, shortSerial } from "@/lib/format";
+import { deviceDisplayName, estimateRunSeconds, shortSerial } from "@/lib/format";
 import { state } from "@/stores/core";
 import type { DeviceCaps, DeviceEntry, RunSnapshot, StatusResponse } from "@/types/api";
 import { toast } from "@/actions/toast";
@@ -82,8 +82,10 @@ export function onlineDevices(): DeviceEntry[] {
 /** 设备显示名：优先机型，退化到串号尾段。 */
 export function labelOf(serial: string): string {
   const d = state.devices.find((x) => x.serial === serial);
-  if (d && (d.model || "").trim()) return (d.model || "").trim();
-  return shortSerial(serial);
+  if (!d) return shortSerial(serial);
+  /* 与顶栏胶囊同一套算法：label（后端算的唯一名）→ 机型名 → 串号尾段。
+     同机型多台时一定带串号尾段，两行浮层/两个胶囊不会长得一模一样。 */
+  return deviceDisplayName(d.label, d.model, d.serial, state.devices);
 }
 
 /** 是不是「要一起跑」的那批之一。 */
@@ -274,10 +276,13 @@ export function multiRows(): MultiRow[] {
             : "待机",
     });
   }
-  // 正在跑的排前面，其余按机型名排，避免每次轮询顺序跳来跳去
+  // 正在跑的排前面，其余按机型名排，避免每次轮询顺序跳来跳去。
+  // 同机型两台时 label 可能相同（老后端）或前缀相同，用 serial 兜底定序，
+  // 否则两次轮询之间两行会互换位置，看着像在跳。
   rows.sort((a, b) => {
     if (a.running !== b.running) return a.running ? -1 : 1;
-    return a.label.localeCompare(b.label, "zh");
+    const byLabel = a.label.localeCompare(b.label, "zh");
+    return byLabel !== 0 ? byLabel : a.serial.localeCompare(b.serial);
   });
   return rows;
 }

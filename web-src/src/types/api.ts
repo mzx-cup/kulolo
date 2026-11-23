@@ -219,8 +219,12 @@ export interface EventsResponse {
 export interface DeviceEntry {
   serial: string;
   state: string;
-  /** 机型名（如 Infinix X6765），界面上优先展示它而不是串号 */
+  /** 机型名（如 Infinix X6765），界面上优先展示它而不是串号。
+   *  后端已排除 ro.product.model 这类占位名（传音机上它是 XYZ）。 */
   model?: string;
+  /** 界面直接用的唯一设备名。同机型插两台时会带上串号尾段
+   *  （Infinix X6765 · 4405 / Infinix X6765 · 1993），避免两行长得一样。 */
+  label?: string;
 }
 
 /** 已采集到的一张卡片实拍图（卡片库里按场景 id 存的那张）。
@@ -302,7 +306,10 @@ export interface StatusResponse {
   /** 找到的 scrcpy.exe 路径；空表示没找到，前端据此禁用按钮 */
   scrcpy?: string;
   serial?: string;
+  /** 正在看的那台的机型显示名（后端给的是多属性拼出来的可读名，不是 XYZ） */
   model?: string;
+  /** 正在看的那台的唯一设备名（同机型多台时带串号尾段） */
+  label?: string;
   width?: number;
   height?: number;
   keyguard?: boolean;

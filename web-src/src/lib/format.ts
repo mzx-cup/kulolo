@@ -11,6 +11,28 @@ export function nowText(): string {
 /** 设备序列号太长，只留后 8 位 */
 export const shortSerial = (s: string): string => (s.length > 12 ? "…" + s.slice(-8) : s);
 
+
+/** 设备显示名的统一算法（顶栏胶囊、设备胶囊、多机浮层共用）。
+ *
+ *  label 是后端算好的唯一名：它已排除 ro.product.model 这类占位名（传音机上
+ *  是 XYZ），同机型多台时自带串号尾段。老后端不给 label 时按同一套规则在本地
+ *  兜一层 —— 否则同一个型号插两台，两个胶囊/两行浮层长得一模一样，看着像
+ *  「设备识别不到」。 */
+export function deviceDisplayName(
+  label: string | undefined,
+  model: string | undefined,
+  serial: string | undefined,
+  siblings?: { serial: string; model?: string }[],
+): string {
+  const explicit = (label || "").trim();
+  if (explicit) return explicit;
+  const name = (model || "").trim();
+  if (!name) return serial ? shortSerial(serial) : "Android";
+  if (!serial) return name;
+  const dup = (siblings || []).some((x) => x.serial !== serial && (x.model || "").trim() === name);
+  return dup ? name + " · " + serial.slice(-4) : name;
+}
+
 export const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** 进度条按「已用时间 / 预估总时长」平滑推进；长等待（warmup / wait_sec）

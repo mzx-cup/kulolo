@@ -1831,6 +1831,9 @@ _emit_lock = threading.Lock()   # 事件写入专用锁：识别循环里频繁 
 EVENT_LIMIT = 4000   # 每台设备最多留这么多条事件，跑久了自动滚掉最老的
 
 _selected: str | None = None   # 前端「正在查看」的串号；失效后自动回落
+# 上一次「看到过任何设备」的时刻：用来识别「设备刚还在、这一瞬列表空了」的
+# transport 重注册窗口（插第二台时必然发生），见 _status 里的补采逻辑。
+_last_devs_seen: float = 0.0
 _model_cache: dict[str, str] = {}   # serial -> ro.product.model，读过就记住
 # 下面四个都是 serial -> (时间戳, 结果)：多台设备各测各的，不能共用一份。
 _country_cache: dict[str, tuple[float, dict]] = {}      # 国家检测，10 秒缓存
@@ -1840,6 +1843,11 @@ _model_info_cache: dict[str, tuple[float, dict]] = {}   # 型号检测，30 秒�
 _caps_cache: dict[str, tuple[float, dict]] = {}         # 能力快照（给前端置灰用），60 秒
 _caps_warming: set[str] = set()
 _CAPS_TTL = 60.0
+
+# /api/status 里每条 adb 探针的超时（秒）。状态轮询 3~5 秒一次，插两台时只要有一台
+# transport 半死（拔线瞬间、授权弹窗挂着），默认 600 秒 socket 超时会让整页卡在
+# 「正在重新检测设备…」。给个短超时，到点当「未知」返回，页面照常渲染。
+_STATUS_PROBE_TIMEOUT = 3.0
 
 
 class Session:
@@ -2089,6 +2097,26 @@ def _find_scrcpy() -> str | None:
     return _scrcpy  # type: ignore[return-value]
 
 
+def _probe_shell(dev, cmd: str, timeout: float = 8.0) -> str:
+    """状态接口用的探针命令：优先走带超时、不重试的通道，返回去空白的字符串。
+
+    为什么需要它：`Device.shell()` 走 `_call()`，遇到传输层抖动会重试三次、每次
+    还等 `_wait_transport(20s)`；底层 socket 超时又是 adbutils 的默认 600 秒。
+    状态轮询每 3~5 秒就要问一遍国家/root/FANS，插两台时只要有一台的 transport
+    半死（拔线瞬间、授权弹窗挂在那儿），页面就会一直停在「正在重新检测设备…」。
+    `Device.shell_timeout()` 不重试、超时返回 None，正是为这种探针场景准备的。
+
+    拿不到就返回空串：三个调用方的判据都是「空 = 未知」，未知不拦用户。
+    """
+    fn = getattr(dev, "shell_timeout", None)
+    if fn is not None:
+        try:
+            return (fn(cmd, timeout=timeout) or "").strip()
+        except Exception:  # noqa: BLE001 —— 非超时的异常也当成「没读到」
+            return ""
+    return (dev.shell(cmd) or "").strip()
+
+
 def _device_country(dev) -> dict:
     """读设备 OOBE 国家，判断是否为中国 / 孟加拉。结果给前端做「一键运行」置灰依据。
 
@@ -2115,12 +2143,12 @@ def _device_country(dev) -> dict:
         return hit[1]
     out = {"country": "", "is_cn": None, "is_bd": None, "source": ""}
     try:
-        raw = (dev.shell("getprop persist.tr_oobe.country") or "").strip()
+        raw = _probe_shell(dev, "getprop persist.tr_oobe.country")
         if raw:
             out.update(country=raw, is_cn=(raw.upper() == "CN"),
                        is_bd=(raw.upper() == "BD"), source="oobe")
         else:
-            loc = (dev.shell("getprop persist.sys.locale") or "").strip()
+            loc = _probe_shell(dev, "getprop persist.sys.locale")
             out["country"] = loc
             if loc:
                 out.update(is_cn=loc.upper().endswith("-CN"), source="locale")
@@ -2130,21 +2158,158 @@ def _device_country(dev) -> dict:
     return out
 
 
-def _device_model(serial: str) -> str:
-    """机型名（如 Infinix X6765）。串号是内部编号，界面上给用户看机型更直观。
+_MODEL_PROPS = (
+    "ro.product.odm.model",      # Infinix X6765  ← 最像人读的
+    "ro.product.vendor.model",   # Infinix X6765
+    "ro.product.device",         # Infinix-X6765
+    "ro.build.product",          # Infinix-X6765
+    "ro.product.name",           # X6765-OP
+    "ro.product.model",          # XYZ / XXX —— 厂商占位名，基本不可用
+)
+_MODEL_PLACEHOLDERS = frozenset({"xyz", "xxx", "unknown", "null", "none", "android"})
 
-    只读一次就缓存：同一台机器的 ro.product.model 不会变，而 /api/status
-    每 5 秒被拉一次，每次都去问 adb 纯属浪费往返。
+
+def _read_props(serial: str, timeout: float = 8.0) -> dict[str, str]:
+    """一次 adb 往返读回全部系统属性（getprop 不带参数）。
+
+    逐个 prop.get(key) 六次往返要 0.4 秒上下，而 /api/status 是每 3~5 秒
+    被拉一次的接口，多机时这点延迟会叠加成「设备识别不出来」。
+
+    **必须给 timeout**：adbutils 的默认 socket 超时是 600 秒，插两台时只要
+    某台的 transport 半死（拔线瞬间、调试授权弹窗挂在那儿），这条 getprop
+    能把整个 /api/status 拖到十分钟不返回 —— 前端没有请求超时，页面就会
+    一直停在「正在重新检测设备…」。超时就抛 AdbTimeout，由调用方降级成
+    「型号读不到、退回串号」。
+    """
+    raw = adbutils.adb.device(serial=serial).shell("getprop", timeout=timeout) or ""
+    out: dict[str, str] = {}
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line.startswith("[") or "]: [" not in line:
+            continue
+        key, _, rest = line[1:].partition("]: [")
+        out[key.strip()] = rest.rstrip("]").strip()
+    return out
+
+
+def _pretty_model(value: str) -> str:
+    """Infinix-X6765 → Infinix X6765（只在本段是纯字母品牌名时才动）。"""
+    value = (value or "").strip()
+    if not value or " " in value or "-" not in value:
+        return value
+    head = value.split("-", 1)[0]
+    if len(head) >= 3 and head.isalpha():
+        return value.replace("-", " ")
+    return value
+
+
+def _device_model(serial: str) -> str:
+    """机型显示名（如 Infinix X6765）。串号是内部编号，界面上给用户看机型更直观。
+
+    为什么不能只读 ro.product.model：实测传音/Infinix 机上它是厂商占位名
+    （X6765 上 ro.product.model = XYZ、ro.product.marketname = XXX），于是
+    **所有**同品牌机器都叫 XYZ —— 同一个型号插两台，前端的设备胶囊和多机
+    浮层就渲染出两个一模一样的名字，看着像「识别不到」。真正的型号藏在别的
+    属性里，按 _MODEL_PROPS 的顺序逐个降级，取第一个不是占位名的。
+
+    只读一次就缓存：同一台机器的属性不会变，而 /api/status 每 5 秒被拉一次，
+    每次都去问 adb 纯属浪费往返。
     """
     if serial in _model_cache:
         return _model_cache[serial]
+    name = ""
     try:
-        name = adbutils.adb.device(serial=serial).prop.get("ro.product.model") or ""
-    except Exception:
+        props = _read_props(serial)
+        for key in _MODEL_PROPS:
+            val = (props.get(key) or "").strip()
+            if val and val.lower() not in _MODEL_PLACEHOLDERS:
+                name = val
+                break
+    except Exception:  # noqa: BLE001 —— 读不到就留空，前端退回串号
         name = ""
+    name = _pretty_model(name)
     if name:
         _model_cache[serial] = name
     return name
+
+
+def _device_label(model: str, serial: str, dup: bool) -> str:
+    """设备在界面上的唯一名字。
+
+    dup = 这一批里还有别的设备和它同机型（同型号插两台、或属性全都读不到），
+    这时必须带上串号尾段，否则两个胶囊/两行浮层长得一模一样，用户分不清。
+    """
+    base = (model or "").strip()
+    tail = serial[-4:] if len(serial) > 4 else serial
+    if not base:
+        return f"设备 · {tail}"
+    return f"{base} · {tail}" if dup else base
+
+
+def _err_name(serial: str) -> str:
+    """报错文案里的设备名：`机型 · 尾4位`，读不到机型就只给尾4位。
+
+    为什么不在报错路径上现读一次型号：报错往往正是设备半死的时候，再去
+    getprop 一次只会把「设备异常」变成「等 8 秒才告诉你设备异常」。机型名
+    在设备健康时就读过、缓存在 _model_cache 里，这里只查缓存。
+
+    为什么要带尾段：同型号插两台时两条报错会写成同一个名字，用户分不清是
+    哪台掉了 —— 而报错恰恰是他最需要分清的时候。
+    """
+    s = (serial or "").strip()
+    if not s:
+        return "设备"
+    return _device_label(_model_cache.get(s, ""), s, True)
+
+
+def _device_entries(devs: list[tuple[str, str]]) -> list[dict]:
+    """ /api/status.devices 的内容：serial / state / model / label。
+
+    label 是给界面直接用的唯一名（见 _device_label）；model 保留原始机型名，
+    兼容只认 model 的老前端。
+    """
+    names: dict[str, str] = {}
+    online = [s for s, st in devs if st == "device"]
+    # 每台要读一次 getprop（一次往返 0.07 秒，半死设备会顶到 8 秒超时）。串行读
+    # 的话总耗时是各台相加：两台同型号插一起、其中一台 transport 半死，另一台的
+    # 机型名得等它超时才出来，这段时间前端只能显示「设备 · 尾号」，看着就像
+    # 「明明插着却识别不到」。并发读，总耗时退化成最慢的那台。
+    if len(online) > 1:
+        got: dict[str, str] = {}
+        got_lock = threading.Lock()
+
+        def _read_one(serial: str) -> None:
+            name = _device_model(serial)
+            with got_lock:
+                got[serial] = name
+
+        workers = [threading.Thread(target=_read_one, args=(s,),
+                                    name=f"devname-{s[-4:]}", daemon=True)
+                   for s in online]
+        for w in workers:
+            w.start()
+        for w in workers:
+            w.join()
+        names.update(got)
+    for serial, state in devs:
+        if serial in names:
+            continue
+        # 掉线/未授权设备不读型号：读也读不到，还会让每次轮询都白跑一次 adb 往返
+        names[serial] = _device_model(serial) if state == "device" else ""
+    counts: dict[str, int] = {}
+    for serial, _state in devs:
+        key = names[serial].strip().lower()
+        counts[key] = counts.get(key, 0) + 1
+    return [
+        {
+            "serial": serial,
+            "state": state,
+            "model": names[serial],
+            "label": _device_label(names[serial], serial,
+                                   counts.get(names[serial].strip().lower(), 0) > 1),
+        }
+        for serial, state in devs
+    ]
 
 
 def _find_scrcpy_async() -> str | None:
@@ -2193,13 +2358,23 @@ def _device_model_info(dev) -> dict:
     if hit and now - hit[0] < 30:
         return hit[1]
 
-    props = {}
-    for k in ("ro.product.model", "ro.product.device", "ro.product.name",
-              "ro.build.product", "ro.product.odm.model", "ro.product.marketname"):
+    keys = ("ro.product.model", "ro.product.device", "ro.product.name",
+            "ro.build.product", "ro.product.odm.model", "ro.product.marketname")
+    props: dict[str, str] = {}
+    # 走 _read_props：一次 getprop 就把六条全拿到，而且带 8 秒超时。
+    # 以前是六条串行 dev.shell("getprop <key>")，每条默认 600 秒 socket
+    # 超时 —— 插两台时只要有一台半死，/api/status 就整条挂住。
+    if serial:
         try:
-            props[k] = (dev.shell(f"getprop {k}") or "").strip()
-        except Exception:  # noqa: BLE001
-            props[k] = ""
+            all_props = _read_props(serial)
+            props = {k: (all_props.get(k) or "").strip() for k in keys}
+        except Exception:  # noqa: BLE001 —— 读不到当作未知，别拖垮状态接口
+            props = {}
+    if not any(props.values()):
+        # 兜底也走 _probe_shell：能走到这里通常正是 transport 半死的时候，
+        # 用 dev.shell() 的 600 秒 socket 超时会把状态接口彻底拖死。
+        for k in keys:
+            props[k] = _probe_shell(dev, f"getprop {k}")
     blob = " ".join(v for v in props.values() if v).upper()
 
     hit = next((m for m in NOTE_MODELS if m.upper() in blob), "")
@@ -2235,7 +2410,7 @@ def _device_root(dev) -> dict:
         return hit[1]
     out = {"is_root": None, "uid": ""}
     try:
-        uid = (dev.shell("id") or "").strip()
+        uid = _probe_shell(dev, "id")
         out["uid"] = uid[:80]
         if uid:
             # 只认开头的 uid=0（避免把 gid=0 之类误判成 root）
@@ -2268,7 +2443,7 @@ def _device_fans(dev) -> dict:
         return hit[1]
     out = {"is_fans": None, "prop": ""}
     try:
-        prop = (dev.shell("getprop persist.sys.fans.support") or "").strip()
+        prop = _probe_shell(dev, "getprop persist.sys.fans.support")
         out["prop"] = prop
         if prop != "":
             out["is_fans"] = prop == "1"
@@ -2349,11 +2524,11 @@ def get_device(serial: str | None = None) -> Device:
     if not good:
         if devs:
             first, st = devs[0]
-            raise UiError(f"设备 {first} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
+            raise UiError(f"{_err_name(first)} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
         raise UiError("未检测到设备。请确认：USB 已连接、已开启 USB 调试、并在手机弹窗点了「允许」。")
     if want and want not in good:
         st = dict(devs).get(want) or "offline"
-        raise UiError(f"设备 {want} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
+        raise UiError(f"{_err_name(want)} 状态异常（{st}）：请在手机上点击「允许 USB 调试」，稍候自动重连。")
     if not want:
         want = _selected if (_selected and _selected in good) else good[0]
     sess = _session(want)
@@ -3349,11 +3524,21 @@ class Handler(BaseHTTPRequestHandler):
         三者都只对在线设备求值；正在跑场景的设备直接复用上次的能力快照，
         不去打扰它（root / fans / modelInfo 各自都要一次 adb shell）。
         """
+        global _last_devs_seen
         info = {"connected": False, "scrcpy": _find_scrcpy_async()}
         devs = _adb_devs()   # 实时列表，前端每 3~5 秒拉一次，插线/换机自动识别
+        if not devs and time.time() - _last_devs_seen < 60:
+            # 插第二台（尤其同型号）时 adb 会把 transport 全部重注册一遍，这一瞬
+            # device_list() 可能返回空。空列表会把整页翻成「未检测到设备」、
+            # 截图接口同时开始 500，用户看到的就是「识别不到 + 报错」。
+            # 只在「刚才还有设备」的 60 秒内补采一次（正常插拔/重注册窗口），
+            # 真正没插手机的用户不会因此每次轮询都白等。
+            time.sleep(0.25)
+            devs = _adb_devs()
+        if devs:
+            _last_devs_seen = time.time()
         good = [s for s, st in devs if st == "device"]
-        info["devices"] = [{"serial": s, "state": st, "model": _device_model(s)}
-                           for s, st in devs]
+        info["devices"] = _device_entries(devs)
         info["selected"] = _selected
         info["targets"] = {s: st for s, st in devs}
 
@@ -3392,7 +3577,7 @@ class Handler(BaseHTTPRequestHandler):
         if not good:
             serial, st = devs[0]
             info["serial"] = serial
-            info["error"] = (f"设备 {serial} 状态异常（{st}）："
+            info["error"] = (f"{_err_name(serial)} 状态异常（{st}）："
                              f"请在手机上点击「允许 USB 调试」后自动重连。")
             return self._json(info)
 
@@ -3413,20 +3598,27 @@ class Handler(BaseHTTPRequestHandler):
         info["caps"] = caps
         try:
             d = get_device(cur or None)
-            w, h = d.screen_size()
-            info.update(connected=True, serial=d.serial, model=d.model(),
-                        width=w, height=h, focus=d.focus(),
-                        keyguard=d.keyguard_showing())
+            T = _STATUS_PROBE_TIMEOUT
+            w, h = d.screen_size(timeout=T)
+            # model 用显示名（同型号两台也不会都叫 XYZ），label 是这一批里的唯一名
+            _dl = next((x for x in info["devices"] if x["serial"] == d.serial), {})
+            # 焦点与锁屏合并成一次 dumpsys；两者都是导航栏要用的状态。
+            _focus, _kg = d.window_info(timeout=T)
+            info.update(connected=True, serial=d.serial,
+                        model=_dl.get("model") or d.model(timeout=T),
+                        label=_dl.get("label") or "",
+                        width=w, height=h, focus=_focus,
+                        keyguard=_kg)
             # 电量与系统版本：读不到就给 -1 / 空串，前端据此隐藏对应显示。
             # 这两项各自一次 adb 往返，失败不影响其它字段。
             try:
-                info["battery"] = d.battery_level()
-                info["battery_status"] = d.battery_status()
+                info["battery"] = d.battery_level(timeout=T)
+                info["battery_status"] = d.battery_status(timeout=T)
             except Exception:
                 info["battery"] = -1
                 info["battery_status"] = ""
             try:
-                info["android"] = d.android_version()
+                info["android"] = d.android_version(timeout=T)
             except Exception:
                 info["android"] = ""
             # 能力四项优先用刚算好的快照，省掉重复探测。
@@ -3487,11 +3679,20 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"events": slim, "run": run, "runs": runs})
 
     def _screenshot(self, serial: str = ""):
-        try:
-            png = get_device(_resolve_serial(serial) or None).screenshot_png()
-        except Exception as exc:
-            return self._json({"error": str(exc)}, 500)
-        self._bytes(png, "image/png")
+        # 插拔/授权弹窗那一瞬 adb transport 会重新注册，这期间 device_list()
+        # 短暂变空，get_device() 就抛「未检测到设备」。截图默认 5 秒轮一次、
+        # 多机时几台一起轮，撞上这个窗口的概率不低，用户看到的就是一张红字报错。
+        # 这里对失败分支重试一次（正常路径零额外延迟），抖动窗口通常几百毫秒就过去了。
+        last: Exception | None = None
+        for attempt in range(2):
+            try:
+                png = get_device(_resolve_serial(serial) or None).screenshot_png()
+                return self._bytes(png, "image/png")
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                if attempt == 0:
+                    time.sleep(0.4)
+        return self._json({"error": str(last)}, 500)
 
     # ---------- POST ----------
     def do_POST(self):
@@ -3586,7 +3787,8 @@ class Handler(BaseHTTPRequestHandler):
         good = [s for s, st in _adb_devs() if st == "device"]
         if serial not in good:
             return self._json(
-                {"error": f"设备 {serial!r} 不在可用列表中（当前可用：{good}）"}, 400)
+                {"error": f"{_err_name(serial)} 不在可用列表中"
+                          f"（当前可用：{'、'.join(_err_name(s) for s in good) or '无'}）"}, 400)
         _selected = serial
         self._json({"selected": _selected, "devices": good})
 

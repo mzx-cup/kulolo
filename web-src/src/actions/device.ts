@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { shortSerial } from "@/lib/format";
+import { deviceDisplayName, shortSerial } from "@/lib/format";
 import { state } from "@/stores/core";
 import type { DeviceEntry } from "@/types/api";
 import { appendLine } from "./session";
@@ -23,8 +23,10 @@ export async function refreshStatus(): Promise<void> {
 
     if (conn) {
       state.devTone = "on";
-      /* 顶栏胶囊只显示机型，串号放 tooltip（用户要求：别把手机编码摆在界面上） */
-      const model = (s.model || "").trim() || "Android";
+      /* 顶栏胶囊只显示机型，串号放 tooltip（用户要求：别把手机编码摆在界面上）。
+         机型名走后端多属性拼出来的显示名：ro.product.model 在传音机上是占位名
+         XYZ，两台同型号插一起就都叫 XYZ 了。同型号多台时后端还会带串号尾段。 */
+      const model = deviceDisplayName(s.label, s.model, s.serial, s.devices);
       const label = model + (s.keyguard ? " · 锁屏中" : "");
       state.devLabel = label;
       state.devTitle = `${model}${s.serial ? ` · ${s.serial}` : ""}\n点击立即重新检测设备`;
@@ -177,8 +179,8 @@ export function statusSchedule(): void {
   }, lastConnected ? 5000 : 3000);
 }
 
-/** 设备徽标文字：优先显示机型名（如 X6765），拿不到再退回串号缩写。
- *  串号是内部编号，界面上给用户看机型更直观。 */
+/** 设备徽标文字：优先显示机型名（如 Infinix X6765），拿不到再退回串号缩写。
+ *  同一型号插两台时会带串号尾段，保证两台的徽标一定不同（见 deviceDisplayName）。 */
 export function deviceLabel(d: DeviceEntry): string {
-  return (d.model || "").trim() || shortSerial(d.serial);
+  return deviceDisplayName(d.label, d.model, d.serial, state.devices);
 }

@@ -287,6 +287,19 @@ class Device:
                 return None
             raise
 
+    def probe(self, cmd: str, timeout: float | None = None) -> str:
+        """探针命令：给了 timeout 就走不重试的短通道，超时当空结果。
+
+        状态接口（/api/status）每 3~5 秒要问一遍焦点窗口、锁屏、电量、系统版本。
+        这些命令原本走 `shell()` → `_call()`：传输层一抖就重试三次、每次还等
+        `_wait_transport(20s)`，而 socket 超时是 adbutils 默认的 600 秒 —— 插两台
+        时只要有一台半死，整条状态轮询就挂死，页面永远停在「正在重新检测设备…」。
+        传 timeout 即可换成长话短说：到点返回空串，调用方按「未知」处理。
+        """
+        if timeout is None:
+            return self.shell(cmd)
+        return self.shell_timeout(cmd, timeout=timeout) or ""
+
     def _dump_via_file(self, timeout: float = 1.2) -> list[Node]:
         """落盘式 dump：`uiautomator dump <file>` 写文件，再从文件读回控件树。
 
@@ -445,9 +458,9 @@ class Device:
         # 白名单已排除空格、引号、$、`、\ 等，双引号包裹即可安全传给 adb shell
         self.shell(f'input text "{text}"')
 
-    def focus(self) -> str:
+    def focus(self, timeout: float | None = None) -> str:
         """当前焦点窗口（约 0.17s）。比 dump 便宜 14 倍，用来轮询界面切换。"""
-        out = self.shell("dumpsys window | grep mCurrentFocus")
+        out = self.probe("dumpsys window | grep mCurrentFocus", timeout)
         m = re.findall(r"u0 ([\w.$/]+)", out)
         return m[-1] if m else out.strip()
 
@@ -465,10 +478,10 @@ class Device:
                 raise UiError(f"等待窗口 {needle!r} 超时({timeout}s)，当前 {last!r}")
             deadline += self._ctl_sleep(interval)
 
-    def keyguard_showing(self) -> bool:
-        return self.locked()
+    def keyguard_showing(self, timeout: float | None = None) -> bool:
+        return self.locked(timeout)
 
-    def locked(self) -> bool:
+    def locked(self, timeout: float | None = None) -> bool:
         """锁屏判定：系统标志为准，焦点窗口兜底。
 
         个别无锁屏密码的设备（平板常见）上滑解锁后 isKeyguardShowing 标志
@@ -479,7 +492,7 @@ class Device:
         不能把这些窗口误判成「已解锁」，否则 wm dismiss-keyguard 失败时
         不会再回退上滑。
         """
-        focus, kg = self.window_info()
+        focus, kg = self.window_info(timeout)
         if not kg:
             return False
         if not focus:
@@ -489,12 +502,12 @@ class Device:
             return True
         return False
 
-    def window_info(self) -> tuple[str, bool]:
+    def window_info(self, timeout: float | None = None) -> tuple[str, bool]:
         """一次 dumpsys 同时拿到焦点窗口和锁屏状态，省掉一次 adb 往返。
 
         解锁轮询里每次都要问锁屏，和焦点查询合并后每次省 ~0.17s。
         """
-        out = self.shell('dumpsys window | grep -E "mCurrentFocus|isKeyguardShowing"')
+        out = self.probe('dumpsys window | grep -E "mCurrentFocus|isKeyguardShowing"', timeout)
         m = re.findall(r"u0 ([\w.$/]+)", out)
         focus = m[-1] if m else out.strip()
         return focus, "isKeyguardShowing=true" in out
@@ -541,21 +554,32 @@ class Device:
             except Exception:
                 pass
 
-    def screen_size(self) -> tuple[int, int]:
-        """缓存：整条流程会反复问，每次都是一次 adb 往返。"""
+    def screen_size(self, timeout: float | None = None) -> tuple[int, int]:
+        """缓存：整条流程会反复问，每次都是一次 adb 往返。
+
+        读不到（探针超时/transport 半死）时**不写缓存**，直接回 (0, 0)：
+        状态轮询马上就要重问一次，把一次抖动记成「屏幕 0x0」会让界面
+        一直显示错的尺寸，直到进程重启。
+        """
         if self._size is None:
-            out = self.shell("wm size")
+            out = self.probe("wm size", timeout)
             m = re.search(r"(\d+)x(\d+)", out)
-            self._size = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+            if not m:
+                return (0, 0)
+            self._size = (int(m.group(1)), int(m.group(2)))
         return self._size
 
-    def model(self) -> str:
+    def model(self, timeout: float | None = None) -> str:
+        """原始 ro.product.model。传音机上是占位名 XYZ，界面上请用 main._device_* 的显示名。"""
         if self._model is None:
-            self._model = (self._call(lambda: self.d.prop.get("ro.product.model"))
-                           or "unknown")
+            out = self.probe("getprop ro.product.model", timeout).strip()
+            if not out:
+                # 读不到（超时/半死）不写缓存，免得把一次抖动记成永久未知
+                return "unknown"
+            self._model = out
         return self._model
 
-    def battery_level(self) -> int:
+    def battery_level(self, timeout: float | None = None) -> int:
         """当前电量百分比（0~100）。
 
         用 `dumpsys battery` 的 `level:` 行 —— 它读的是 BatteryManager
@@ -563,16 +587,16 @@ class Device:
         跟着变（这正是我们想要的：界面上显示的就是「手机以为」的电量）。
         读不到就返回 -1，前端据此隐藏电量徽标。"""
         try:
-            out = self.shell("dumpsys battery")
+            out = self.probe("dumpsys battery", timeout)
         except Exception:
             return -1
         m = re.search(r"^\s*level:\s*(\d+)", out, re.MULTILINE)
         return int(m.group(1)) if m else -1
 
-    def battery_status(self) -> str:
+    def battery_status(self, timeout: float | None = None) -> str:
         """充电状态文字：charging / discharging / full / not-charging / unknown。"""
         try:
-            out = self.shell("dumpsys battery")
+            out = self.probe("dumpsys battery", timeout)
         except Exception:
             return ""
         m = re.search(r"^\s*status:\s*(\d+)", out, re.MULTILINE)
@@ -583,13 +607,13 @@ class Device:
             4: "not-charging", 5: "full",
         }.get(int(m.group(1)), "")
 
-    def android_version(self) -> str:
+    def android_version(self, timeout: float | None = None) -> str:
         """系统版本，形如 `Android 14`。
 
         版本号走 ro.build.version.release；厂商 ROM（如 XOS）再带一个
         ro.build.version.tr 之类的增量号，拿不到就不带。"""
         try:
-            rel = (self._call(lambda: self.d.prop.get("ro.build.version.release")) or "").strip()
+            rel = self.probe("getprop ro.build.version.release", timeout).strip()
         except Exception:
             rel = ""
         if not rel:
