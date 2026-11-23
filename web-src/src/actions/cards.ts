@@ -125,5 +125,8 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
  *  没有沉浸图库的多语言卡，退回中文 / 英文 / 阿拉伯语三张（顺序同 LANG_ART）；
  *  其它卡返回空数组，CardZoom 退回原来的单图布局。 */
 export function zoomGallery(): CardLangArt[] {
-  return immersiveGallery(state.cardZoomId) || cardLangArts(state.cardZoomId);
+  // immersiveGallery() 始终返回数组；没有专属沉浸分组时会返回空数组，
+  // 不能用 `||` 回退，否则普通卡片的中/英/阿图片永远不会进入沉浸页。
+  const gallery = immersiveGallery(state.cardZoomId);
+  return gallery.length ? gallery : cardLangArts(state.cardZoomId);
 }

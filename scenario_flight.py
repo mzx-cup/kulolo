@@ -1,4 +1,4 @@
-r"""航班出行卡片：在桌面智慧建议里唤起「MU9191 → 办理值机」那张航班卡。
+r"""航班出行卡片：在桌面智慧建议里唤起「FM9101 → 办理值机」那张航班卡。
 
 两条路，一主一备
 ----------------
@@ -57,13 +57,13 @@ r"""航班出行卡片：在桌面智慧建议里唤起「MU9191 → 办理值�
 
 渲染字段（TPK 65376 的 ``pages/index.json`` 里 ``@data/*``）::
 
-    tvFlightNo       大字航班号            MU9191
+    tvFlightNo       大字航班号            FM9101
     tvFromCityName   出发城市              上海虹桥
     tvFromTerminal   出发航站楼            T2
-    tvToCityName     到达城市              北京首都
-    tvToTerminal     到达航站楼            T2
-    tvDepartsTime    起飞时间              15:00
-    tvArrivesTime    到达时间              17:25
+    tvToCityName     到达城市              北京大兴
+    tvToTerminal     到达航站楼            （空）
+    tvDepartsTime    起飞时间              18:15
+    tvArrivesTime    到达时间              20:30
     tvCheckIn        右侧状态              办理值机
     tvSeparator      箭头                  →
     checkInVisibility / separatorVisibility   都填 visible
@@ -106,15 +106,15 @@ FLIGHT_INTENT_ID = "transsion.intent.aitips.AITIPS_Flight_Reminder"
 FLIGHT_SERVICE_ID = "65376"
 
 # 默认航班（与截图里的那张一致）
-DEFAULT_FLIGHT_NO = "MU9191"
+DEFAULT_FLIGHT_NO = "FM9101"
 DEFAULT_FROM_CITY = "上海虹桥"
 DEFAULT_FROM_TERMINAL = "T2"
-DEFAULT_TO_CITY = "北京首都"
-DEFAULT_TO_TERMINAL = "T2"
-DEFAULT_DEPART_HOUR = 15
-DEFAULT_DEPART_MINUTE = 0
-DEFAULT_ARRIVE_HOUR = 17
-DEFAULT_ARRIVE_MINUTE = 25
+DEFAULT_TO_CITY = "北京大兴"
+DEFAULT_TO_TERMINAL = ""
+DEFAULT_DEPART_HOUR = 18
+DEFAULT_DEPART_MINUTE = 15
+DEFAULT_ARRIVE_HOUR = 20
+DEFAULT_ARRIVE_MINUTE = 30
 
 # 用户口径：起飞前 24 / 6 小时的那一刻，提前一分钟息屏
 LEAD_HOURS = 24
@@ -139,8 +139,8 @@ CARD_TEXTS: dict[str, dict[str, str]] = {
         "tvFromTerminal": DEFAULT_FROM_TERMINAL,
         "tvToCityName": DEFAULT_TO_CITY,
         "tvToTerminal": DEFAULT_TO_TERMINAL,
-        "tvDepartsTime": "15:00",
-        "tvArrivesTime": "17:25",
+        "tvDepartsTime": "18:15",
+        "tvArrivesTime": "20:30",
         "tvCheckIn": "办理值机",
         "tvSeparator": "→",
         "checkInVisibility": "visible",
@@ -150,10 +150,10 @@ CARD_TEXTS: dict[str, dict[str, str]] = {
         "tvFlightNo": DEFAULT_FLIGHT_NO,
         "tvFromCityName": "Shanghai Hongqiao",
         "tvFromTerminal": DEFAULT_FROM_TERMINAL,
-        "tvToCityName": "Beijing Capital",
+        "tvToCityName": "Beijing Daxing",
         "tvToTerminal": DEFAULT_TO_TERMINAL,
-        "tvDepartsTime": "15:00",
-        "tvArrivesTime": "17:25",
+        "tvDepartsTime": "18:15",
+        "tvArrivesTime": "20:30",
         "tvCheckIn": "Check in",
         "tvSeparator": "→",
         "checkInVisibility": "visible",
@@ -165,8 +165,8 @@ CARD_TEXTS: dict[str, dict[str, str]] = {
         "tvFromTerminal": DEFAULT_FROM_TERMINAL,
         "tvToCityName": "بكين العاصمة",
         "tvToTerminal": DEFAULT_TO_TERMINAL,
-        "tvDepartsTime": "15:00",
-        "tvArrivesTime": "17:25",
+        "tvDepartsTime": "18:15",
+        "tvArrivesTime": "20:30",
         "tvCheckIn": "تسجيل الوصول",
         "tvSeparator": "→",
         "checkInVisibility": "visible",
@@ -454,6 +454,11 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
                                     when=start, restricted=True)
         r.ok("已用 content insert 写入（restricted=0）")
 
+    # 真实收到短信时系统会发 SMS_RECEIVED；content insert 本身不会触发这个
+    # 广播。补发同一个系统事件，避免本机没有 sms-mock skill 时只落库、不进
+    # FlightManager.onSmsExtract。
+    _run(dev, "am broadcast -a android.provider.Telephony.SMS_RECEIVED")
+
     r.step(f"息屏 {off_sec} 秒，跨过起飞前 {lead_hours} 小时那一刻")
     dev.key(KEY_HOME)
     time.sleep(0.5)
@@ -509,7 +514,7 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
 # ── 主入口 ─────────────────────────────────────────────────────────
 
 def run(dev: Device | None = None, emit=None, *,
-        mode: str = "auto",
+        mode: str = "sms",
         variant: str = "normal",
         flight_no: str = DEFAULT_FLIGHT_NO,
         from_city: str = DEFAULT_FROM_CITY,
@@ -537,11 +542,11 @@ def run(dev: Device | None = None, emit=None, *,
         右边挂橙黄色「延误」小方块。同一张 TPK、同一个 intentId，只切页面。
 
     ``mode``：
-      - ``auto``（默认）：先按用户口径跑真实短信链路（起飞前 24h 前 1 分钟 →
-        息屏 1 分钟 → 亮屏解锁），解锁后盯 12 秒；没出卡就直投兜底。
-        非 fans 版 ROM 时会先说明原因、直接跳到直投。
+      - ``sms``（默认）：只按用户口径跑真实短信链路（起飞前 24h 前 1 分钟 →
+        息屏 1 分钟 → 亮屏解锁），解锁后盯 12 秒；真实短信未出卡时直接报错，
+        绝不改走直投。
       - ``mock``：跳过短信与息屏，改完时间直接投卡（几秒出卡，调试用）。
-      - ``sms``：只走真实短信链路（fans 版 ROM 才有意义）。
+      - ``auto``：真实短信未出卡时允许回退直投。
 
     **延误变体没有真实短信链路**：``FlightManager`` 的延误分支同样在
     ``isEnabled()`` 里被 fans 属性挡着，所以 ``variant="delay"`` 一律走直投。
@@ -581,15 +586,15 @@ def run(dev: Device | None = None, emit=None, *,
               "IS_FANS_ROM 挡着，真实短信链路过不去")
 
     if mode != "mock" and not is_fans_rom(dev):
-        r.log(
-            "这台机器不是 fans 版 ROM（persist.sys.fans.support != 1）。"
-            "航班卡的真实短信链路在 FlightManager.isEnabled() 里被这道属性门槛"
-            "挡死 —— 不满足时它直接 return-void，一行日志都不打。"
-            "所以真实链路必然不出卡，本轮直接走直投主路。"
-            "（要真的走短信链路，得刷 fans 版固件或拿到 root 后 "
-            "setprop persist.sys.fans.support 1）")
         if mode == "sms":
-            r.log("本档是「只走短信」，仍然会尝试一次，但预期不出卡")
+            r.log(
+                "这台机器不是 fans 版 ROM（persist.sys.fans.support != 1），"
+                "短信链路会被 FlightManager.isEnabled() 拦截；本档只报失败，不回退直投。")
+        else:
+            r.log(
+                "这台机器不是 fans 版 ROM（persist.sys.fans.support != 1）。"
+                "航班卡真实短信链路会被 FlightManager.isEnabled() 拦截，"
+                "本轮允许按 auto 策略回退直投。")
 
     mock = None
     real = None
@@ -621,6 +626,10 @@ def run(dev: Device | None = None, emit=None, *,
             if real.get("card_keyword"):
                 result["card_keyword"] = real["card_keyword"]
         else:
+            if mode == "sms":
+                raise UiError(
+                    "真实航班短信已写入并完成时间窗口，但桌面未出现航班卡；"
+                    "sms 模式不会再自动改走 mock。请检查 FlightManager 日志、短信格式或规则频控。")
             r.step("真实链路没出卡，改走直投主路（MockIntentEvent → TACS）")
             mock = _run_mock(dev, r, lang=lang,
                              wait_sec=max(wait_sec, MOCK_WATCH_SEC),

@@ -13,7 +13,7 @@ from __future__ import annotations
 #   card      rule  前置条件
 #   navi      10057 高德已装 + 工作日 + 07-10 / 17-19 + 高德前台满 30 分钟
 #   qqmusic   10023 QQ音乐已装 + 已连耳机 + 前台满 30 分钟 + 当前没在放歌
-#   video     10102 白名单视频 App 之一 + 当天出卡 < 3 次 + 当前没在放视频
+#   video     10102 白名单视频 App 之一 + 当天最多 2 次 + 当前没在放视频
 #   music     10043 白名单音乐 App 之一 + 没插耳机 + 当前没在放音频
 #   audiobook 10056 喜马拉雅已装 + 前台满 30 分钟
 #
@@ -76,7 +76,11 @@ VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Videos for you", "Video
 MUSIC_KEYWORDS = ("专属音乐", "为你推荐音乐", "Music for you", "Recommended music",
                   "موسيقى مخصصة", "موسيقى موصى بها")
 AUDIOBOOK_KEYWORDS = ("最近订阅", "暂无已订阅的专辑", "发现专辑",
-                      "Recently subscribed", "Discover albums",
+                      # 登录态会把空状态替换成订阅/续播内容，标题不一定带
+                      # “最近订阅”；这些词来自 X6765 上喜马拉雅“我的”页和
+                      # 登录态卡片的可见文案。
+                      "我的订阅", "订阅内容", "订阅专辑", "继续收听",
+                      "Recently subscribed", "Discover albums", "Subscriptions",
                       "الاشتراكات الأخيرة", "اكتشف الألبومات")
 
 # 卡片 key → 定义。main.py 的 hidden={"card": key} 就是从这里取。
@@ -960,6 +964,19 @@ def _watch_card(dev: Device, r: Runner, card: str, info: dict,
             time.sleep(min(0.4, left - 1.0))
 
 
+def _refresh_audiobook_widget(dev: Device, r: Runner) -> None:
+    """刷新桌面宿主，给异步 TPK 更新一次落地机会。
+
+    规则引擎发出 intent 后，桌面有时仍停留在上一轮的 service snapshot。
+    只重启 launcher 不会改规则状态，也不会清理用户数据；它比重复投递事件
+    安全，且能覆盖“规则已通过但卡片晚一轮才进轮播”的情况。
+    """
+    r.step("刷新桌面智慧建议宿主，再检查一次听书卡片")
+    dev.shell("am force-stop com.transsion.launcher3")
+    dev.key(KEY_HOME)
+    time.sleep(2.0)
+
+
 def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
     """把「没出卡」翻译成人话：卡在哪个能力上、该怎么处理。"""
     if blocked is None:
@@ -1078,6 +1095,12 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
 
         r.step(f"回桌面智慧建议小部件实时检查（{wait_sec} 秒）")
         hit = _watch_card(dev, r, card, info, wait_sec)
+        if hit is None and card == "audiobook":
+            # 喜马拉雅卡片的 intent 由 brain 异步交给 TCS，首轮桌面轮播
+            # 可能仍持有旧的 service snapshot。刷新宿主后只重新观察，绝不
+            # 重复发事件，避免误增当天次数。
+            _refresh_audiobook_widget(dev, r)
+            hit = _watch_card(dev, r, card, info, max(wait_sec, 20))
         if hit is not None:
             r.pre_hit = hit
             r.shot(info["label"])
@@ -1094,6 +1117,18 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             ok = r.confirm()
             dev.shell("cmd statusbar collapse")
             if not ok:
+                if card == "audiobook":
+                    tcs = dev.shell(
+                        "logcat -d -v brief | grep -E "
+                        "'AITIPS_Ximalaya_Audiobook_Widget|serviceInfo' | tail -80"
+                    )
+                    if "AITIPS_Ximalaya_Audiobook_Widget" not in tcs:
+                        raise UiError(
+                            "规则 10056 已通过，但 TCS 没有注册 "
+                            "AITIPS_Ximalaya_Audiobook_Widget，桌面没有可渲染的服务。"
+                            "这不是喜马拉雅登录态或识别关键词问题；需要在设备的 TPK/云端配置中"
+                            "恢复该服务后再运行。"
+                        )
                 raise UiError("规则已经通过，但桌面和通知栏都没确认到卡片。")
         ensure_home_before_confirm(dev, r)
         result["ok"] = True

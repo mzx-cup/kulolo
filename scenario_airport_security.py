@@ -61,9 +61,13 @@ ability 13 就是 ``AppInstallCheckAbility`` —— 真机日志里没装支付�
 
 from __future__ import annotations
 
+import datetime as dt
+
 import scenario_aviation_common as common
+import scenario_flight
 import transfer_apps
-from phone_ctl import Device, UiError  # noqa: F401  (UiError 供调用方 except)
+from phone_ctl import Device, UiError
+from scenario_birthday import Runner, device_date
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Airport_Security"
 SERVICE_ID = "01468"
@@ -108,6 +112,7 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        mode: str = "mock",
         trigger_app: str = "", drop_other: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """直投一张易安检预约卡并等它露出来。
@@ -119,6 +124,37 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
     drop_other="0" 时只装不卸（这张卡只有支付宝一个 App，实际只在 "none" 有意义）。
     """
     out: dict = {}
+    mode = (mode or "mock").strip().lower()
+    if mode in ("real", "sms"):
+        dev = dev or Device()
+        r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+        dev.log = r.log
+        transfer_apps.resolve_alipay(dev, r, trigger_app or "alipay", drop_other)
+        # 01468 在部分固件的 atomiccore Room 注册表里缺失；真实规则已经命中
+        # 时会出现「filter by service not found」，先重建一次 assets 注册表。
+        common.reset_tpk_registry(dev, r)
+        depart = dt.datetime.combine(device_date(dev), dt.time(
+            scenario_flight.DEFAULT_DEPART_HOUR, scenario_flight.DEFAULT_DEPART_MINUTE))
+        scenario_flight._run_real(
+            dev, r, lang=scenario_flight.card_inject.device_lang(dev),
+            target_day=depart.date(), depart_hour=depart.hour,
+            depart_minute=depart.minute, lead_hours=6,
+            flight_no=scenario_flight.DEFAULT_FLIGHT_NO,
+            from_city=scenario_flight.DEFAULT_FROM_CITY,
+            from_terminal=scenario_flight.DEFAULT_FROM_TERMINAL,
+            to_city=scenario_flight.DEFAULT_TO_CITY,
+            to_terminal=scenario_flight.DEFAULT_TO_TERMINAL,
+            sender=scenario_flight.DEFAULT_SENDER, body=None,
+            off_sec=scenario_flight.OFF_SECONDS, wait_sec=wait_sec)
+        found, kw, box = scenario_flight.card_inject.wait_card(
+            dev, r, INTENT_ID, CARD_KEYWORDS, wait_sec=max(6, int(wait_sec)), shot_tag=CARD_TITLE)
+        if not found or box is None:
+            raise UiError("真实航班短信已写入，但易安检卡未在智慧建议中出现；请确认支付宝已安装")
+        return {"mode": "real", "path": "sms", "card_texts": (found,),
+                "card_keyword": kw or "", "card_box": box, "ok": True,
+                "summary": "完成。已通过真实航班短信触发易安检预约卡。"}
+    if mode != "mock":
+        raise UiError("未知的易安检触发方式：只能是 real / sms / mock")
 
     def prepare(dev_, r_) -> None:
         # 这张卡没有变体页，钩子只负责装/卸支付宝；返回 None = 用默认首页。

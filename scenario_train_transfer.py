@@ -107,6 +107,7 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        mode: str = "mock",
         trigger_app: str = "", drop_other: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """直投一张火车版接驳卡并等它露出来。
@@ -114,6 +115,17 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
     trigger_app / drop_other 与 scenario_transfer_ride.run 完全一致：同一个 TPK
     40503，同一套「按滴滴 / 支付宝装没装挑 page」的规则，只是文案换成 train_arrived。
     """
+    mode = (mode or "mock").strip().lower()
+    if mode in ("real", "sms"):
+        import scenario_train_card
+        result = scenario_train_card.run(
+            dev=dev, emit=emit, kind="transfer", mode="real",
+            wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+        result["mode"] = "real"
+        return result
+    if mode != "mock":
+        raise UiError("未知的火车接驳触发方式：只能是 real / sms / mock")
+
     def prepare(dev_, r_) -> str:
         page = transfer_apps.resolve(dev_, r_, trigger_app, drop_other)
         out["trigger_app"] = trigger_app or "auto"

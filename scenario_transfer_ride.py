@@ -32,8 +32,8 @@ TPK 里其实有**三套 page**：
        "logic": "EQUAL", "value_type": "Int", "values": ["0"]}
     ]
 
-只有一个恒满足的空条件 —— 但这条规则**只在航班抵达后才由 FlightManager 发出**，
-所以真实链路跟航班卡一样被 ``persist.sys.fans.support`` 挡在门外。
+只有一个恒满足的空条件 —— 但这条规则**只在 FlightManager 确认航班已抵达后才发出**；
+单纯把系统时间拨到到达时间不能伪造这个状态。FANS ROM 只是该真实链路的必要前置。
 ``TransferRideIntent``（classes4.dex）本身不含 ``IS_FANS_ROM`` 引用，
 所以直投不受影响。
 
@@ -45,9 +45,13 @@ TPK 里其实有**三套 page**：
 
 from __future__ import annotations
 
+import datetime as dt
+
 import scenario_aviation_common as common
+import scenario_flight
 import transfer_apps
-from phone_ctl import Device, UiError  # noqa: F401
+from phone_ctl import Device, UiError
+from scenario_birthday import Runner, device_date, set_system_datetime
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Transfer_Ride"
 SERVICE_ID = "40503"
@@ -91,6 +95,7 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        mode: str = "mock",
         trigger_app: str = "", drop_other: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """直投一张接驳建议卡并等它露出来。
@@ -103,6 +108,41 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
       "none"   都不装 → index.json，但点按钮不会有反应（用户看到的现场）
     drop_other="0" 时，只装不改动另一个 App（直投能切页，只是点按钮仍可能跳不过去）。
     """
+    mode = (mode or "mock").strip().lower()
+    if mode in ("real", "sms"):
+        dev = dev or Device()
+        r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+        dev.log = r.log
+        page = transfer_apps.resolve(dev, r, trigger_app, drop_other)
+        depart = dt.datetime.combine(device_date(dev), dt.time(
+            scenario_flight.DEFAULT_DEPART_HOUR, scenario_flight.DEFAULT_DEPART_MINUTE))
+        real = scenario_flight._run_real(
+            dev, r, lang=scenario_flight.card_inject.device_lang(dev),
+            target_day=depart.date(), depart_hour=depart.hour,
+            depart_minute=depart.minute, lead_hours=6,
+            flight_no=scenario_flight.DEFAULT_FLIGHT_NO,
+            from_city=scenario_flight.DEFAULT_FROM_CITY,
+            from_terminal=scenario_flight.DEFAULT_FROM_TERMINAL,
+            to_city=scenario_flight.DEFAULT_TO_CITY,
+            to_terminal=scenario_flight.DEFAULT_TO_TERMINAL,
+            sender=scenario_flight.DEFAULT_SENDER, body=None,
+            off_sec=scenario_flight.OFF_SECONDS, wait_sec=wait_sec)
+        if not real.get("sms_body"):
+            raise UiError("航班短信没有写入，无法继续验证抵达接驳真实链路")
+        arrive = depart + dt.timedelta(hours=2, minutes=15)
+        r.step(f"把时间调到抵达后 {arrive:%H:%M}，派发 TIME_TICK 驱动抵达规则")
+        set_system_datetime(dev, r, arrive.date(), arrive.hour, arrive.minute)
+        dev.shell("am broadcast -a android.intent.action.TIME_TICK")
+        found, kw, box = scenario_flight.card_inject.wait_card(
+            dev, r, INTENT_ID, CARD_KEYWORDS, wait_sec=max(6, int(wait_sec)), shot_tag=CARD_TITLE)
+        if not found or box is None:
+            raise UiError("真实航班短信已写入，但抵达接驳卡未在智慧建议中出现")
+        return {"mode": "real", "path": "sms", "page_used": page,
+                "card_texts": (found,), "card_keyword": kw or "", "card_box": box,
+                "ok": True, "summary": "完成。已通过真实航班短信与抵达时间触发接驳建议卡。"}
+    if mode != "mock":
+        raise UiError("未知的接驳触发方式：只能是 real / sms / mock")
+
     def prepare(dev_, r_) -> str:
         page = transfer_apps.resolve(dev_, r_, trigger_app, drop_other)
         out["trigger_app"] = trigger_app or "auto"

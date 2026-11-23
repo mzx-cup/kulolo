@@ -1,18 +1,14 @@
 """火车卡片场景（12306 短信 → atomicbrain 火车提醒卡）。
 
-四条子流程在真机上验证过的情况（Infinix X6765 / Android 17 / 非 FANS ROM）：
+四条子流程在真机上验证过的情况（Infinix X6765 / Android 17 / FANS ROM）：
 
   首次展示    ✅ 出卡 —— 短信入库 + 把系统时间调到「发车前 3 小时」的那一整分钟，
               再手动派发一次 TimeTickEvent，桌面「智慧建议」小部件出现
-              「G3357 / 重庆北 → 成都东 / 18:40」。
+              「G12 / 上海虹桥 → 北京南 / 10:00」。
   改签        ✅ 出卡 —— 走同一条 saveTrainBooking 入库链路，短信正文换成
               「改签成功」，日期换成新行程即可。
-  待出行接驳  ❌ 出不来 —— `AITIPS_Transfer_Ride` 只由 `TrainChinaCardPublisher.sendTransferRide`
-              发出，而它的唯一上游 `TrainChinaUtils.syncFansTripCards` 挂在
-              `TrainChinaUtils.checkTrainOnWorker` 里；`EventManager.onBusEvent(TimeTickEvent)`
-              用 `shouldRunChinaTrainPipeline()`（就是 `return IS_FANS_ROM`）在两者之间分流，
-              非 FANS ROM 永远走 `TrainUtils.checkTrain`，China 那条线一步都不会执行。
-              所以本模块会先探测 FANS 开关，能跑就跑，跑不了直接给出原因，不假装成功。
+  待出行接驳  ✅ 出卡 —— FANS ROM 上由 `TrainChinaCardPublisher.sendTransferRide`
+              在发车前 90 分钟的 TimeTick 路径发出；非 FANS ROM 会被规则门槛挡住。
   退票/停运   ❌ 同理 —— `TrainChinaUtils.removeRefundedTrain` / `cancelTrainData` 全被
               同一个开关门控；而且按产品文档，延误/取消本来就只出灵动岛、不入智慧建议。
 
@@ -61,17 +57,17 @@ from scenario_courier import ensure_write_sms, insert_sms
 
 # ── 卡片文案（真机 dump 实测）────────────────────────────────────────────
 CARD_KEYWORDS = (
-    "重庆北", "成都东", "G3357",
+    "上海虹桥", "北京南", "G12",
     "火车", "出发提醒", "Train", "列车", "车次", "出行",
     "محطة", "قطار", "رحلة",
 )
 
-# ── 12306 官方班次参数（重庆北 → 成都东，每天 18:40 开）──────────────────
-DEPART_HOUR = 18
-DEPART_MINUTE = 40
-TRAIN_NO = "G3357"
-FROM_STATION = "重庆北"
-TO_STATION = "成都东"
+# ── 12306 官方班次参数（上海虹桥 → 北京南，每天 10:00 开）───────────────
+DEPART_HOUR = 10
+DEPART_MINUTE = 0
+TRAIN_NO = "G12"
+FROM_STATION = "上海虹桥"
+TO_STATION = "北京南"
 
 # 发件人按 ROM 版本分（反编译 k() 的 per-trip 门确认）：
 #   * FANS ROM（persist.sys.fans.support=1）→ 用 `12306`。因为 k() 里
@@ -90,7 +86,7 @@ LEAD_MINUTES = 180
 #   transfer（接驳卡）= 发车前 90 分钟（90min，2.6.2：时间调到发车前 90min 后锁屏亮屏）。
 # 接驳卡在 FANS 国内线由 TrainChinaUtils.maybeSendTransferRide 在「临近发车」触发，
 # 180min 太早，得推到 90min 才能命中。
-LEAD_BY_KIND = {"first": 180, "change": 180, "transfer": 90}
+LEAD_BY_KIND = {"first": 180, "change": 180, "transfer": 90, "gate": 240}
 
 # 重复触发要求换到新的一天：感知器按 date 增量扫，同一天的短信不会二次派发
 DEFAULT_DAY_OFFSET = 0
@@ -118,7 +114,13 @@ BODY_REFUND = (
 # 组件和 action 不写死（见 _dispatch）：老固件是 atomicbrain 的 DebugService，
 # 新固件只剩 DemoHost 的 RuleMockService，由 card_inject 运行时挑。
 
-CARD_TITLE_KEYWORDS = {"first": "首次展示", "change": "改签", "transfer": "待出行接驳"}
+CARD_TITLE_KEYWORDS = {"first": "首次展示", "change": "改签", "transfer": "待出行接驳", "gate": "检票口"}
+CARD_KEYWORDS_BY_KIND = {
+    "first": CARD_KEYWORDS,
+    "change": CARD_KEYWORDS,
+    "transfer": ("火车将发车", "打车", "公交地铁", "The train will depart"),
+    "gate": ("检票口", "Ticket gate", "بوابة التذكرة", "G12"),
+}
 
 
 def _shq(value: str) -> str:
@@ -274,7 +276,8 @@ def _target_depart(day: dt.date) -> dt.datetime:
 
 
 def _body_for(kind: str, day: dt.date) -> str:
-    tpl = {"first": BODY_FIRST, "change": BODY_CHANGE, "transfer": BODY_FIRST}[kind]
+    tpl = {"first": BODY_FIRST, "change": BODY_CHANGE,
+           "transfer": BODY_FIRST, "gate": BODY_FIRST}[kind]
     return tpl.format(
         month=day.month,
         day=day.day,
@@ -285,18 +288,19 @@ def _body_for(kind: str, day: dt.date) -> str:
     )
 
 
-def _card_visible(dev: Device, r: Runner):
-    hit = card_probe.find_card_fast(dev, CARD_KEYWORDS, log=r.log)
+def _card_visible(dev: Device, r: Runner, kind: str = "first"):
+    hit = card_probe.find_card_fast(dev, CARD_KEYWORDS_BY_KIND[kind], log=r.log)
     if hit is not None:
         r.log(f"桌面已出现火车卡片：「{hit.text}」（关键词 {hit.keyword}）")
     return hit
 
 
-def _watch_card(dev: Device, r: Runner, window_sec: int = CHECK_WINDOW_SEC):
+def _watch_card(dev: Device, r: Runner, window_sec: int = CHECK_WINDOW_SEC,
+                kind: str = "first"):
     deadline = time.monotonic() + window_sec
     while True:
         r.check()
-        hit = _card_visible(dev, r)
+        hit = _card_visible(dev, r, kind)
         if hit is not None:
             return hit
         left = deadline - time.monotonic()
@@ -333,6 +337,7 @@ def run(
     emit=None,
     *,
     kind: str = "first",
+    mode: str = "real",
     day_offset: int = DEFAULT_DAY_OFFSET,
     wait_sec: int = CHECK_WINDOW_SEC,
     control: dict | None = None,
@@ -341,15 +346,40 @@ def run(
 ) -> dict:
     if kind not in CARD_TITLE_KEYWORDS:
         raise UiError(f"未知的火车卡类型：{kind}（可选 {sorted(CARD_TITLE_KEYWORDS)}）")
+    mode = (mode or "real").strip().lower()
+    if mode not in ("real", "sms", "mock"):
+        raise UiError(f"未知的火车触发方式：{mode}（可选 real / sms / mock）")
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    if mode == "mock":
+        if kind == "gate":
+            import scenario_train_gate
+            return scenario_train_gate.run(dev=dev, emit=emit, change=True,
+                                           wait_sec=wait_sec, control=control,
+                                           confirm_fn=confirm_fn, ask_fn=ask_fn)
+        import scenario_aviation_common as _common
+        texts = {
+            "zh": {"tvTrainNo": TRAIN_NO, "tvFromCode": FROM_STATION,
+                   "tvToCode": TO_STATION, "tvDepartsTime": "10:00"},
+            "en": {"tvTrainNo": TRAIN_NO, "tvFromCode": "Shanghai Hongqiao",
+                   "tvToCode": "Beijing South", "tvDepartsTime": "10:00"},
+            "ar": {"tvTrainNo": TRAIN_NO, "tvFromCode": "شنغهاي هونغتشياو",
+                   "tvToCode": "بكين الجنوبية", "tvDepartsTime": "10:00"},
+        }
+        return _common.run_generic(
+            dev, emit, intent_id=card_inject.INTENT_TRAIN,
+            service_id=card_inject.SERVICE_ID[card_inject.INTENT_TRAIN],
+            card_texts_map=texts, keywords=CARD_KEYWORDS_BY_KIND[kind],
+            tag=f"train_{kind}_mock", title=f"火车卡片（{CARD_TITLE_KEYWORDS[kind]}）",
+            wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
 
     result = {"kind": kind, "train_no": TRAIN_NO, "wait_sec": wait_sec}
     label = CARD_TITLE_KEYWORDS[kind]
 
     # 待出行接驳卡：先探开关，跑不了就明确报错，不假装成功
-    if kind == "transfer" and not _fans_rom(dev):
+    if kind in ("transfer", "gate") and not _fans_rom(dev):
         raise UiError(
             "待出行接驳卡（AITIPS_Transfer_Ride）只由 TrainChinaCardPublisher 发出，"
             "而它的上游 TrainChinaUtils.checkTrainOnWorker 被 "
@@ -537,7 +567,7 @@ def run(
     time.sleep(0.8)
     dev.stayon(True)
     r.step(f"回桌面智慧建议小部件实时检查（{wait_sec} 秒）")
-    hit = _watch_card(dev, r, wait_sec)
+    hit = _watch_card(dev, r, wait_sec, kind)
     if hit is not None:
         r.pre_hit = hit
         r.shot(f"火车卡片 · {label}")
@@ -564,8 +594,9 @@ def run(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="火车卡片场景（12306 短信）")
+    ap = argparse.ArgumentParser(description="火车卡片场景（12306 短信 / mock）")
     ap.add_argument("--kind", choices=sorted(CARD_TITLE_KEYWORDS), default="first")
+    ap.add_argument("--mode", choices=["real", "sms", "mock"], default="real")
     ap.add_argument("--day-offset", type=int, default=DEFAULT_DAY_OFFSET)
     ap.add_argument("--wait-sec", type=int, default=CHECK_WINDOW_SEC)
     ap.add_argument("--serial", default=None, help="设备序列号（接了多台时必须指定）")
@@ -575,6 +606,7 @@ def main() -> None:
             dev=Device(serial=args.serial) if args.serial else None,
             emit=_cli_emit,
             kind=args.kind,
+            mode=args.mode,
             day_offset=args.day_offset,
             wait_sec=args.wait_sec,
         )

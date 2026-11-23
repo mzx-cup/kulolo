@@ -58,10 +58,8 @@ import scenario_personal_knowledge
 import scenario_worship_mode
 import scenario_battery
 import scenario_transfer_ride
-import scenario_transfer_variant
 import scenario_train_transfer
 import scenario_train_gate
-import scenario_train_variant
 from phone_ctl import Device, UiError
 
 HOST = "127.0.0.1"
@@ -309,60 +307,6 @@ def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
             "被 EventManager.shouldRunChinaTrainPipeline() 整条拦掉。"
         )
     return item
-
-
-def _train_variant_card(*, cid: str, title: str, tag: str, desc: str,
-                        variant: str, specs: list) -> dict:
-    """拼一个「通用版火车卡片 UI 形态」场景（TPK 36092 切页）。
-
-    与 _train_card 的区别：_train_card 走「写 12306 短信 → 感知器入库 →
-    TimeTick 驱动 checkTrain」那条真实链路（只有 first / change 两种，且
-    被 FANS 门槛挡掉一部分）；这里六个形态**全部走 mock 直投**，靠载荷
-    顶层的 cardData.pageId 切 TPK 页面，所以统一挂 scenario_train_variant。
-    """
-    return {
-        "id": cid,
-        "title": title,
-        "tag": tag,
-        "desc": desc,
-        "module": scenario_train_variant,
-        "group": "出行&快递服务",
-        "icon": "train",
-        "retryable": False,
-        "card_keywords": scenario_train_variant.variant_keywords(variant),
-        "hidden": {"variant": variant},
-        "params": [
-            {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
-        ],
-        "specs": specs,
-    }
-
-
-def _transfer_variant_card(*, cid: str, title: str, tag: str, desc: str,
-                           variant: str, specs: list) -> dict:
-    """拼一个「接驳建议卡 UI 形态」场景（TPK 40503 切页）。
-
-    与 transfer_ride 的区别：主场景会真的装/卸滴滴和支付宝（让真实链路也切成
-    这一页），这里**只切 pageId、不动设备** —— 不联网、不装包，纯粹看渲染。
-    """
-    return {
-        "id": cid,
-        "title": title,
-        "tag": tag,
-        "desc": desc,
-        "module": scenario_transfer_variant,
-        "group": "出行&快递服务",
-        "icon": "transit",
-        "retryable": False,
-        "card_keywords": scenario_transfer_variant.variant_keywords(variant),
-        "hidden": {"variant": variant},
-        "params": [
-            {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
-        ],
-        "specs": specs,
-    }
 
 
 # 「用哪个 App 承接接驳」：接驳卡底部那两个按钮真的靠滴滴 / 支付宝的包名跳转，
@@ -759,9 +703,9 @@ SCENARIOS = [
     },
     {
         "id": "flight_reminder",
-        "title": "航班出行卡片",
+        "title": "航班值机提醒",
         "tag": "flight · boarding · sms",
-        "desc": "让桌面智慧建议出现「MU9191 → 办理值机」那张航班卡。"
+        "desc": "让桌面智慧建议出现「FM9101 → 办理值机」那张航班卡。"
                 "默认 auto：先按真实短信链路跑 —— 把时间调到起飞前 24 小时的前"
                 "一分钟 → 用 sms-mock 技能写一条航班短信 → 息屏跨过那个整点 → "
                 "亮屏上滑解锁，解锁后盯 12 秒；没出卡就自动走主路兜底：把一条 "
@@ -779,10 +723,10 @@ SCENARIOS = [
         "retryable": False,
         "card_keywords": scenario_flight.CARD_KEYWORDS,
         "params": [
-            {"key": "mode", "type": "select", "label": "触发方式", "value": "auto",
-             "options": [{"v": "auto", "t": "自动（先短信，出不来直投）"},
-                         {"v": "mock", "t": "直投卡片（快，调试用）"},
-                         {"v": "sms", "t": "只走短信（需 FANS ROM）"}]},
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "sms",
+             "options": [{"v": "sms", "t": "真实短信（推荐，不回退直投）"},
+                         {"v": "auto", "t": "自动（短信失败才直投）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "lead_hours", "type": "number", "label": "起飞前",
              "value": 24, "min": 1, "max": 72, "unit": "小时"},
             {"key": "off_sec", "type": "number", "label": "息屏",
@@ -790,7 +734,7 @@ SCENARIOS = [
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
             {"key": "depart_hour", "type": "number", "label": "起飞时",
-             "value": 15, "min": 0, "max": 23, "unit": "点"},
+             "value": 18, "min": 0, "max": 23, "unit": "点"},
         ],
         "hidden": {"flight_no": scenario_flight.DEFAULT_FLIGHT_NO,
                    "sender": scenario_flight.DEFAULT_SENDER},
@@ -803,10 +747,10 @@ SCENARIOS = [
     },
     {
         "id": "flight_delay",
-        "title": "航班卡片（延误）",
+        "title": "航班延误提醒（仅直投）",
         "tag": "flight · delay · 延误",
-        "desc": "航班延误卡：桌面智慧建议出现「MU9191 / 上海虹桥T2 / 15:00 [延误] / "
-                "北京首都T2」—— 起飞时间右边多一个橙黄小方块写着「延误」。"
+        "desc": "航班延误卡：桌面智慧建议出现「FM9101 / 上海虹桥T2 / 18:15 [延误] / "
+                "北京大兴」—— 起飞时间右边多一个橙黄小方块写着「延误」。"
                 "它跟航班出行卡是**同一个 TPK 65376**，只是换成另一个 page："
                 "index_depart_delay.json 里 delayVisibility=visible、"
                 "delay_bg_color=#33FF5F0F、delay_text_color=#FF5F0F、"
@@ -835,7 +779,7 @@ SCENARIOS = [
     },
     {
         "id": "airport_security",
-        "title": "易安检预约卡片",
+        "title": "航班易安检预约",
         "tag": "airport_security · express security · flight",
         "desc": "让桌面智慧建议出现「易安检预约 / 查询到待出行航班，预约易安检，"
                 "过检更快速 / 立即预约」那张卡。走 mock 直投：把一条 MockIntentEvent "
@@ -858,6 +802,9 @@ SCENARIOS = [
         "retryable": False,
         "card_keywords": scenario_airport_security.CARD_KEYWORDS,
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（需支付宝）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
             ALIPAY_APP_PARAM,
@@ -871,10 +818,10 @@ SCENARIOS = [
     },
     {
         "id": "baggage_carousel",
-        "title": "行李转盘卡片",
+        "title": "航班行李转盘（仅直投）",
         "tag": "baggage · carousel · flight",
-        "desc": "让桌面智慧建议出现「MU9191 / 12 / 行李转盘 / 15:00 17:25 / "
-                "SHA PEK」那张卡。走 mock 直投：TACS 按 serviceId=22568 加载 TPK "
+        "desc": "让桌面智慧建议出现「FM9101 / 12 / 行李转盘 / 18:15 20:30 / "
+                "SHA PKX」那张卡。走 mock 直投：TACS 按 serviceId=22568 加载 TPK "
                 "渲染成卡，渲染字段是 tvFlightNo / tvBaggageNo / tvBaggageLabel / "
                 "tvFromCode / tvToCode / tvDepartsTime / tvArrivesTime。"
                 "这张卡在 atomicbrain 的 81 个预置规则 json 里**没有对应规则**，"
@@ -897,7 +844,7 @@ SCENARIOS = [
     },
     {
         "id": "transfer_ride",
-        "title": "接驳建议卡片",
+        "title": "航班抵达接驳",
         "tag": "transfer · shuttle · flight",
         "desc": "让桌面智慧建议出现「接驳建议 / 航班已抵达，可选择适合你的接驳方式 / "
                 "打车 · 公交地铁」那张卡。走 mock 直投：TACS 按 serviceId=40503 加载 "
@@ -910,8 +857,8 @@ SCENARIOS = [
                 "「点击没反应」：onClickTaxi 是显式 componentName 拉起滴滴 "
                 "SplashActivity、onClickTransit 是 alipays:// deeplink，没装就无从跳转。"
                 "这里可以用「用哪个 App 承接」手动装/卸滴滴和支付宝，并指定投哪一页。"
-                "规则 rule_id=10100 只有一条恒满足的空条件，但它只在航班抵达后由 "
-                "FlightManager 发出，所以真实链路同样被 fans 门槛挡住。"
+                "规则 rule_id=10100 只有一条恒满足的空条件，但它只在航班抵达状态由 "
+                "FlightManager 确认后发出；单纯把系统时间拨到抵达时间不能伪造这个状态。"
                 "采图时中文第 7 屏、英文第 7 屏、阿语第 6 屏露出。",
         "module": scenario_transfer_ride,
         "group": "出行&快递服务",
@@ -919,6 +866,9 @@ SCENARIOS = [
         "retryable": False,
         "card_keywords": scenario_transfer_ride.CARD_KEYWORDS,
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
             TRIGGER_APP_PARAM,
@@ -932,44 +882,6 @@ SCENARIOS = [
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
-    _transfer_variant_card(
-        cid="transfer_ride_taxi_only",
-        title="接驳建议卡片 UI · 只有打车",
-        tag="transfer · shuttle · taxi only",
-        desc="同一张接驳卡的第二个 page：index_taxi_only.json —— 底部只剩「打车」，"
-             "「公交地铁」那侧 transitVisibility 被设成 gone。"
-             "真实链路里这条分支对应 TransferRideIntent.resolvePageId() 的"
-             "「只装了滴滴、没装支付宝」：PMUtils.isAppInstalled(com.sdu.didi.psnger)"
-             "为真、com.eg.android.AlipayGphone 为假，就返回这个名字。"
-             "这里只切渲染页、**不动设备上的 App**；"
-             "想让真实链路也切成这一页，用主场景「接驳建议卡片」的「用哪个 App 承接」。",
-        variant="taxi_only",
-        specs=[
-            {"k": "主路", "v": "直投 40503 + pageId 切页"},
-            {"k": "页", "v": "index_taxi_only.json"},
-            {"k": "版式", "v": "只剩「打车」，公交地铁 gone"},
-            {"k": "App", "v": "只装滴滴（真链路）"},
-        ],
-    ),
-    _transfer_variant_card(
-        cid="transfer_ride_transit_only",
-        title="接驳建议卡片 UI · 只有公交地铁",
-        tag="transfer · shuttle · transit only",
-        desc="同一张接驳卡的第三个 page：index_transit_only.json —— 底部只剩「公交地铁」，"
-             "「打车」那侧 taxiVisibility 被设成 gone。"
-             "真实链路里这条分支是「只装了支付宝、没装滴滴」：resolvePageId() 查到"
-             "com.eg.android.AlipayGphone 在、滴滴不在就返回它。"
-             "点「公交地铁」走的是 alipays://platformapi/startapp?appId=200011235 这个"
-             "deeplink，所以没装支付宝时这一页先出来了、点下去也没反应。"
-             "这里只切渲染页、不动设备；要连装/卸一起做，用主场景的「用哪个 App 承接」。",
-        variant="transit_only",
-        specs=[
-            {"k": "主路", "v": "直投 40503 + pageId 切页"},
-            {"k": "页", "v": "index_transit_only.json"},
-            {"k": "版式", "v": "只剩「公交地铁」，打车 gone"},
-            {"k": "App", "v": "只装支付宝（真链路）"},
-        ],
-    ),
     _life_card(
         cid="navi_amap_widget",
         title="导航卡片（高德通勤）",
@@ -1084,46 +996,52 @@ SCENARIOS = [
     ),
     _train_card(
         cid="train_first_show",
-        title="火车卡片（首次展示）",
+        title="火车出发提醒",
         tag="train · 12306 · sms",
-        desc="写一条 12306 购票短信（G3357 重庆北→成都东 18:40），"
+        desc="写一条 12306 购票短信（G12 上海虹桥→北京南 10:00），"
              "把系统时间挪到发车前 6 小时内让感知器解析入库，"
              "再跳到发车前 3 小时那一分钟派发 TimeTickEvent，"
-             "桌面智慧建议出现「G3357 / 重庆北 → 成都东 / 18:40」。",
+             "桌面智慧建议出现「G12 / 上海虹桥 → 北京南 / 10:00」。",
         kind="first",
         supported=True,
         params=[
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "实时检查",
              "value": 25, "min": 5, "max": 120, "unit": "秒"},
             {"key": "day_offset", "type": "number", "label": "目标日期往后挪",
              "value": 0, "min": 0, "max": 30, "unit": "天"},
         ],
         specs=[
-            {"k": "车次", "v": "G3357 重庆北→成都东"},
-            {"k": "发车", "v": "每天 18:40"},
+            {"k": "车次", "v": "G12 上海虹桥→北京南"},
+            {"k": "发车", "v": "每天 10:00"},
             {"k": "出卡时机", "v": "发车前 3 小时"},
-            {"k": "发件人", "v": "10690300（不能写 12306）"},
+            {"k": "发件人", "v": "12306（FANS ROM）"},
         ],
     ),
     _train_card(
         cid="train_change",
-        title="火车卡片（改签）",
+        title="火车改签提醒",
         tag="train · 12306 · change",
         desc="改签短信模板，姓名用「莓兔冻」。同样在发车前 6 小时内写短信入库，"
              "再跳到发车前 3 小时派发 TimeTickEvent 出卡。"
              "注意：TrainUtils 判重只看车次号、不看日期，"
-             "上一趟 G3357 还留在 TRAIN_SET 里会直接 has cache 丢弃，"
+             "上一趟 G12 还留在 TRAIN_SET 里会直接 has cache 丢弃，"
              "模块会先把时间推过旧行程 1 小时触发过期清理再重试。",
         kind="change",
         supported=True,
         params=[
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "实时检查",
              "value": 25, "min": 5, "max": 120, "unit": "秒"},
             {"key": "day_offset", "type": "number", "label": "目标日期往后挪",
              "value": 0, "min": 0, "max": 30, "unit": "天"},
         ],
         specs=[
-            {"k": "车次", "v": "G3357 重庆北→成都东"},
+            {"k": "车次", "v": "G12 上海虹桥→北京南"},
             {"k": "短信", "v": "改签成功模板"},
             {"k": "出卡时机", "v": "发车前 3 小时"},
             {"k": "判重", "v": "只看车次号"},
@@ -1131,15 +1049,16 @@ SCENARIOS = [
     ),
     {
         "id": "train_transfer_ride",
-        "title": "火车卡片（待出行接驳）",
+        "title": "火车出发接驳",
         "tag": "train · transfer · ride · shuttle",
         "desc": "火车待出行接驳卡：桌面智慧建议出现「火车将发车 / 可选择适合你的抵达方式 / "
                 "打车 · 公交地铁」。它跟航班抵达后的接驳建议卡是**同一个 TPK 40503**，"
                 "「火车将发车」这句文案本来就写在 TPK 的 i18n 里（train_arrived），"
                 "只是把 tvTitle 换成它。走 mock 直投：TACS 按 serviceId=40503 加载 TPK "
                 "渲染成卡，渲染字段是 tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel。"
-                "火车真实链路被 fans 门槛挡死（updateTrainInfo / refreshTrainStatus / "
-                "saveTrainData 三处都是 skip not fans rom），但直投不受影响 —— "
+                "火车真实链路在 FANS ROM 上可走短信解析与 TimeTick；非 FANS ROM "
+                "才会被 updateTrainInfo / refreshTrainStatus / saveTrainData 的门槛挡住。"
+                "直投不受设备规则门槛影响 —— "
                 "TransferRideIntent 里没有 IS_FANS_ROM 引用。"
                 "真机实测第 0 屏就露出，卡片本体 (611,213)-(1153,801)。"
                 "选页规则跟航班版完全一样：反编译里 TransferRideIntent.resolvePageId() "
@@ -1152,6 +1071,9 @@ SCENARIOS = [
         "retryable": False,
         "card_keywords": scenario_train_transfer.CARD_KEYWORDS,
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
             TRIGGER_APP_PARAM,
@@ -1168,24 +1090,26 @@ SCENARIOS = [
     },
     {
         "id": "train_gate_change",
-        "title": "火车卡片（检票口变更）",
+        "title": "火车检票口变更",
         "tag": "train · ticket gate · change · 变更",
         "desc": "火车检票口变更卡：桌面智慧建议出现「D7923 / 09:30 重庆西 / "
                 "B15 [变更] / 检票口」—— 检票口号码右边多一个橙黄小方块写着「变更」。"
                 "它不是新卡，是 TPK 49171（trainreminder_China）的**另一个 page**："
                 "index_ticket_gate_change.json 里 delayVisibility=visible、"
                 "delay_bg_color=#33FF5F0F、delay_22_image=@tpk/assets/images/change.png。"
-                "触发方式是直投时在载荷顶层发 cardData.pageId —— 这就是 "
-                "TrainChinaCardPublisher.sendGateTrainIntent(Z) 在 bool 为 true 时"
-                "干的事。火车真实链路四条入口全被 fans 挡死"
-                "（updateTrainInfo / refreshTrainStatus / saveTrainData / transferRide "
-                "都是 skip not fans rom），所以这张卡**只有直投一条路，没有 mode=sms**。",
+                "真实路径先由 12306 短信入库并生成常态检票口卡；只有设备收到真实的"
+                "检票口更新状态时才会切换到变更页。直投时则在载荷顶层发 cardData.pageId，"
+                "这就是 TrainChinaCardPublisher.sendGateTrainIntent(Z) 在 bool 为 true 时"
+                "干的事。非 FANS ROM 会被火车规则入口门控，但 FANS ROM 可选择真实短信路径。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
         "retryable": False,
         "card_keywords": scenario_train_gate.CARD_KEYWORDS,
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
         ],
@@ -1198,7 +1122,7 @@ SCENARIOS = [
     },
     {
         "id": "train_gate",
-        "title": "火车卡片（检票口 · 常态）",
+        "title": "火车检票口提醒",
         "tag": "train · ticket gate · normal",
         "desc": "火车卡的另一种 UI：同样「D7923 / 09:30 重庆西」，底部那块半透明"
                 "面板里只有「B15 / 检票口」，**没有橙黄色的「变更」小方块**。"
@@ -1207,8 +1131,8 @@ SCENARIOS = [
                 "（visible+橙底 vs gone+透明）。真实链路里，"
                 "TrainChinaCardPublisher.sendGateTrainIntent(Z) 的 Z=false 就走这一页："
                 "12306 短信解析出车次/检票口之后第一次出卡是常态，"
-                "只有检票口真的变了才会补一张「变更」。但火车四条入口全被 fans 挡死，"
-                "所以这里同样只有直投一条路。",
+                "只有检票口真的变了才会补一张「变更」。非 FANS ROM 会被火车规则入口门控，"
+                "FANS ROM 可选择真实短信路径。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1219,6 +1143,9 @@ SCENARIOS = [
         "card_keywords": scenario_train_gate.CARD_KEYWORDS_NORMAL,
         "hidden": {"change": False},
         "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+                         {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
         ],
@@ -1229,113 +1156,6 @@ SCENARIOS = [
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
-    _train_variant_card(
-        cid="train_ui_index",
-        title="火车卡片 UI · 竖排四段",
-        tag="train · ui · index",
-        desc="通用版火车 TPK（36092）的**首页** index.json —— 桌面智慧建议出现"
-             "「G9401 / 重庆北 / 火车圆图标 / 成都东 / 06:40 PM, 15 Jun」，"
-             "车次在上、站名夹着火车图标在下、发车时间是灰字。"
-             "它就是最常被当成「火车卡片」的那张，实机上 depart-6h 的 "
-             "sendNormalTrainIntent 和 depart-3h 的 sendIndiaTrainIntent 都走这一页。"
-             "触发方式是直投时在载荷顶层发 cardData.pageId=index.json。",
-        variant="index",
-        specs=[
-            {"k": "主路", "v": "直投 36092 + pageId 切页"},
-            {"k": "页", "v": "index.json"},
-            {"k": "版式", "v": "车次 / 站名+图标 / 灰字时间"},
-            {"k": "真实入口", "v": "depart-6h 与 depart-3h"},
-        ],
-    ),
-    _train_variant_card(
-        cid="train_ui_2info",
-        title="火车卡片 UI · 发车时间黑字",
-        tag="train · ui · 2info",
-        desc="通用版火车 TPK 的 index_2info.json。它和 index.json **逐节点完全相同**，"
-             "唯一的差别是发车时间那一行的 textColor 从 card_subtitle_color"
-             "（#99000000 灰）改成 card_title_color（#E6000000 黑）—— "
-             "把两个 page 的 JSON 做 unified diff 只有这一行。"
-             "所以在桌面上看着几乎一样，肉眼很难分辨，但它是 TPK 里真实存在的第 9 页之一。"
-             "收进来是为了「页名能对上」：如果线上发现某条链路下发的是 2info，"
-             "这里能一键复现，不用怀疑是不是 index。",
-        variant="2info",
-        specs=[
-            {"k": "主路", "v": "直投 36092 + pageId 切页"},
-            {"k": "页", "v": "index_2info.json"},
-            {"k": "与 index 差异", "v": "仅时间行 textColor 灰→黑"},
-            {"k": "肉眼", "v": "几乎不可分辨"},
-        ],
-    ),
-    _train_variant_card(
-        cid="train_ui_3word",
-        title="火车卡片 UI · 三站名同行",
-        tag="train · ui · 3word",
-        desc="通用版火车 TPK 的 index_3word.json —— 这张排版明显不同："
-             "「重庆北 [火车图标] 成都东」三个元素挤在同一行，下面一大片留白，"
-             "再一行灰字「发车」+ 发车时间。它比别的页多一个 data 键 tvDepartsLabel"
-             "（TPK 默认值是英文 Departs），不传就会在中文卡上冒出一行英文。"
-             "这一页名在 classes16.dex 里没有字符串命中，是配置驱动/运行时按数据形态选的，"
-             "所以只能直投复现。",
-        variant="3word",
-        specs=[
-            {"k": "主路", "v": "直投 36092 + pageId 切页"},
-            {"k": "页", "v": "index_3word.json"},
-            {"k": "版式", "v": "站名同行 + 「发车」+ 时间"},
-            {"k": "额外键", "v": "tvDepartsLabel"},
-        ],
-    ),
-    _train_variant_card(
-        cid="train_ui_depart_time",
-        title="火车卡片 UI · 时间贴着出发站",
-        tag="train · ui · depart-time",
-        desc="通用版火车 TPK 的 index_depart_time.json —— 发车时间不再压在卡片底部，"
-             "而是**紧贴出发站名字下方**，再往下才是火车图标和到达站。"
-             "这一页用的底图也换成了 card_bg_new.png（index 用的是 card_bg.png）。"
-             "视觉上像是把「站名 + 时间」当成一组信息块来强调。",
-        variant="depart_time",
-        specs=[
-            {"k": "主路", "v": "直投 36092 + pageId 切页"},
-            {"k": "页", "v": "index_depart_time.json"},
-            {"k": "版式", "v": "时间紧跟出发站下方"},
-            {"k": "底图", "v": "card_bg_new.png"},
-        ],
-    ),
-    _train_variant_card(
-        cid="train_ui_seat",
-        title="火车卡片 UI · 座位号",
-        tag="train · ui · seat",
-        desc="通用版火车 TPK 的 index_seat.json —— 发车前 15 分钟那一档"
-             "（TrainUtils.checkTrain 的 depart-900000 分支，sendSeatTrainIntent 发的）"
-             "会切到这一页：车次下面用大字打「06车车11C」，再一行灰字「座位号」，"
-             "底部一块白圆角面板里放发车时间和站名，火车图标染成品牌蓝。"
-             "座位号由 tvSeatNoPrefix / tvSeatNoUnit / tvSeatNoSuffix 三段拼出来。"
-             "注意：短信里没解析出座位号时真实链路会直接 return，不出这张卡。",
-        variant="seat",
-        specs=[
-            {"k": "主路", "v": "直投 36092 + pageId 切页"},
-            {"k": "页", "v": "index_seat.json"},
-            {"k": "版式", "v": "座位号大字 + 底部面板"},
-            {"k": "真实入口", "v": "depart-15min（需有座位号）"},
-        ],
-    ),
-    _train_variant_card(
-        cid="train_ui_gate",
-        title="火车卡片 UI · 检票口（通用版）",
-        tag="train · ui · gate",
-        desc="通用版火车 TPK 的 index_ticket_gate.json —— 和座位号那张同一个骨架，"
-             "只是大字位置换成检票口「B15」+ 灰字「检票口」。"
-             "**注意它和「火车卡片（检票口 · 常态）」不是一张卡**：那个是"
-             "国内版 TPK 49171 的 index_ticket_gate.json（车次 D7923、站名在面板里、"
-             "有橙黄「变更」黄块的兄弟页），而这张属于通用版 36092。"
-             "两者长得像但 intent 和 serviceId 都不同，排查时要看清日志里的 36092 / 49171。",
-        variant="gate",
-        specs=[
-            {"k": "主路", "v": "直投 36092 + pageId 切页"},
-            {"k": "页", "v": "index_ticket_gate.json"},
-            {"k": "版式", "v": "检票口大字 + 底部面板"},
-            {"k": "易混", "v": "≠ 49171 的检票口常态卡"},
-        ],
-    ),
     {
         "id": "boomplay_recent_music",
         "title": "最近音乐卡片",
@@ -2142,6 +1962,33 @@ def _wire_freq_params() -> None:
         if extra:
             sce["params"] = extra + params
 
+
+# 出行&快递服务按用户实际使用顺序排列：航班主卡 → 航班附属卡 → 火车主卡 →
+# 火车附属卡 → 快递/其它服务。其余分组保持原注册顺序。
+_TRAVEL_ORDER = {
+    "flight_reminder": 10,
+    "flight_delay": 20,
+    "airport_security": 30,
+    "baggage_carousel": 40,
+    "transfer_ride": 50,
+    "train_first_show": 60,
+    "train_change": 70,
+    "train_transfer_ride": 80,
+    "train_gate_change": 90,
+    "train_gate": 100,
+    "courier_parcel": 110,
+}
+_scenario_order = {id(s): i for i, s in enumerate(SCENARIOS)}
+_group_order = {}
+for _s in SCENARIOS:
+    _group_order.setdefault(_s.get("group") or "", _scenario_order[id(_s)])
+SCENARIOS.sort(key=lambda s: (
+    _group_order.get(s.get("group") or "", _scenario_order[id(s)]),
+    (_TRAVEL_ORDER.get(s.get("id"), 999999)
+     if s.get("group") == "出行&快递服务"
+     else _group_order.get(s.get("group") or "", _scenario_order[id(s)])),
+    _scenario_order[id(s)],
+))
 
 _wire_freq_params()
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}

@@ -65,6 +65,7 @@ from __future__ import annotations
 import card_inject
 import scenario_aviation_common as common
 from scenario_birthday import _cli_emit
+from phone_ctl import UiError
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Train_Reminder_China"
 SERVICE_ID = "49171"
@@ -153,14 +154,26 @@ def card_texts(lang: str, change: bool = True) -> dict[str, str]:
 
 
 def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
+        mode: str = "mock",
         change: bool = True,
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
-    """直投火车卡：``change=True`` 出「检票口变更」，否则出正常检票口。
+    """按真实短信或直投触发火车检票口卡。
 
-    没有 ``mode`` 参数 —— 火车卡的真实短信链路四条入口全部被 fans 属性
-    挡着（见模块 docstring），只有直投这一条路。
+    ``mode=real`` 走 12306 短信入库与火车规则；``mode=mock`` 走 pageId 直投。
+    检票口“变更”页只有在设备收到真实检票口更新状态时才会由规则切换，
+    纯短信只能稳定验证常态检票口页。
     """
+    mode = (mode or "mock").strip().lower()
+    if mode in ("real", "sms"):
+        import scenario_train_card
+        result = scenario_train_card.run(
+            dev=dev, emit=emit, kind="gate", mode="real",
+            wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+        result["mode"] = "real"
+        return result
+    if mode != "mock":
+        raise UiError("未知的检票口触发方式：只能是 real / sms / mock")
     return common.run_generic(
         dev, emit,
         intent_id=INTENT_ID, service_id=SERVICE_ID,
@@ -194,6 +207,7 @@ if __name__ == "__main__":
         dev = _Device(serial=ns.serial)
     try:
         out = run(dev=dev, emit=_cli_emit, wait_sec=ns.wait_sec,
+                  mode="mock",
                   change=not ns.normal)
         print("\n完成：", out)
     except UiError as exc:
