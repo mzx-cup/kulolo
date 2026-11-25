@@ -41,6 +41,7 @@ import scenario_app_suggest
 import scenario_baggage_carousel
 import scenario_birthday
 import scenario_boomplay_music
+import scenario_visha_music
 import scenario_courier
 import scenario_cross_region
 import scenario_festival
@@ -1154,6 +1155,40 @@ SCENARIOS = [
             {"k": "页", "v": "index_ticket_gate.json"},
             {"k": "黄标", "v": "无（delayVisibility=gone）"},
             {"k": "语言", "v": "中 / 英 / 阿"},
+        ],
+    },
+    {
+        "id": "visha_music_suggest",
+        "title": "Visha 音乐建议",
+        "tag": "life · music · visha",
+        "desc": "先检查桌面 4×2 智慧建议，没有则自动进入小部件选择器添加。"
+                "要求 Visha 已安装、已登录且有使用习惯；发送 AppSuggestEvent，"
+                "可选择模拟耳机连接。未戴耳机推荐排名须在 TOP2，戴耳机放宽到 TOP8。"
+                "每天最多 3 次；点击后消失，置顶 15 分钟、有效曝光 30 分钟、存在 60 分钟。"
+                "登录、最低版本及习惯时段仍由设备侧规则判断。",
+        "module": scenario_visha_music,
+        "group": "生活",
+        "icon": "music",
+        "retryable": False,
+        "no_cache_clear": True,
+        "card_keywords": scenario_visha_music.CARD_KEYWORDS,
+        "params": [
+            {"key": "headset", "type": "select", "label": "耳机状态",
+             "value": "connected", "options": [
+                 {"v": "connected", "t": "模拟已连接（TOP8）"},
+                 {"v": "disconnected", "t": "模拟未连接（TOP2 / 习惯时段）"},
+                 {"v": "keep", "t": "保留手机实际状态"},
+             ]},
+            {"key": "wait_sec", "type": "number", "label": "找卡超时",
+             "value": 60, "min": 5, "max": 300, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "应用", "v": "Visha（com.transsion.magicshow），须已登录"},
+            {"k": "宿主", "v": "4×2 智慧建议（自动检查 / 添加）"},
+            {"k": "推荐排名", "v": "耳机 TOP8 / 无耳机 TOP2；本次列表仅 Visha，排名 1"},
+            {"k": "每天上限", "v": "3 次（设备侧执行）"},
+            {"k": "置顶 / 曝光 / 存在", "v": "15 / 30 / 60 分钟"},
+            {"k": "消失", "v": "点击卡片；跳转 Visha 音乐播放器"},
         ],
     },
     {
@@ -3134,7 +3169,10 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
     if png and hit.box:
         try:
             from tools import make_card_art
-            png = make_card_art.cutout_png(png, box=hit.box)
+            if sid == "visha_music_suggest":
+                png = scenario_visha_music.cutout_card(png, hit.box)
+            else:
+                png = make_card_art.cutout_png(png, box=hit.box)
         except Exception as exc:  # noqa: BLE001 —— 抠图失败不能让识别白跑
             log(f"抠图失败，改用原始裁切：{exc}")
             try:

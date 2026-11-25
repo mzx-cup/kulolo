@@ -132,6 +132,17 @@ def find_adb() -> str | None:
         os.environ.setdefault("ADBUTILS_ADB_PATH", found)
         return found
 
+    # macOS 上的 adb 基本都来自 Homebrew，而 Homebrew 的 bin 不一定在 PATH 里：
+    # 从 Finder 启动的 GUI 进程只用 launchd 的默认 PATH（/usr/bin:/bin:...），
+    # Codex / VS Code 的任务沙箱也会把 PATH 换成它自己那套精简值。这两种情况下
+    # shutil.which("adb") 都是 None，而设备明明插着、adb 也确实装着，于是整个
+    # 应用表现为「检测不到设备」。所以显式再探一遍标准安装位置。
+    if os.name != "nt":
+        for cand in ("/opt/homebrew/bin/adb", "/usr/local/bin/adb"):
+            if Path(cand).is_file():
+                os.environ.setdefault("ADBUTILS_ADB_PATH", cand)
+                return cand
+
     exe = "adb.exe" if os.name == "nt" else "adb"
     for cand in (resource_path("adb", exe), resource_path(exe), resource_path("bin", exe)):
         if cand.is_file():

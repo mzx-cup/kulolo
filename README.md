@@ -220,6 +220,34 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
    `atomiccore`）后按原步骤整轮重试一次；两轮都不出才判失败。
 6. 桌面出现一键点餐卡片 → 截图确认
 
+### Visha 音乐建议（4×2）
+
+场景 `visha_music_suggest`（生活组），实现为 `scenario_visha_music.py`。
+前提为已安装支持此卡的 Visha（`com.transsion.magicshow`）、已登录、有使用习惯。
+最低 APK 版本尚未提供，不写死版本号，也不把安装成功当成登录成功。
+
+1. 先检查当前桌面页，再从起始页向两侧最多各查 8 页，找到即保留该页。
+   不要求小部件位于首页；不因相邻页文案重复而提前结束，也不选中离屏节点。
+   现有宿主通过控件身份、
+   智慧建议标签、宽高联合识别（控件树通常不暴露格数，几何判定仍需真机验证）。
+   未找到则长按空白 → 小部件 → 智慧建议 → 向左滑动切到右侧预览，
+   明确读到 `4×2` 后点击添加到桌面，再返回桌面复查。无空间或尺寸不明时，
+   发送 `widget_setup_required` 专用事件，前端弹窗说明手动添加步骤并结束本轮；
+   手动添加后重新点“一键运行”再检查，不在等待超时后自动执行触发。
+2. 发 `AppSuggestEvent`，`app_list=["com.transsion.magicshow"]`；列表内排名为 1。
+   需求中的 TOP2 / TOP8 按应用推荐排名理解，不是卡片轮播位置。
+3. 参数可选模拟连接 / 断开耳机，或保留实际状态。模拟用 `HEADSET_PLUG`
+   （`state=1/0,type=1`）；连接时门槛放宽到 TOP8，未连接为 TOP2 且须满足习惯时段。
+   复用项目的显式组件 `start-service` 通道，避免前台服务超时崩溃。
+4. 默认实时检查 60 秒，在宽型智慧建议内竖滑轮播找卡，命中后通过 `pre_hit`
+   直接裁切入库，保留当前桌面页。宽卡不用公共 2×2 正方形裁切算法。
+   不点击卡片（点击会消失）、不清桌面或原子服务数据、不自动改时间绕频控。
+
+产品频控由设备执行：每天最多 **3 次**，置顶 **15 分钟**、有效曝光 **30 分钟**、
+存在 **60 分钟**，点击后消失并跳转音乐播放器。事件送达只表示投递成功，
+不代表账号 / 习惯 / 频控通过。识别关键词取设计稿独有标题和 `Songs & Shows`，
+不使用裸 Visha / Music，以免误认图标；中阿文实际卡面待真机采样后补齐。
+
 ### 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）
 
 这五张卡在分组 **`生活`** 下，共用 `scenario_life_card.py` 一套实现，差异全在
@@ -2358,10 +2386,38 @@ python build_exe.py
 
 - Python 3.12（仅此一项需要已安装）
 - adbutils、Pillow（`pip install adbutils pillow`，本机已装）
+- **adb 本体**（`adb` 可执行文件，不在 pip 里）：
+  macOS `brew install --cask android-platform-tools`，装完在 `/opt/homebrew/bin/adb`。
+  Homebrew Python 受 PEP 668 保护，pip 要加 `--user --break-system-packages`
+  （或直接用 conda 的解释器）。
 - 手机：开发者选项 → USB 调试开启，插线后在弹窗点「允许」
 
 零 pip 新装；uiautomator2 因 Android 17 兼容问题未使用，
 控件定位走平台自带 `uiautomator dump`。
+
+### adb daemon 必须由宿主机起（不要让它落在沙箱里）
+
+`adb` 客户端连不上 5037 时会**自己拉一个 daemon**。如果这个客户端跑在
+Codex / 其它 seatbelt 沙箱里，拉起的那份 daemon 有两个后果：
+
+1. 它拿不到 USB（IOKit 被 seatbelt 挡：`usb_osx.cpp:168 Unable to create an
+   interface plug-in`），`adb devices` 是空列表；
+2. 它却占住了 `127.0.0.1:5037`，于是**宿主机上的 adb 也变成空列表**。
+
+也就是说「USB 访问不了」往往不是 USB 的问题，而是有人把 daemon 起在了错误的上下文里。
+本机用 LaunchAgent 把 daemon 钉在宿主侧（`~/Library/LaunchAgents/com.kulolo.adb-daemon.plist`，
+`adb -L tcp:5037 nodaemon server`，KeepAlive 崩溃自愈）：
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.kulolo.adb-daemon.plist  # 装载
+launchctl bootout   gui/$(id -u)/com.kulolo.adb-daemon                              # 卸载
+launchctl list | grep kulolo                                                        # 看状态
+```
+
+daemon 已经在跑时，沙箱里的 `adb start-server` 是空操作，不会再抢走 5037。
+`runtime_paths.find_adb()` 另外补了 `/opt/homebrew/bin/adb`、`/usr/local/bin/adb`
+的硬编码回退——GUI 从 Finder 启动、或沙箱把 PATH 精简成 `/usr/bin:/bin` 时，
+`shutil.which("adb")` 是 `None`，不补这一步会表现为「检测不到设备」。
 
 **只想用不改前端的话，不需要 Node**：`web/` 里已经是构建好的产物，
 `python main.py` 直接打开就能用。只有改前端界面时才需要 Node 20+：

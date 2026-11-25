@@ -274,6 +274,15 @@ export function renderEvent(e: RunEvent, run: RunSnapshot | null): void {
         if (state.pendingConfirm) state.verifyOpen = true;
       }, 280);
       break;
+    case "widget_setup_required":
+      appendLine("err", e.prompt);
+      if (!replaying) {
+        state.widgetSetupSerial = state.selectedSerial;
+        state.widgetSetupPrompt = e.prompt;
+        state.widgetSetupDetail = e.detail ?? "";
+        state.widgetSetupOpen = true;
+      }
+      break;
     case "ask":
       /* OOBE 国家询问已经下线：后端不再发 ask（改成开跑前自动检测 + 置灰）。
          万一收到历史事件，只记一行日志，不再弹窗拦住流程。 */

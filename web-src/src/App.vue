@@ -8,6 +8,7 @@ import ParamsPop from "@/components/ParamsPop.vue";
 import ModalVerify from "@/components/ModalVerify.vue";
 import ModalRetry from "@/components/ModalRetry.vue";
 import ModalStop from "@/components/ModalStop.vue";
+import ModalWidgetSetup from "@/components/ModalWidgetSetup.vue";
 import ShotLightbox from "@/components/ShotLightbox.vue";
 import CardZoom from "@/components/CardZoom.vue";
 import ResultFx from "@/components/ResultFx.vue";
@@ -37,6 +38,7 @@ export default defineComponent({
     ModalVerify,
     ModalRetry,
     ModalStop,
+    ModalWidgetSetup,
     ShotLightbox,
     CardZoom,
     ResultFx,
@@ -63,6 +65,12 @@ export default defineComponent({
           t.tagName === "SELECT" ||
           t.isContentEditable);
       const meta = e.ctrlKey || e.metaKey;
+
+      if (state.widgetSetupOpen && state.widgetSetupSerial === state.selectedSerial) {
+        if (e.key === "Escape") state.widgetSetupOpen = false;
+        if (e.key === "Escape" || (meta && e.key === "Enter")) e.preventDefault();
+        return;
+      }
 
       if (meta && (e.key === "k" || e.key === "K")) {
         e.preventDefault();
@@ -376,6 +384,7 @@ export default defineComponent({
   <ModalVerify />
   <ModalRetry />
   <ModalStop />
+  <ModalWidgetSetup />
   <ShotLightbox />
   <CardZoom />
   <ResultFx />

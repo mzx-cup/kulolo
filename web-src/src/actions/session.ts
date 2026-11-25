@@ -185,6 +185,7 @@ export function resetRunUi(): void {
   state.elapsedFade = false;
   state.verifyOpen = false;
   state.askOpen = false;
+  state.widgetSetupOpen = false;
   state.retryOpen = false;
   state.stopOpen = false;
   state.pendingConfirm = false;

@@ -136,6 +136,12 @@ export interface AskEvent extends EventBase {
   prompt?: string;
 }
 
+export interface WidgetSetupEvent extends EventBase {
+  t: "widget_setup_required";
+  prompt: string;
+  detail?: string;
+}
+
 export interface PauseEvent extends EventBase {
   t: "pause";
 }
@@ -179,6 +185,7 @@ export type RunEvent =
   | DoneEvent
   | ConfirmEvent
   | AskEvent
+  | WidgetSetupEvent
   | CardEvent
   | PauseEvent
   | ResumeEvent
