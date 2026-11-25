@@ -83,6 +83,8 @@ SCENARIO_FREQ: dict[str, tuple[str, int, int]] = {
     "music_recent_widget": ("day", 1, 3),
     "ximalaya_audiobook_widget": ("day", 1, 3),
     "boomplay_recent_music": ("hour", 2, 3),
+    # Visha 10104：当前设备 DayCountAbility 实测每天 2 次，自动模式满额后顺延一天。
+    "visha_music_suggest": ("day", 1, 2),
     # ── 同一天只下发一次的提醒卡 ──
     "wake_alarm_delay": ("day", 1, 2),
     "alarm_early_prompt": ("day", 1, 2),

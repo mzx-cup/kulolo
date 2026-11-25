@@ -220,33 +220,66 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
    `atomiccore`）后按原步骤整轮重试一次；两轮都不出才判失败。
 6. 桌面出现一键点餐卡片 → 截图确认
 
-### Visha 音乐建议（4×2）
+### Visha 音乐建议（2×2）
 
 场景 `visha_music_suggest`（生活组），实现为 `scenario_visha_music.py`。
-前提为已安装支持此卡的 Visha（`com.transsion.magicshow`）、已登录、有使用习惯。
-最低 APK 版本尚未提供，不写死版本号，也不把安装成功当成登录成功。
+前提为已安装支持此卡的 Visha（`com.transsion.magicshow`）、具备音乐卡使用资格。
+需求图写有登录要求，但当前真机 Visha 4.17.0.088 的资格实现无需登录；以实际接口结果为准。
+运行先调用 `content://com.transsion.magicshow.smartcard`，method=`query`、arg=`music_reactivate`。
+明确返回 `is_can_show_music=false` 时在发送事件前停止，提示补足使用记录；没有明确字段时保留未知并继续由设备规则判定。
 
-1. 先检查当前桌面页，再从起始页向两侧最多各查 8 页，找到即保留该页。
-   不要求小部件位于首页；不因相邻页文案重复而提前结束，也不选中离屏节点。
-   现有宿主通过控件身份、
-   智慧建议标签、宽高联合识别（控件树通常不暴露格数，几何判定仍需真机验证）。
-   未找到则长按空白 → 小部件 → 智慧建议 → 向左滑动切到右侧预览，
-   明确读到 `4×2` 后点击添加到桌面，再返回桌面复查。无空间或尺寸不明时，
-   发送 `widget_setup_required` 专用事件，前端弹窗说明手动添加步骤并结束本轮；
-   手动添加后重新点“一键运行”再检查，不在等待超时后自动执行触发。
+1. 使用桌面现有的 **2×2 智慧建议**。场景不会长按桌面、进入小部件选择器、
+   添加或修改任何小部件；找卡时从起始页向两侧最多各查 8 页。
 2. 发 `AppSuggestEvent`，`app_list=["com.transsion.magicshow"]`；列表内排名为 1。
    需求中的 TOP2 / TOP8 按应用推荐排名理解，不是卡片轮播位置。
 3. 参数可选模拟连接 / 断开耳机，或保留实际状态。模拟用 `HEADSET_PLUG`
    （`state=1/0,type=1`）；连接时门槛放宽到 TOP8，未连接为 TOP2 且须满足习惯时段。
    复用项目的显式组件 `start-service` 通道，避免前台服务超时崩溃。
-4. 默认实时检查 60 秒，在宽型智慧建议内竖滑轮播找卡，命中后通过 `pre_hit`
-   直接裁切入库，保留当前桌面页。宽卡不用公共 2×2 正方形裁切算法。
+4. 默认实时检查 60 秒，在各桌面页的 2×2 智慧建议中找卡，命中后通过 `pre_hit`
+   直接裁切入库并保留当前桌面页。识别必须同时命中
+   `com.transsion.magicshow:id/smart_suggest_title`、实拍文案和智慧建议宿主，结果固定记录为 `actual_layout=2×2`。
    不点击卡片（点击会消失）、不清桌面或原子服务数据、不自动改时间绕频控。
 
-产品频控由设备执行：每天最多 **3 次**，置顶 **15 分钟**、有效曝光 **30 分钟**、
-存在 **60 分钟**，点击后消失并跳转音乐播放器。事件送达只表示投递成功，
-不代表账号 / 习惯 / 频控通过。识别关键词取设计稿独有标题和 `Songs & Shows`，
-不使用裸 Visha / Music，以免误认图标；中阿文实际卡面待真机采样后补齐。
+产品需求频控为每天最多 **3 次**；但当前设备预置的 `VISHA_MUSIC.json` / `VISHA_MUSIC_HABIT.json`
+日上限实测为 **2 次**。此外卡片存在 **60 分钟**、有效曝光 **30 分钟**，点击后才消失并跳转音乐播放器。
+事件送达只表示投递成功，
+不代表使用资格 / 习惯 / 频控通过。当前识别真机中文文案“音乐与视频 / 尽享精彩时刻”，
+并同时校验 Visha 资源 ID 与智慧建议宿主，不使用裸 Visha / Music 误认应用图标；阿文待采样。
+场景预览使用 `visha_music_actual_zh.png` 真机图；用户图二留作 `visha_music_design.png` 设计参考。
+2026-11-25 真机 LK7k 继续排查结论：
+
+- Visha 版本为 4.17.0.088；当前规则只使用首页既有的 2×2 智慧建议。
+- brain 的 `VishaMusicIntent` 读取上述 Provider 的 `is_can_show_music`；不是登录状态检查。
+- Visha 的 `MusicVideoReactivateEvaluator` 要求近 30 天 `FAVORITE` / `SHARE` / `SEARCH` 任一类操作 ≥3 次，
+  且 `SmartCardDeepLinkFactory` 能构造有效地址。Provider 另检查 `ro.tranos.version` 数值至少 1710；本机为 `hios17.1.0`。
+- 从音乐页打开搜索、返回，重复 3 次，实测接口由 false 变 true，`hit_reasons=SEARCH>=3`，
+  `deepLinkUri=visha://com.transsion.magicshow/local_play?media_id=23&kind=audio&from_card=smart_card&resume_progress=false`。
+  不需要输入搜索词、发送分享或登录；本机已有可用本地音乐及播放记录。
+- 再发 AppSuggestEvent，规则 10104 已 `canShow=true` 并 `sendIntent`，但 TACS 报
+  `filter by intentDefinition, intentId=transsion.intent.aitips.AITIPS_Visha_Music`。
+  对应反编译分支仅在运行时意图表按该 ID 查不到定义时进入，与账号无关。
+- 本机 `com.transsion.atomiccore` 17.00.00.102 的预置定义版本 20261118001102 共 214 条，
+  不含 Visha 意图；157 个预置 TPK 也没有 Visha / magicshow / 设计稿文字。
+  预置资源不足，但不必更换 APK：后续按用户提供的测试环境更新流程已成功补齐云端配置（见下）。
+- 安装的 brain 预置 `VISHA_MUSIC.json` / `VISHA_MUSIC_HABIT.json` 的日上限写为 2，与需求图每天 3 次不同。
+  10104 为 AppSuggest 排名前 2 且耳机状态 0；10103 为耳机 1/2、使用时段排名前 8（time_limit=30）。
+  因此单包 AppSuggest 只保证前 2 的输入，不保证带耳机的使用时段排名、资格或渲染资源。
+
+**测试环境更新后真实出卡（LK7k，2026-11-25）**：
+
+1. 原子化模拟器 → 调试功能 → 选择“测试环境”并开启“感知服务Flag”，确认两个 checked 都为 true。
+2. 用户明确授权本次清理：依次 `adb shell pm clear com.transsion.atomicbrain`、
+   `adb shell pm clear com.transsion.atomiccore`，均返回 Success。不要在普通场景运行时默认清数据。
+3. 点击“拉BRAIN进程”，确认 brain / core 已启动；点击“更新TCSCONFIG”和“触发TCS更新云端数据”并等待。
+   首次 `Card_CtrCloudService` 报 GAID not ready 不等于所有更新失败，TACS 后续云端请求已 code=0。
+4. 测试环境意图定义版本更新至 `20261124161305`，TPK 列表至 `20261124123149`，
+   WidgetService 至 `20261123163756`。云端下发 `AITIPS_Visha_Music`、serviceId=`581277`，
+   通过 Visha 自身的 `com.transsion.audio.smartcard.SmartSuggestAppWidgetProvider` 渲染，**不是缺失的独立 TPK**。
+5. 在 Visha 资格 `SEARCH>=3` 已满足的前提下，先投 `HEADSET_PLUG state=0,type=1`，
+   再投 `AppSuggestEvent app_list=[com.transsion.magicshow]`，规则 10104 canShow=true，TACS 成功 dispatch。
+6. 真机首页 **2×2** 智慧建议真实显示红色“音乐与视频 / 尽享精彩时刻”。
+   这是当前 ROM / Visha 4.17.0.088 的实际布局，不能把它描述成设计稿宽卡。实拍已按本机串号入库，未点击消费卡片。
+   默认耳机参数为“模拟未连接”，对应本机已验证的真实链路。
 
 ### 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）
 

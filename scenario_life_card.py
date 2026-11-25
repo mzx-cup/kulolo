@@ -294,15 +294,33 @@ def _dispatch(dev: Device, data_type: str, payload: dict | None) -> str:
     ForegroundServiceDidNotStartInTimeException 并弹框抢焦点。
     """
     data = json.dumps(payload or {}, separators=(",", ":"))
+    def send(component: str, action: str) -> str:
+        cmd = (
+            f'am start-service --user 0 -n {component} '
+            f'-a "{action}" '
+            f'--es "data_type" "{data_type}" '
+            f'--es "action_type" "listener" '
+            f"--es \"json_data\" '{data}'"
+        )
+        return dev.shell(cmd)
+
     component, action = card_inject.resolve_channel(dev)
-    cmd = (
-        f'am start-service --user 0 -n {component} '
-        f'-a "{action}" '
-        f'--es "data_type" "{data_type}" '
-        f'--es "action_type" "listener" '
-        f"--es \"json_data\" '{data}'"
-    )
-    return dev.shell(cmd)
+    out = send(component, action)
+    if _dispatch_ok(out):
+        return out
+
+    # Android 14+ 会在 DemoHost 进程退到后台后拒绝 start-service。这个状态
+    # 很容易发生在上一轮卡片检查、回桌面或切换日期之后；服务本身仍然存在，
+    # 不能把它误报成“RuleMockService 没起来”。强制预热一次后只重投这一条。
+    host = component.split('/', 1)[0]
+    if host == card_inject.DEMO_HOST_PKG:
+        card_inject.warm_demo_host(dev, force=True)
+        component, action = card_inject.resolve_channel(dev)
+        retry = send(component, action)
+        if _dispatch_ok(retry):
+            return retry
+        return f"{out}\n重试后：{retry}"
+    return out
 
 
 def _read_rule_logs(dev: Device) -> str:
@@ -545,6 +563,7 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
         "min_interval": last_shown,
         "min_interval_need": need_sec,
         "dispatch_ok": _dispatch_ok(out),
+        "dispatch_error": out if not _dispatch_ok(out) else "",
         # 规则到底有没有进评估集合。brain 只加载它 assets/rule/ 里有的规则，
         # 装错构建时这条规则**一行日志都不会打** —— 和「评估了但没给结论」是
         # 完全不同的两件事，报错文案必须分开，否则会被误当成能力判定问题。
@@ -723,6 +742,18 @@ def _ensure_installed(dev: Device, r: Runner, info: dict,
                 f"想让它用国内 App：先在设备上装好，或把安装包放进共享盘。"
             )
         r.ok(f"改用已装的 {app}" if prefer else f"已安装：{app}")
+        return app
+
+    # 规则的主包也可能只是“已被安装包扫描器识别”，但尚未装进当前设备。
+    # 之前这里只扫描/尝试 alt_apps，导致高德 APK 明明在共享盘、错误信息里也
+    # 明明列出 com.autonavi.minimap，却仍直接报“没有安装”。主包有同名 APK 时
+    # 应和显式选包一样自动安装，再继续走规则。
+    app_path = on_disk.get(app) if on_disk else None
+    if app_path is None:
+        app_path = apk_share.find(app)
+    if app_path is not None:
+        r.log(f"{app} 尚未安装，但已找到同名安装包 —— 先安装再触发")
+        _install_from_share(dev, r, app, app_path)
         return app
 
     for alt in info.get("alt_apps") or ():
@@ -981,7 +1012,10 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
     """把「没出卡」翻译成人话：卡在哪个能力上、该怎么处理。"""
     if blocked is None:
         if not probe["dispatch_ok"]:
-            return "事件没投递成功（RuleMockService 没起来），本机可能不是 Transsion 固件。"
+            detail = str(probe.get("dispatch_error") or "").strip()
+            suffix = f" 原始返回：{detail[:240]}" if detail else ""
+            return ("事件未投递成功：RuleMockService 调用被系统拒绝或不可用。"
+                    "已自动预热并重试；请确认 DemoHost 已安装且服务已注册。" + suffix)
         # 规则压根没进评估集合：brain 只加载它 assets/rule/ 里带的规则，装的是
         # 精简构建时这条规则一行日志都不会打。和「评估了但没结论」要分开报，
         # 否则会被当成能力判定问题去查，白费很久（踩过）。

@@ -31,6 +31,7 @@ export interface CardLangArt extends CardArt {
 
 /** 场景 id → 素材图。没列出 = 这张卡没有素材图（退回 SVG 图标）。 */
 const ART: Record<string, CardArt> = {
+  visha_music_suggest: { src: "./cards/visha_music_actual_zh.png", alt: "Visha 音乐建议真机实拍（当前版本 2×2）：音乐与视频 · 尽享精彩时刻" },
   exam_greeting: { src: "./cards/exam-blessing.png", alt: "考试祝福卡片：四叶草「今天是Bday110792」" },
 
   /* 节日祝福卡片：素材来自真机跑场景时的自动识别截图（桌面智慧建议小部件），

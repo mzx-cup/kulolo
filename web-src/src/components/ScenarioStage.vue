@@ -1062,7 +1062,7 @@ export default defineComponent({
             class="stage-paramline is-trigger"
             :class="{ 'is-live': isCenterSlot(it) }"
           >
-            <span class="paramline-k">第几次触发</span>
+            <span class="paramline-k">{{ triggerNoOf(it)?.label || '第几次触发' }}</span>
             <SelectMenu
               class="sel-inline"
               :label="'第几次触发'"

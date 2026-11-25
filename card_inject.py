@@ -531,7 +531,8 @@ def _pidof(dev: Device, pkg: str) -> str:
     return out if out.isdigit() else ""
 
 
-def warm_demo_host(dev: Device, r: Runner | None = None) -> None:
+def warm_demo_host(dev: Device, r: Runner | None = None,
+                   *, force: bool = False) -> None:
     """把 DemoHost 拉到前台，让后续 am start-service 不被后台限制拦。
 
     为什么需要：DemoHost 的 targetSdkVersion=35，设备是 Android 14+，
@@ -550,11 +551,13 @@ def warm_demo_host(dev: Device, r: Runner | None = None) -> None:
     直接跳过，免得每张卡都闪一次界面。
     """
     log = (r.log if r is not None else (lambda *_a, **_k: None))
-    if _pidof(dev, DEMO_HOST_PKG):
+    if not force and _pidof(dev, DEMO_HOST_PKG):
         _demo_host_warm.add(dev.serial)
         return
     _demo_host_warm.discard(dev.serial)
-    log('DemoHost 进程没在跑，先拉到前台预热一次（Android 14+ 的后台启动限制）')
+    log('DemoHost 进程在后台，先强制重启并拉到前台预热一次（Android 14+ 的后台启动限制）'
+        if force else
+        'DemoHost 进程没在跑，先拉到前台预热一次（Android 14+ 的后台启动限制）')
     _run(dev, f'am force-stop {DEMO_HOST_PKG}')
     time.sleep(0.8)
     _run(dev, f'am start -n {DEMO_HOST_MAIN}')

@@ -1160,12 +1160,9 @@ SCENARIOS = [
     {
         "id": "visha_music_suggest",
         "title": "Visha 音乐建议",
-        "tag": "life · music · visha",
-        "desc": "先检查桌面 4×2 智慧建议，没有则自动进入小部件选择器添加。"
-                "要求 Visha 已安装、已登录且有使用习惯；发送 AppSuggestEvent，"
-                "可选择模拟耳机连接。未戴耳机推荐排名须在 TOP2，戴耳机放宽到 TOP8。"
-                "每天最多 3 次；点击后消失，置顶 15 分钟、有效曝光 30 分钟、存在 60 分钟。"
-                "登录、最低版本及习惯时段仍由设备侧规则判断。",
+        "tag": "life · visha",
+        "desc": "在现有 2×2 智慧建议中触发 Visha 音乐卡；无需登录。"
+                "可当天运行、切到下一天，或在当天额度用满后自动顺延。",
         "module": scenario_visha_music,
         "group": "生活",
         "icon": "music",
@@ -1174,7 +1171,7 @@ SCENARIOS = [
         "card_keywords": scenario_visha_music.CARD_KEYWORDS,
         "params": [
             {"key": "headset", "type": "select", "label": "耳机状态",
-             "value": "connected", "options": [
+             "value": "disconnected", "options": [
                  {"v": "connected", "t": "模拟已连接（TOP8）"},
                  {"v": "disconnected", "t": "模拟未连接（TOP2 / 习惯时段）"},
                  {"v": "keep", "t": "保留手机实际状态"},
@@ -1183,12 +1180,10 @@ SCENARIOS = [
              "value": 60, "min": 5, "max": 300, "unit": "秒"},
         ],
         "specs": [
-            {"k": "应用", "v": "Visha（com.transsion.magicshow），须已登录"},
-            {"k": "宿主", "v": "4×2 智慧建议（自动检查 / 添加）"},
-            {"k": "推荐排名", "v": "耳机 TOP8 / 无耳机 TOP2；本次列表仅 Visha，排名 1"},
-            {"k": "每天上限", "v": "3 次（设备侧执行）"},
-            {"k": "置顶 / 曝光 / 存在", "v": "15 / 30 / 60 分钟"},
-            {"k": "消失", "v": "点击卡片；跳转 Visha 音乐播放器"},
+            {"k": "应用", "v": "Visha（com.transsion.magicshow），当前实测无需登录"},
+            {"k": "资格", "v": "近 30 天收藏 / 分享 / 搜索 ≥3 次；无需登录"},
+            {"k": "宿主", "v": "现有 2×2 智慧建议；不自动添加小部件"},
+            {"k": "频控", "v": "当前设备每天 2 次；支持下一天 / 自动顺延"},
         ],
     },
     {
@@ -2026,6 +2021,21 @@ SCENARIOS.sort(key=lambda s: (
 ))
 
 _wire_freq_params()
+# Visha 的频控选项用更短、更贴近实际规则的文案；“自动”由 trigger_no=0
+# 启用顺延，不再额外显示一个重复的 auto_retry 下拉。
+_visha_params = next((s.get("params") for s in SCENARIOS
+                      if s.get("id") == "visha_music_suggest"), None)
+if _visha_params is not None:
+    _visha_params[:] = [p for p in _visha_params if p.get("key") != "auto_retry"]
+    _visha_trigger = next((p for p in _visha_params if p.get("key") == "trigger_no"), None)
+    if _visha_trigger is not None:
+        _visha_trigger.update(
+            label="触发日期",
+            options=[
+                {"v": "1", "t": "当天"},
+                {"v": "2", "t": "下一天"},
+                {"v": "0", "t": "自动（满 2 次后切下一天）"},
+            ])
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
 
 # 已确认存在的常见位置；找不到就在 SEARCH_ROOTS 下按 scrcpy*/scrcpy.exe 扫一层。
@@ -3531,8 +3541,14 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         else:
             # 场景自己管顺延，这里不能再推一次设备日期（会叠加成双倍顺延）
             trigger_no = 1
-        auto_retry = str(kwargs.pop("auto_retry", "1") or "").strip().lower() in (
-            "1", "true", "yes", "on")
+        _auto_raw = kwargs.pop("auto_retry", None)
+        if scenario_id == "visha_music_suggest" and _auto_raw is None:
+            # Visha 的触发日期下拉已经把三种语义合并：1=当天、2=下一天、
+            # 0=只有遇到 DayCount 满额时才自动顺延。当天/下一天不隐式重试。
+            auto_retry = trigger_no == 0
+        else:
+            auto_retry = str("1" if _auto_raw is None else _auto_raw or "").strip().lower() in (
+                "1", "true", "yes", "on")
         if trigger_no == 0:
             # 「自动」挡：不知道这是第几次，所以开局不动时间，让后端在没出卡时
             # 自己按阶梯顺延。它等价于「第 1 次触发 + 必须自动重试」。
@@ -3699,7 +3715,26 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             with _lock:
                 # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
                 sess.confirm_state.update(ok=None, reason="", reason_text="")
-            result = sce["module"].run(dev, emit=emit, **kwargs)
+            try:
+                result = sce["module"].run(dev, emit=emit, **kwargs)
+            except UiError as exc:
+                # Visha 的识别失败本身是“没有出卡”而不是场景崩溃；转成
+                # confirm_state=False 后，自动模式才能按频控顺延到下一天。
+                # 其它场景保持原有异常语义，避免吞掉真正的设备/参数错误。
+                if (scenario_id != "visha_music_suggest"
+                        or "未识别到 Visha 音乐卡" not in str(exc)):
+                    raise
+                _quota_full = scenario_visha_music.day_quota_exhausted(dev)
+                _reason, _reason_text = freq_control.classify_failure(dev, (), morning_texts=None)
+                if _quota_full:
+                    _reason = "freq_quota"
+                    _reason_text = "Visha 规则 10104 当天额度已满（DayCountAbility value=2 count=2）"
+                if _reason != "freq_quota":
+                    raise
+                with _lock:
+                    sess.confirm_state.update(ok=False, reason=_reason,
+                                              reason_text=_reason_text)
+                result = {"ok": False, "summary": str(exc)}
             with _lock:
                 _ok = sess.confirm_state["ok"]
                 last_reason = str(sess.confirm_state.get("reason") or "")
