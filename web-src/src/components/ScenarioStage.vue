@@ -847,6 +847,10 @@ export default defineComponent({
     function onRun(): void {
       if (!center.value) return;
       if (state.runDisabled) return;
+      if (center.value.wip_note) {
+        toast(center.value.wip_note, true);
+        return;
+      }
       if (center.value.unsupported_note) {
         toast(center.value.unsupported_note, true);
         return;
@@ -1055,6 +1059,15 @@ export default defineComponent({
               </span>
             </div>
 
+            <!-- 「未完成」：功能本身还没做出来（如视频省存储卡，产品侧写死不发卡），
+                 跟「此机型不支持」的机型判断无关，所以文案和配色都分开。 -->
+            <div v-if="it.card.wip_note" class="stage-wip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.2" /><path d="M12 7.6V12l3 1.8" />
+              </svg>
+              {{ it.card.wip_note }}
+            </div>
+
             <div v-if="it.card.unsupported_note" class="stage-unsupported">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 8.5v5M12 17.2v.1" /><path d="M10.3 4.4 3.5 16.2A1.9 1.9 0 0 0 5.2 19h13.6a1.9 1.9 0 0 0 1.7-2.8L13.7 4.4a1.9 1.9 0 0 0-3.4 0z" />
@@ -1088,15 +1101,15 @@ export default defineComponent({
               class="commit stage-run"
               :class="{ busy: state.runBusy }"
               type="button"
-              :disabled="!isCenterSlot(it) || state.runDisabled || Boolean(it.card.unsupported_note) || Boolean(isCenterSlot(it) && oobeBlock)"
-              :title="isCenterSlot(it) && oobeBlock ? oobeBlock : undefined"
+              :disabled="!isCenterSlot(it) || state.runDisabled || Boolean(it.card.wip_note) || Boolean(it.card.unsupported_note) || Boolean(isCenterSlot(it) && oobeBlock)"
+              :title="it.card.wip_note || (isCenterSlot(it) ? oobeBlockTxt || undefined : undefined)"
               :tabindex="isCenterSlot(it) ? undefined : -1"
               @click="isCenterSlot(it) && onRun()"
             >
               <svg class="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M8.5 5.8c0-.8.9-1.3 1.6-.9l8.2 5.9c.6.4.6 1.3 0 1.7l-8.2 5.9c-.7.4-1.6-.1-1.6-.9z" />
               </svg>
-              <span class="lbl">{{ it.card.unsupported_note ? "此机型不支持" : (isCenterSlot(it) && oobeBlock ? oobeBlockTxt : (runningThis ? "运行中" : state.runLabel)) }}</span>
+              <span class="lbl">{{ it.card.wip_note ? "未完成" : (it.card.unsupported_note ? "此机型不支持" : (isCenterSlot(it) && oobeBlock ? oobeBlockTxt : (runningThis ? "运行中" : state.runLabel))) }}</span>
               <span class="spin" aria-hidden="true" />
             </button>
 

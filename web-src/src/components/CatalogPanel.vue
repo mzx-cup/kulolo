@@ -280,11 +280,11 @@ export default defineComponent({
                     <button
                       type="button"
                       class="card glow-target"
-                      :class="{ on: state.selected?.id === s.id, unsupported: Boolean(s.unsupported_note) }"
+                      :class="{ on: state.selected?.id === s.id, unsupported: Boolean(s.unsupported_note), wip: Boolean(s.wip_note) }"
                       :data-id="s.id"
                       :aria-pressed="state.selected?.id === s.id"
                       :style="{ '--ci': String(Math.min(i, 12)), '--g-tone': sec.group.tone }"
-                      :title="s.unsupported_note ? `${s.title} · ${s.unsupported_note}` : `${s.title} · ${s.tag}`"
+                      :title="(s.wip_note || s.unsupported_note) ? `${s.title} · ${s.wip_note || s.unsupported_note}` : `${s.title} · ${s.tag}`"
                       @click="onSelect(s.id)"
                     >
                       <span class="card-glyph" :class="{ 'has-art': Boolean(art(s.id)) }" aria-hidden="true">
@@ -304,6 +304,7 @@ export default defineComponent({
                         <span class="card-line">
                           <span class="card-no">{{ pad2(s._no) }}</span>
                           <span class="card-title" v-html="highlight(s.title, state.query)" />
+                          <span v-if="s.wip_note" class="card-wip">未完成</span>
                           <span v-if="s.unsupported_note" class="card-unsupported">{{ s.unsupported_note }}</span>
                         </span>
                         <span class="card-tag" v-html="highlight(s.tag, state.query)" />

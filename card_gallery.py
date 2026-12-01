@@ -114,6 +114,21 @@ def record(scenario_id: str, *, title: str, png: bytes,
     同一场景同一台设备重复跑会覆盖；不同设备各存各的，互不影响。
     不带 serial 时退化成老行为（按场景存一份）。
     """
+    # 挡住「整屏截图被当成卡片素材」这一类脏数据：卡片素材永远是近似正方形
+    # （512x512 / 434x434）。2026-11 出过一次事故 —— 抠图分支被跳过，
+    # 1208x2644 的锁屏整屏图原样入库，又被拷进 web-src/public/cards/，
+    # 前端 512 的坑里塞进全屏图，缩到 36px 什么也看不清。
+    # 这里只做尺寸体检，不改像素；挡下来的返回 {}，调用方按「没图」处理。
+    try:
+        from io import BytesIO as _Bio
+        from PIL import Image as _Image
+        with _Image.open(_Bio(png)) as _im:
+            _w, _h = _im.size
+        if max(_w, _h) > 1600 or max(_w, _h) > min(_w, _h) * 2:
+            return {}
+    except Exception:  # noqa: BLE001 —— 读不出来就交给上游判断
+        pass
+
     s = safe_serial(serial)
     file_name = f"{scenario_id}@{s}.png" if s else f"{scenario_id}.png"
     key = _key(scenario_id, s)

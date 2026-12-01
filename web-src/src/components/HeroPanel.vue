@@ -44,6 +44,8 @@ export default defineComponent({
 
     /** 机型不支持的场景：按钮禁用，点一下给个说明，别让人白等两分钟 */
     const unsupported = computed(() => Boolean(sel.value?.unsupported_note));
+    /** 还没做完的场景（如视频省存储卡）：同样禁用，但措辞是「未完成」而非机型问题 */
+    const wip = computed(() => Boolean(sel.value?.wip_note));
     /** 设备前置条件门禁：节日卡要 OOBE=中国、停电卡要 root。
      *  判据取「正在看的这台」的能力快照 —— 多机时每台国家/root/FANS 都不同，
      *  用全局单例会把 A 的条件套到 B 头上。 */
@@ -51,15 +53,17 @@ export default defineComponent({
     const oobeBlock = computed(() => oobeBlockReason(sel.value, viewCaps.value));
     /** 按钮上的短文案（完整原因走 title / toast） */
     const blockedText = computed(() =>
-      unsupported.value ? "此机型不支持" : oobeBlockLabel(sel.value, viewCaps.value),
+      wip.value ? "未完成" : (unsupported.value ? "此机型不支持" : oobeBlockLabel(sel.value, viewCaps.value)),
     );
 
     function onRun(): void {
       if (state.runDisabled || blockedText.value) {
         if (blockedText.value) {
-          toast(unsupported.value
-            ? (sel.value?.unsupported_note || "此机型不支持该场景")
-            : (oobeBlock.value || "此场景当前不可运行"), true);
+          toast(wip.value
+            ? (sel.value?.wip_note || "这个场景还没做完")
+            : (unsupported.value
+              ? (sel.value?.unsupported_note || "此机型不支持该场景")
+              : (oobeBlock.value || "此场景当前不可运行")), true);
         }
         return;
       }
@@ -120,6 +124,7 @@ export default defineComponent({
       barClass,
       hasLiveSpec,
       unsupported,
+      wip,
       oobeBlock,
       blockedText,
       onRun,

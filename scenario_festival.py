@@ -34,11 +34,12 @@ from scenario_birthday import (
     CALENDAR_CMP,
     Runner,
     _cli_emit,
-    _focus_or_close_shade,
     _prepare,
     _unlock_with_retries,
     _wait_screen_on,
     device_date,
+    ensure_calendar_ready,
+    ensure_ella_enabled,
     ensure_home_before_confirm,
     set_system_datetime,
 )
@@ -103,10 +104,14 @@ def _stayon_wait_lock_unlock(dev: Device, r: Runner, wait_sec: int,
     time.sleep(3)                        # 锁屏停留几秒，给系统刷新节日卡片的机会
     dev.key(KEY_WAKEUP)
     _wait_screen_on(dev, True, timeout=3.0)
+    # 唤醒后必须马上恢复常亮：锁屏界面的息屏阈值是 WindowManager 的 10s 覆盖值
+    #（mUserActivityTimeoutOverrideFromWindowManager=10000），settings 里的
+    # screen_off_timeout 管不到它。而下面「等 8 秒渲染 + 截图约 2 秒」正好越过 10s，
+    # 屏幕会在截图时自己灭掉，之后的上滑全落在灭屏状态，永远解不开锁。
+    dev.stayon(True)
     time.sleep(8)                        # 亮屏后等卡片渲染（同纪念日二次流程，太早截图会全黑）
     r.shot("亮屏-锁屏卡片")
     _unlock_with_retries(dev, r, unlock_retries)
-    dev.stayon(True)
     time.sleep(0.8)                      # 等桌面渲染完再截，避免截到锁屏残影
     now = dev.shell("date '+%H:%M:%S'").strip()
     r.ok(f"设备时间 {now}")
@@ -120,8 +125,12 @@ def _run_one_festival(dev: Device, r: Runner, f: dict, hour: int, minute: int,
     set_system_datetime(dev, r, f["date"], hour, minute)
 
     r.step(f"校验系统日期确为{f['name']}当天")
-    dev.shell("am start -n " + CALENDAR_CMP)   # 让日历感知时间变更
-    dev.wait_focus("calendar", timeout=10)
+    # 只是让日历感知时间变更，用最轻的 am start，不必走 launch_calendar 的完整启动。
+    # 但第一次进日历会弹「新功能提醒」引导层，必须点掉——否则它会留在前台，
+    # 后面回桌面确认节日卡时被这层弹窗挡住（ensure_calendar_ready 只做清理，
+    # launch=False 不会再启一次）。
+    dev.shell("am start -n " + CALENDAR_CMP)
+    ensure_calendar_ready(dev, r, launch=False)
     time.sleep(0.4)
     raw = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
     m = _TIME_RE.match(raw)
@@ -157,6 +166,9 @@ def run(dev: Device | None = None, emit=None, *, hour: int = 13, minute: int = 0
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    # 重要日卡片规则只校验 ella 已安装，被 disable-user 时会静默不出卡（见 ensure_ella_enabled）
+    ensure_ella_enabled(dev, r)
 
     _check_time_range(hour, minute)
     today = device_date(dev)

@@ -583,6 +583,23 @@
 }
 .stage-unsupported svg { width: 14px; height: 14px; flex: none; }
 
+/* 「未完成」：功能还没做出来（如视频省存储卡，产品侧写死不发卡），
+   和「此机型不支持」是两回事 —— 那个是这台机器跑不了（红棕、实线、带警告三角），
+   这个是功能本身缺（灰、虚线、带时钟），一眼能分开，也不容易被当成报错。 */
+.stage-wip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  padding: 7px 11px;
+  border: 1px dashed color-mix(in srgb, var(--ink-3) 42%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink-3) 8%, transparent);
+  color: var(--ink-3);
+  font-size: 11.5px;
+}
+.stage-wip svg { width: 14px; height: 14px; flex: none; }
+
 /* 操作区 */
 .stage-actions {
   position: relative;

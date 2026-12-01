@@ -110,7 +110,12 @@ CARDS: dict[str, dict] = {
         "window": ((7, 0), (10, 0), (17, 0), (19, 0)),
         "weekday_only": True,
         "apk": None,
-        "alt_apps": ("com.baidu.BaiduMap", "com.tencent.map"),
+        # 必须是空。10057 的 ability 9 白名单里**只有** com.autonavi.minimap
+        # （extra.app_rank=10），百度/腾讯各有自己的规则（10059 / 10062）。
+        # 用 com.baidu.BaiduMap 发 AppSuggestEvent 过不了 10057 的 ability 9 ——
+        # 既装错包，又必然不出卡，等于白等一次下载安装。
+        # 高德没装时由 _ensure_installed 按包名去盘上装高德（本文件 789 起）。
+        "alt_apps": (),
     },
     "qqmusic": {
         "app": "com.tencent.qqmusic",
@@ -749,8 +754,13 @@ def _ensure_installed(dev: Device, r: Runner, info: dict,
     # 现在把「盘上有包就装」插在「退回兜底」之前：
     #   已装的 prefer → 盘上有包的 prefer → 已装的兜底 → 已装的 alt → 报错
     prefer = list(info.get("prefer") or ())
-    # prefer 和 alt_apps 常常是同一组包，去重后按 prefer 的顺序排在前面
-    cands = list(dict.fromkeys(prefer + list(info.get("alt_apps") or ())))
+    # 只有 prefer 配得上「盘上有包就装」—— 它是「希望卡片跳哪个 App」的白名单。
+    # alt_apps 是「主包没装时的退路」，只在**已经装着**时复用（见本函数末尾那个
+    # 循环），绝不能拿来触发安装。混进来过一次真实事故：高德通勤卡 prefer 为空，
+    # 但 alt_apps 写了百度/腾讯，于是点「高德通勤」会去盘上装百度地图，再用
+    # com.baidu.BaiduMap 发 AppSuggestEvent —— 10057 的 ability 9 白名单只有
+    # com.autonavi.minimap，装了也过不了，出不了卡。
+    cands = prefer
 
     for alt in prefer:
         if _pkg_installed(dev, alt):

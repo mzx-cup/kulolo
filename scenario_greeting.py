@@ -25,11 +25,12 @@ from scenario_birthday import (
     _add_important_event,
     _EV_TYPES,
     _cli_emit,
-    _focus_or_close_shade,
     _prepare,
     _select_calendar_day,
     _shift_months,
     device_date,
+    ensure_calendar_ready,
+    ensure_ella_enabled,
     gen_name,
     screen_off_wait_unlock,
     set_system_datetime,
@@ -209,6 +210,9 @@ def run(dev: Device | None = None, emit=None, *, hour: int = 9, minute: int = 30
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
 
+    # 极速通道不会走 _prepare，Ella 自愈必须放在这里（见 scenario_birthday.ensure_ella_enabled）
+    ensure_ella_enabled(dev, r)
+
     # 默认走极速通道；PHONE_REMOTE_LEGACY=1 可回到旧的查找/复用事件流程。
     if os.environ.get("PHONE_REMOTE_LEGACY") != "1":
         return _run_fast(
@@ -267,7 +271,9 @@ def run(dev: Device | None = None, emit=None, *, hour: int = 9, minute: int = 30
 
     r.step(f"校验系统日期确为{ev_display}当天 {bday}")
     dev.shell("am start -n " + CALENDAR_CMP)
-    _focus_or_close_shade(dev, "calendar", timeout=10)
+    # 首次进日历会弹「新功能提醒」整页引导层：这里只做清理（launch=False），
+    # 不重复启动，也不多 dump——ensure_calendar_ready 是 dump 一次、有弹窗才点。
+    ensure_calendar_ready(dev, r, launch=False)
     time.sleep(0.4)
     raw = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
     m = re.match(r"(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})", raw)

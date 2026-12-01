@@ -76,14 +76,37 @@
   font-weight: 550;
   color: var(--ink-2);
 }
+/* 分组名 + 「未完成」小标同一行：小标 flex:none 不被挤扁，
+   分组名自己截断。 */
+.recentbar-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 2px;
+}
 .recentbar-group {
   display: block;
-  margin-top: 2px;
+  min-width: 0;
+  flex: 0 1 auto;
   font: 9px/1.3 var(--mono);
   letter-spacing: .05em;
   color: var(--ink-4);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 「未完成」小标：和目录里的 .catnav-wip 同款（中性灰虚线胶囊）。
+ * 这条横向条是缩略的，所以字再小一号、内边距再紧一点。 */
+.recentbar-wip {
+  flex: none;
+  padding: 0 4px;
+  border: 1px dashed color-mix(in srgb, var(--ink-3) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-3) 8%, transparent);
+  color: var(--ink-3);
+  font: 9px/1.55 var(--sans);
   white-space: nowrap;
 }
 

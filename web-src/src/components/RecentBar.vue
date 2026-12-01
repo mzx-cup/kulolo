@@ -67,7 +67,12 @@ export default defineComponent({
         </span>
         <span class="recentbar-main">
           <span class="recentbar-title">{{ s.title }}</span>
-          <span class="recentbar-group">{{ s._group }}</span>
+          <span class="recentbar-sub">
+            <span class="recentbar-group">{{ s._group }}</span>
+            <!-- 「未完成」：功能本身没做出来（视频省存储卡），和「此机型不支持」分开；
+                 最近使用条也能点到它，所以这里也要标，否则用户以为能跑。 -->
+            <span v-if="s.wip_note" class="recentbar-wip">未完成</span>
+          </span>
         </span>
         <button
           class="recentbar-fav"

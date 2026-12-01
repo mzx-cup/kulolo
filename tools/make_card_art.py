@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 from pathlib import Path
 
 import numpy as np
@@ -306,10 +307,66 @@ def process(src: Path, probe: bool = False) -> Image.Image:
     return result
 
 
+def _parse_box(text: str) -> tuple[int, int, int, int]:
+    """把 `--box 30,885,1178,1120` 解析成 (left, top, right, bottom)。"""
+    parts = [p for p in text.replace("，", ",").split(",") if p.strip()]
+    if len(parts) != 4:
+        raise SystemExit("--box 需要四个整数：left,top,right,bottom")
+    try:
+        x1, y1, x2, y2 = (int(float(p)) for p in parts)
+    except ValueError as exc:
+        raise SystemExit(f"--box 解析失败：{exc}") from exc
+    if x2 <= x1 or y2 <= y1:
+        raise SystemExit("--box 的 right/bottom 必须大于 left/top")
+    return (x1, y1, x2, y2)
+
+
+def run_offline(src: Path, out_name: str, box) -> None:
+    """离线抠一张**已存在的截图**，全程不碰手机、不出卡。
+
+    这正是「不出卡也能抠图」的用法：手上只有一张整屏截图（锁屏/桌面都行）
+    时，量出卡片本体的紧框交给 cutout_png，得到和真机采集完全一致的
+    512x512 透明圆角 PNG。不传 box 就只能走描边识别，整屏截图认不出，
+    会得到一张把整个屏幕缩成方块的废图 —— 所以这里显式要求 box。
+    """
+    png = src.read_bytes()
+    x1, y1, x2, y2 = box
+    ratio = (x2 - x1) / max(1, y2 - y1)
+    if not 0.75 <= ratio <= 1.33:
+        # _render_boxed 会把非正方的裁切补成正方（用边缘像素填充），框越扁
+        # 补出来的死区越大。桌面智慧建议的卡片本体是 486x486 的正方，锁屏
+        # 那种「一条横卡」补完上下会各留一大块底色，提醒一句别当成 bug。
+        print(f"提示：--box 是 {x2 - x1}x{y2 - y1}（{ratio:.2f}:1），不是正方；"
+              f"产物会补成 512x512，短边那侧会有一片卡片底色")
+    art = Image.open(io.BytesIO(cutout_png(png, box=box)))
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    dst = OUT_DIR / f"{out_name}.png"
+    art.save(dst, optimize=True)
+    print(f"{src.name} → {dst.relative_to(ROOT)}  {art.width}x{art.height}  "
+          f"{dst.stat().st_size / 1024:.1f} KB")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", action="store_true", help="只分析，不写文件")
+    ap.add_argument("--src", type=Path, default=None,
+                    help="离线抠一张已有截图（不跑设备、不出卡）")
+    ap.add_argument("--box", default=None,
+                    help="卡片紧框 left,top,right,bottom（配合 --src，整屏截图必需）")
+    ap.add_argument("--out", default=None,
+                    help="产物名（不含 .png），写进 web-src/public/cards/")
     args = ap.parse_args()
+
+    if args.src is not None:
+        if not args.src.is_file():
+            raise SystemExit(f"找不到源图：{args.src}")
+        if not args.box:
+            raise SystemExit("离线抠整屏截图必须给 --box；不带 box 的描边识别只适用于"
+                             "已经裁到卡片附近的紧图")
+        if not args.out:
+            raise SystemExit("--src 需要配合 --out 指定产物名")
+        run_offline(args.src, args.out, _parse_box(args.box))
+        return
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     for stem, out_name in JOBS.items():

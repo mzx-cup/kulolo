@@ -35,6 +35,7 @@ from scenario_birthday import (
     _unlock_with_retries,
     _wait_screen_on,
     device_date,
+    ensure_ella_enabled,
     ensure_home_before_confirm,
     set_system_datetime,
 )
@@ -141,10 +142,14 @@ def _check_card_after_lock(dev: Device, r: Runner, unlock_retries: int = 3) -> b
     time.sleep(3.0)
     dev.key(KEY_WAKEUP)
     _wait_screen_on(dev, True, timeout=3.0)
+    # 唤醒后必须马上恢复常亮：锁屏界面的息屏阈值是 WindowManager 的 10s 覆盖值
+    #（mUserActivityTimeoutOverrideFromWindowManager=10000），settings 里的
+    # screen_off_timeout 管不到它。而下面「等 8 秒渲染 + 截图约 2 秒」正好越过 10s，
+    # 屏幕会在截图时自己灭掉，之后的上滑全落在灭屏状态，永远解不开锁。
+    dev.stayon(True)
     time.sleep(8.0)                      # 等亮屏卡片渲染
     r.shot("亮屏-锁屏卡片")
     _unlock_with_retries(dev, r, unlock_retries)
-    dev.stayon(True)
     time.sleep(0.8)
     ensure_home_before_confirm(dev, r)
     r.shot("解锁后")
@@ -156,6 +161,8 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 75,
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+    # 重要日卡片规则只校验 ella 已安装，被 disable-user 时会静默不出卡（见 ensure_ella_enabled）
+    ensure_ella_enabled(dev, r)
     if not (65 <= wait_sec <= 300):
         raise UiError(f"wait_sec 必须在 65~300 秒之间（{PRESET_HOUR:02d}:{PRESET_MIN:02d}"
                       f":{PRESET_SEC:02d} 要等到 {TRIGGER_HOUR:02d}:{TRIGGER_MIN:02d} 之后）")

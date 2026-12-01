@@ -14,6 +14,9 @@ def device(next_view):
     dev = Mock()
     dev.find_opt.side_effect = lambda nodes, **kwargs: next((n for n in nodes if _match(n, **kwargs)), None)
     dev.dump.return_value = next_view
+    # _ctl_gate / _ctl_sleep 参与 deadline 算术，Mock 默认返回 Mock 会 TypeError。
+    dev._ctl_gate.return_value = 0.0
+    dev._ctl_sleep.return_value = 0.0
     return dev
 
 

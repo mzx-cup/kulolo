@@ -140,6 +140,18 @@ const ART: Record<string, CardArt> = {
      仓库无现成定位切换素材，这张按 cross_* 卡风格自绘（蓝色渐变 + 网格地图
      面板 + 定位水滴 + 跨国/跨城切换 chips + 「切换定位」按钮）。 */
   cross_region: { src: "./cards/cross_region_zh.png", alt: "跨国/跨城定位切换卡片：蓝色渐变 + 网格地图面板 + 定位水滴标记「当前定位 · 印度 / 德里」+ 跨国/跨城切换 + 「切换定位」按钮" },
+
+  /* 图片省存储卡片（存储清理组）。PhoneMaster 低存储建议卡
+     （intent transsion.intent.aitips.AITIPS_STORAGE / serviceId 00211）在
+     桌面「智慧建议」位渲染出来的真实样子：淡蓝底 + 右上扫帚插画，
+     「图片压缩 / 3.13 GB / 18.26 GB/128 GB」。
+
+     素材来自 2026-12-20 真机跑 C 档（剩余<20%）时自动识别截下的整屏，
+     卡片本体按近白像素紧框量得 (639,576)-(1125,1062) 也就是 486×486，
+     再走 tools/make_card_art.py 的 cutout_png 做成 512×512 透明圆角，
+     和节日 / 个人知识库那批同一套流程，随仓库走。
+     视频那张（storage_saving_video）产品侧发不出来，所以没有素材。 */
+  storage_saving_img: { src: "./cards/storage_saving_img.png", alt: "图片压缩真机卡片：淡蓝底 + 扫帚插画「图片压缩 / 3.13 GB / 18.26 GB/128 GB」" },
 };
 
 /** 多语言卡片：一个场景 → 真机各语言下的同一张卡。

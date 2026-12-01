@@ -30,7 +30,7 @@ python main.py --port 9000 --no-open
 | `card_probe.py` | 卡片自动识别：滑智慧建议轮播 + 比对控件树关键词 |
 | `card_gallery.py` / `card_thumbs.py` | 卡片库落盘 / 缩略图 WebP 派生 |
 | `runtime_paths.py` | 只读资源 vs 可写状态的路径分离 |
-| `scenario_*.py` | 37 个场景模块，每个暴露 `run(dev, emit, **kwargs)` |
+| `scenario_*.py` | 38 个场景模块，每个暴露 `run(dev, emit, **kwargs)` |
 | `scenario_aviation_common.py` | 航空/火车三张附属卡的公共骨架（`run_generic` / `reset_tpk_registry`） |
 | `web-src/src/` | 前端源码：`actions/`（按职责拆分）、`components/`、`stores/core.ts`（唯一响应式状态）、`styles/`（35 个 partial） |
 | `tools/` | 正经工具脚本：`dump_ui.py` / `grep_log.py` / `dex_grep.py` / `collect_*.py` / `make_card_art.py` |
@@ -123,6 +123,8 @@ python main.py --port 9000 --no-open
 - **闹钟开关别扫橙色像素**：RTL 下开关在左边。按控件树 `rid` + 同行 `digital_clock` 文本定位。
 - **时钟 App 上 `dump` 会失败**（`could not get idle state`，倒计时每秒刷新）：`Device.dump()` 已内置重试 + `--compressed`。
 - **日历 `extendedproperties` 写保护**：重要日类型只允许 sync adapter 写。所以采用「一次 UI seed + 后续 `content update` fixture」策略，`fixtures.json` **按设备串号隔离**。
+- **日历「新功能提醒」弹窗别用 `wait_nodes` 干等**：`pm clear com.transsion.calendar` 后冷启动必弹整页引导层，树里没有 `dateTitle`；旧写法 `wait_nodes(timeout=8)` 循环 6 轮，**84.75 秒**才轮到关弹窗。现在 `ensure_calendar_ready()` 一次 dump → `_dismiss_popup_fast()` 复用同一棵树找 `btn_negative`/`btn_positive`/文案兜底（必须 `_in_dialog()`）→ 等 1.0s 再 dump，实测 10~12 秒。**点击后必须等 1.0s**，0.5s 时弹窗还在树里。
+- **Ella 被禁用 → 重要日桌面卡静默不出**：规则 ability13 只校验「ella installed」，`pm disable-user --user 0 com.transsion.aivoiceassistant` 后规则照样过，但运行时 `EllaSceneDetectHelper` 查 `SceneDetectProvider` 报 `Unknown authority`，`ImportantDayIntent` 的 `intentMatch` 恒 false（锁屏卡正常、桌面槽位空）。四个重要日场景 `run()` 入口已调 `scenario_birthday.ensure_ella_enabled()` 自愈；**不能只放 `_prepare`——极速模式跳过它**。
 - **输入法会纠正 ASCII 名字**（`Bday111760` → `B答应111760`）：`scenario_greeting` 用 `newest_event_id()` 定位事件，不按标题匹配。
 - **阿语卡片文案要照抄原文**：含 shadda 等变音符（`منبّه`），归一化后会匹配不上。WinRT OCR 认不了阿语，以 `uiautomator dump` 文本为准。
 - **LK7k 会自己恢复出厂**：Google Zero Touch 拉起 `FactoryResetActivity`。Shell 无权禁组件，只能

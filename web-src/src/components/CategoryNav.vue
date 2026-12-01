@@ -245,7 +245,7 @@ export default defineComponent({
               v-for="it in sec.items"
               :key="it.sc.id"
               class="catnav-subitem glow-target"
-              :class="{ on: state.selected?.id === it.sc.id, 'is-blocked': it.blocked }"
+              :class="{ on: state.selected?.id === it.sc.id, 'is-blocked': it.blocked, 'is-wip': Boolean(it.sc.wip_note) }"
               :style="{ '--g-tone': sec.group.tone }"
             >
               <!-- 缩略图：独立按钮，点它只放大预览，不切换场景 -->
@@ -289,10 +289,13 @@ export default defineComponent({
               <button
                 type="button"
                 class="catnav-submain"
-                :title="it.sc.title"
+                :title="it.sc.wip_note ? `${it.sc.title} · ${it.sc.wip_note}` : it.sc.title"
                 @click="onSelectItem(it.sc.id)"
               >
                 <span class="catnav-subname">{{ it.sc.title }}</span>
+                <!-- 「未完成」：功能本身还没做出来（视频省存储卡）。和 is-blocked
+                     （这台机器跑不了）区分开，所以用中性灰虚线小标。 -->
+                <span v-if="it.sc.wip_note" class="catnav-wip">未完成</span>
               </button>
             </div>
           </div>

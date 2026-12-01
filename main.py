@@ -56,6 +56,7 @@ import scenario_power_saving
 import scenario_satellite
 import scenario_smart_traffic
 import scenario_storage_saving
+import scenario_storage_saving_video
 import scenario_abnormal_weather
 import scenario_summary_report
 import scenario_personal_knowledge
@@ -2047,17 +2048,16 @@ SCENARIOS = [
         ],
     },
     {
-        "id": "storage_saving",
-        "title": "视频/图片省存储卡片",
+        "id": "storage_saving_img",
+        "title": "图片省存储卡片",
         "tag": "phonemaster · storage · low storage · img compress",
         "desc": "PhoneMaster 低存储建议卡（intent transsion.intent.aitips.AITIPS_STORAGE，"
                 "serviceId 00211，卡名 Aitips_Storage）。三组条件按可用空间分档："
                 "A 剩余>50%、B 剩余 20%~50%、C 剩余<20%。场景会先堆够可压缩的图片素材"
-                "（设备端 cp 复制 + MediaStore 入库，只落在自建目录），再用 /data/local/tmp 的"
-                "1G 填充块把剩余空间调到目标档位，然后「改时间到 10 点后 → 进 Phone Master → "
-                "回桌面 → 灭屏等低存储扫描 → 解锁回桌面」，launcher 从 TACS 拉到卡片，"
-                "卡面标题为「图片压缩」。视频压缩卡 PhoneMaster 产品侧不下发，且需真实可解码"
-                "视频（本机造不出），所以实际走图片压缩分支。",
+                "（设备端逐张 cp 生成互不相同的图 + MediaStore 入库，只落在自建目录），"
+                "再用 /data/local/tmp 的 1G 填充块把剩余空间调到目标档位，然后"
+                "「改时间到 10 点后 → 进 Phone Master → 回桌面 → 灭屏等低存储扫描 → "
+                "解锁回桌面」，launcher 从 TACS 拉到卡片，卡面标题为「图片压缩」。",
         "module": scenario_storage_saving,
         "group": "存储清理",
         "icon": "battery",
@@ -2088,10 +2088,34 @@ SCENARIOS = [
         "specs": [
             {"k": "触发", "v": "可用<20% / 20%~50% / >50% 三档"},
             {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
-            {"k": "卡面", "v": "图片压缩（视频卡产品侧下发不出）"},
+            {"k": "卡面", "v": "图片压缩 3.15 GB"},
             {"k": "闸门", "v": "图片总量<总容量10% · 3/7 天频控"},
             {"k": "档位", "from": "band"},
             {"k": "息屏", "from": "scan_sec", "suffix": "s"},
+        ],
+    },
+    {
+        "id": "storage_saving_video",
+        "title": "视频省存储卡片",
+        "tag": "phonemaster · storage · low storage · video compress",
+        "desc": "和图片省存储卡走同一条 PhoneMaster 低存储链路（intent "
+                "transsion.intent.aitips.AITIPS_STORAGE，serviceId 00211），只差发卡时的 "
+                "type 取 «24»（视频）而不是 «23»（图片）。但 PhoneMaster 在 "
+                "lowstorage/j;->l() 的 compress 分支尾段把 type=«24» 写死成 return null，"
+                "视频卡在产品侧根本走不到发卡函数；扫描侧还要求真实可解码、分辨率达标的"
+                "视频容器，本机造不出可用素材。所以这张卡先占位，等产品放开发卡再补实现。",
+        "module": scenario_storage_saving_video,
+        "group": "存储清理",
+        "icon": "video",
+        "retryable": False,
+        "wip_note": "未完成 · PhoneMaster 对视频压缩卡写死不发（type=«24» 直接 return null）",
+        "params": [],
+        "specs": [
+            {"k": "触发", "v": "与图片卡同链路，只差 type=24"},
+            {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
+            {"k": "卡面", "v": "视频压缩（产品侧不发）"},
+            {"k": "阻塞", "v": "j;->l() 对 «24» 写死 return null"},
+            {"k": "素材", "v": "需真实可解码视频，本机造不出"},
         ],
     },
 ]
@@ -2111,7 +2135,7 @@ def _wire_freq_params() -> None:
 
     例外：有的卡「测第几次」没有意义（频控在 App 自己的 sp 里、场景每次都会清掉），
     它们会在注入之后把 trigger_no 从参数表里摘掉，改由卡面上的 inline 参数顶上来，
-    见下面 storage_saving 那一段。摘掉的只是展示，_allowed_params 仍放行这两个键。
+    见下面 storage_saving_img 那一段。摘掉的只是展示，_allowed_params 仍放行这两个键。
     """
     for sce in SCENARIOS:
         sid = str(sce.get("id") or "")
@@ -2217,7 +2241,7 @@ for _sms_sce in SCENARIOS:
     if _sms_sce["id"].startswith("train_") or _sms_sce["id"] in ("flight_reminder", "flight_delay", "baggage_carousel"):
         _sms_sce["params"] = [p for p in _sms_sce["params"]
                               if p["key"] not in ("trigger_no", "auto_retry", "day_offset")]
-# 省存储卡的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 /
+# 图片省存储卡的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 /
 # noClickCount>=3 时 2 天），和「第几次触发」的那套设备日期顺延完全无关 ——
 # 场景默认 pm clear PhoneMaster 已经把频控整体复位了。所以「第几次触发」从参数里
 # 摘掉，让「存储档位」（inline=True）成为卡片上方那一行、也是唯一要先选的一项。
@@ -2225,7 +2249,7 @@ for _sms_sce in SCENARIOS:
 # 要不要自动重试值得让人自己决定。只摘前端展示：_allowed_params 照样放行
 # trigger_no，老前端/脚本显式传它也不会报错。
 for _ss_sce in SCENARIOS:
-    if _ss_sce["id"] == "storage_saving":
+    if _ss_sce["id"] == "storage_saving_img":
         _ss_sce["params"] = [p for p in _ss_sce["params"] if p["key"] != "trigger_no"]
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
 
@@ -3005,6 +3029,11 @@ def _scenarios_json() -> list[dict]:
         # 前端据此在卡片上打标并禁用「一键运行」，免得白等两分钟。
         if s.get("unsupported_note"):
             item["unsupported_note"] = s["unsupported_note"]
+        # 「未完成」和「此机型不支持」是两件事：前者是功能本身还没做出来
+        # （如视频省存储卡，产品侧写死不发卡），后者是这台机器跑不了。
+        # 分开一个字段，前端才能用不同的措辞和颜色，也不必按机型实时置灰。
+        if s.get("wip_note"):
+            item["wip_note"] = s["wip_note"]
         item["group"] = s.get("group") or (
             "节日祝福卡片" if s["id"].startswith("festival_") else "重要日卡片")
         item["retryable"] = bool(s.get("retryable", not s["id"].startswith("festival_")))
@@ -3371,6 +3400,12 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
     # 图源始终是桌面智慧建议小部件的当前画面。禁止用锁屏截图代替：
     # 锁屏原子卡片与桌面智慧建议卡片不是同一个 UI。
     png = _safe_screenshot(dev)
+    # 只有真的抠成了才入库。以前这里是 `if png:` 直接 record —— 一旦 hit.box
+    # 为空或抠图/兜底两路都抛错，落进卡片库的就是**整屏截图**（1208x2644）。
+    # 2026-11 那 5 张坏素材就是这么来的：整屏图被当成卡片素材拷进了
+    # web-src/public/cards/，前端 512 的坑里塞进一张全屏图，缩到 36px 什么也看不清。
+    # 宁可这一轮不入库（前端显示「还没采集」），也不能塞一张错的进去。
+    cropped = False
     if png and hit.box:
         try:
             from tools import make_card_art
@@ -3378,6 +3413,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
                 png = scenario_visha_music.cutout_card(png, hit.box)
             else:
                 png = make_card_art.cutout_png(png, box=hit.box)
+            cropped = True
         except Exception as exc:  # noqa: BLE001 —— 抠图失败不能让识别白跑
             log(f"抠图失败，改用原始裁切：{exc}")
             try:
@@ -3398,8 +3434,12 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
                 buf = _BIO2()
                 art.save(buf, format="PNG", optimize=True)
                 png = buf.getvalue()
+                cropped = True
             except Exception:  # noqa: BLE001
                 pass
+    if png and not cropped:
+        log("没量到卡片框或抠图失败，本轮不入库（避免把整屏截图存成卡片素材）")
+        png = b""
     entry = {}
     if png:
         entry = card_gallery.record(
@@ -3407,7 +3447,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
             text=hit.text, keyword=hit.keyword, where=hit.where,
             serial=getattr(dev, "serial", "") or None)
     log(f"已识别：{hit.where} / 「{hit.text}」"
-        + (f"，截图已存入卡片库（{entry.get('file')}）" if entry else "，截图失败"))
+        + (f"，截图已存入卡片库（{entry.get('file')}）" if entry else "，但没有卡片图可入库"))
     emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
           "text": hit.text, "keyword": hit.keyword, "where": hit.where,
           "has_shot": bool(entry)})

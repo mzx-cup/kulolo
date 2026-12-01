@@ -93,7 +93,7 @@ pm clear 只清 atomicbrain，**不清 atomiccore**（`com.transsion.atomiccore`
 | 干扰卡 | 触发源 | 规避手段 |
 |---|---|---|
 | AITIPS_Anti_Peeping_notice（serviceId 07741, priority 500） | ruleId=28774，时间窗 08:00~12:00 | 在 13:00 之后触发（窗外不发） |
-| AITIPS Ella 随机卡（Aitips_Skill_Ella） | com.transsion.ella 独立 app，pm clear brain 清不掉 | 单卡隔离：每轮只触发一张，不让上一段残留 |
+| AITIPS Ella 随机卡（Aitips_Skill_Ella） | Ella 语音助手 `com.transsion.aivoiceassistant`（旧文档写作 com.transsion.ella，实机无此包），pm clear brain 清不掉 | 单卡隔离：每轮只触发一张，不让上一段残留 |
 
 launcher 侧选取的是 `nonRadomCard` 列表**头部**而不是优先级最高的，所以谁先到场谁上首位：
 

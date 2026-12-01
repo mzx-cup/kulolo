@@ -541,13 +541,41 @@
   text-align: left;
   cursor: pointer;
   overflow: hidden;
+  /* 名字 + 「未完成」小标排一行；小标 flex:none 不会被挤扁，
+     名字自己 min-width:0 负责省略号。 */
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .catnav-subname {
   display: block;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 「未完成」小标：功能本身还没做出来（视频省存储卡），不是这台机器跑不了。
+ * 所以不跟 .is-blocked 那样整体降饱和，只用中性灰虚线胶囊点一下；
+ * 配色刻意避开 --amber（各主题下它是粉/薄荷/紫/青，会被读成强调色）。
+ * 行上的 .is-wip 只是给以后加整行样式留的钩子，现在故意不给它任何规则 ——
+ * 条目要保持正常亮度，只有小标提示「未完成」。 */
+.catnav-wip {
+  flex: none;
+  padding: 0 5px;
+  border: 1px dashed color-mix(in srgb, var(--ink-3) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-3) 8%, transparent);
+  color: var(--ink-3);
+  font: 9.5px/1.6 var(--sans);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.catnav-subitem:hover .catnav-wip,
+.catnav-subitem.on .catnav-wip {
+  color: var(--ink-2);
+  border-color: color-mix(in srgb, var(--ink-2) 45%, transparent);
 }
 
 /* 空状态 */

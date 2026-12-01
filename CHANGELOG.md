@@ -2,6 +2,88 @@
 
 ## 2026-12-01
 
+### 其它：离线抠图、卡片素材入库体检、锁屏截图不再被 10 秒息屏吃掉
+- `tools/make_card_art.py` 新增离线模式：`--src <整屏截图> --box l,t,r,b --out <名字>`，
+  不连手机、不跑场景，直接复用 `cutout_png(png, box=...)` 出 512×512 透明圆角 PNG，
+  写进 `web-src/public/cards/`。整屏图必须给 `--box`——不给就只能靠 top-hat 认描边，
+  会退化成「整屏缩成一张方图」；框不是正方的会提示产物短边补底色。
+  README「卡片素材」章节补了用法。
+- `card_gallery.record()` 增加尺寸体检：`max(w,h) > 1600` 或长短边比 `> 2` 的图
+  直接不收（返回 `{}`，调用方按「没图」处理）。起因是抠图分支被跳过时，
+  1208×2644 的锁屏整屏图被当成卡片素材入库、又拷进 `web-src/public/cards/`，
+  前端 512 的坑里塞进全屏图，缩到 36px 什么也看不清。
+- `scenario_satellite.py` / `scenario_festival.py`：`dev.stayon(True)` 从解锁之后
+  提前到**亮屏之后、等 8 秒渲染之前**。锁屏界面的息屏阈值是 WindowManager 的
+  10 秒覆盖值（`mUserActivityTimeoutOverrideFromWindowManager=10000`），
+  `settings` 里的 `screen_off_timeout` 管不到它；而「等 8 秒渲染 + 截图约 2 秒」
+  正好越过 10s，屏幕会在截图时自己灭掉，之后的上滑全落在灭屏状态、永远解不开锁。
+- 5 张阿语 / 英文重要日卡面重新压缩（1.6~1.7 MB → 390~430 KB），
+  `web/cards/` 与 `web/assets/` 构建产物同步轮换。
+- `docs/festival_card_repro.md`：Ella 包名更正为 `com.transsion.aivoiceassistant`
+  （旧文档写作 `com.transsion.ella`，实机上没有这个包）。
+- `tools/test_calendar_navigation.py`：`device()` 给 `_ctl_gate` / `_ctl_sleep`
+  显式返回 0.0 —— `_focus_or_close_shade` 的 deadline 会做
+  `deadline += dev._ctl_gate()`，Mock 默认返回 Mock 会 TypeError。
+- 验证：`python -m unittest discover -s tools -p 'test_*.py' -t .` 50 个测试全 OK。
+
+### 修：点「导航卡片（高德通勤）」会去下载百度地图、并用百度包名发事件
+- 根因在 `scenario_life_card.py` 的 `_ensure_installed()`：
+  `cands = list(dict.fromkeys(prefer + list(info.get("alt_apps") or ())))`
+  把 `alt_apps` 也拼进了「盘上有包就装」的候选表（beb6292 为音乐/视频卡加的），
+  于是 `navi` 的 `alt_apps=("com.baidu.BaiduMap","com.tencent.map")`、
+  `prefer` 为空时，第一步就去共享盘装百度地图，返回 `com.baidu.BaiduMap`
+  并塞进 `AppSuggestEvent` 的 `app_list`。
+- 但 10057（`AITIPS_COMMUTE_WIDGET_AMAP.json`）的 ability 9 白名单
+  （`CONTAIN` + `extra.app_rank=10`）**只有 `com.autonavi.minimap`**；
+  百度/腾讯各有自己的规则 10059 / 10062。所以这是双重错误：装错包，且必然
+  过不了 ability 9、不出卡。
+- 修法：`cands` 只由 `prefer` 构成（`cands = prefer`），`alt_apps` 退回它
+  原本的语义——只在**已经装着**时复用（函数末尾那个循环），永不触发安装。
+  同时把 `navi` 的 `alt_apps` 清空成 `()`：导航三张卡的白名单不通用。
+  高德没装时走主包分支（`app_path = on_disk.get(app) or apk_share.find(app)`）
+  按包名装高德，找不到就报错并把盘上能认出的包列出来。
+- 影响面：音乐卡 / 视频卡的 `prefer` 优先选包行为不变（它们的 `prefer` 与
+  `alt_apps` 本来就同组）；听书卡 `prefer` 为空，仍然一次盘扫描都不做。
+- 验证：`tools/_tmp_verify_pick.py` 用假 dev / 假 `apk_share` 断言 ——
+  高德没装且盘上三个包都在时只装 `com.autonavi.minimap`；只有百度包时报
+  `UiError` 而不装百度；音乐卡仍能按 `prefer` 装网易云；听书卡扫描 0 次。
+- ⚠️ 只改了后端 Python，**要重启 `python main.py` 才生效**。
+
+### 提速：进日历遇到「新功能提醒」弹窗，从 85 秒缩到 10 秒
+- 病根不是点击慢，而是**迟迟轮不到点**：旧 `_select_calendar_day` 用
+  `dev.wait_nodes(timeout=8, settle=0.8, rid="dateTitle")` 循环 6 轮，弹窗整页盖住时
+  每轮都干等到超时，直到某一轮超时后才 dump 并关弹窗（实测 84.75s 才关掉）。
+- 新增 `scenario_birthday._dismiss_popup_fast(dev, r, nodes)`：在**已有控件树**上找
+  `btn_negative` → `btn_positive` → 文案兜底（且必须 `_in_dialog()` 为真，页面横幅不点），
+  点完不再 dump。判定规则与 `_dismiss_popups` 完全一致，只是少一次收尾 dump。
+- `_select_calendar_day` 的等待循环改成**每轮只 dump 一次、先试弹窗**，命中就
+  `time.sleep(1.0); continue`（实测 0.5s 时弹窗还在树里，等 1s 一次 dump 就能拿到干净页）。
+- `launch_calendar(dev, timeout=10.0, check_timetable=True)` 新增 `check_timetable` 参数；
+  选日期路径传 `False`，省掉一次约 2 秒的课表探测 dump。
+- 实测（X6765 / X6766）：有弹窗 84.75s → 10.6s / 12.28s；无弹窗 9.1s → 7.0s / 7.91s。
+  整场 `show_day` 回归 step2「打开日历并选中 12月21日」ms=6921。
+- 复现弹窗：`pm clear com.transsion.calendar` 重置引导开关（不删日历事件），冷启动必弹
+  17 节点弹窗树（texts 含「新功能提醒」「支持下拉切换到详细月视图，快来体验吧！」「确定」，
+  有 `btn_positive`、无 `dateTitle`）。
+- 覆盖面：`ensure_calendar_ready` / `_select_calendar_day` 是四条重要日出卡路径
+  （策划案 / 祝福 / 节日 / 极速 fixture）公用的入口，改一处即全部生效。
+
+### 重要日卡片：Ella 被禁用导致桌面卡不出，场景入口自动自愈
+- 根因：重要日规则（如 `BIRTHDAY_D3` / rule_id=10047）的 ability13 只校验
+  “ella app installed”——被 `pm disable-user` 的包 installed 仍为 true，规则照样放行；
+  但运行时 brain 的 `EllaSceneDetectHelper` 去查
+  `com.transsion.aivoiceassistant.SceneDetectProvider` 拿到 `Unknown authority`，
+  `ImportantDayIntent` 的 `intentMatch` 恒为 false，**锁屏卡正常、桌面智慧建议槽位一直空**。
+- 新增 `scenario_birthday.ensure_ella_enabled(dev, r)`：`pm enable --user 0
+  com.transsion.aivoiceassistant` 幂等启用，判据用 `dumpsys package` 的 `enabled=1`
+  （非 root 机型命令会抛 `SecurityException` 但仍返回 0，看 stdout 会误判）。
+- 接入四处 run 入口：`scenario_birthday.py`、`scenario_greeting.py`（含极速通道）、
+  `scenario_festival.py`、`scenario_satellite.py`。**不能只放 `_prepare`**——
+  极速模式会跳过 `_prepare`。
+- 实测（X6765 / root）：`pm disable-user` 后 `enabled=3` → 调 helper → 回到 `enabled=1`；
+  整场 `sb.run()` 也验证了入口自愈生效。非 root 机型只会记一条警告（`SecurityException`
+  被吞），失败路径（包不存在）同样只记警告并返回 false，不中断场景。
+
 ### 出行线（火车 / 航班 / 接驳 / 行李转盘）改走真实链路，默认不再直投
 - 新增 `trip_environment.py`：统一判定“要不要测试环境”（`train_*` / `flight_*` /
   `airport_security` / `baggage_carousel` / `transfer_ride`），在 root 机上自动
@@ -130,6 +212,28 @@
   摘掉的只是前端展示，`_allowed_params` 照旧放行。
 - `README.md`：新增「视频/图片省存储卡片」整章，记三档闸门、素材与水位的造法，
   以及 `startFinish2` 的下标不能用来推 type 这个坑。
+
+### 省存储卡拆成「图片 / 视频」两条场景，视频那条标未完成
+- 原单场景 `storage_saving` 拆成 `storage_saving_img`（图片省存储卡片，模块仍是
+  `scenario_storage_saving.py`，参数、频控 `("day", 1, 2)`、inline 的「存储档位」全部照旧）
+  和 `storage_saving_video`（视频省存储卡片）。
+- 新增 `scenario_storage_saving_video.py`：**占位模块**，`run()` 直接抛 `UiError` 讲清原因。
+  视频卡发不出来是产品侧写死的 —— `lowstorage/j;->l()` 的 compress 分支尾段比完 `type="23"`
+  又比 `"24"`，命中就 `return-object v17`（null），根本走不到 `u;->l(...)`；扫描侧
+  `ns/b0` 还要求真实可解码的视频容器（fallocate 的假 mp4、screenrecord 的小视频都过不了，
+  实测 `VIDEO_COMPRESS` 2 毫秒 FINISHED）。
+- 新增通用场景字段 **`wip_note`**（`main.py` 的 `_scenarios_json()` 透传）：表示「功能本身
+  还没做出来」，和 `unsupported_note`（「这台机型跑不了」）分开。前端据此在舞台卡上渲染
+  `.stage-wip` 中性灰虚线说明块、目录里打 `.card-wip` / `.catnav-wip`、「最近使用」条打
+  `.recentbar-wip`「未完成」小标并变灰，
+  运行按钮文案改「未完成」并禁用；`onRun()` / `HeroPanel.onRun()` / Ctrl+Enter 三个入口都拦。
+  配色刻意用 `--ink-3` 而不是 `--amber`：后者在 6 套主题里是粉/薄荷/紫/青，会被读成强调色。
+- 图片卡上了前端素材图：C 档真机实拍按卡片本体 486×486 紧框 `(639,576)-(1125,1062)` 裁成
+  512×512 透明圆角，存 `web-src/public/cards/storage_saving_img.png`，并登记进
+  `lib/cardArt.ts` 的 `ART`（场景目录缩略图 / 舞台卡 / 卡片面板都走这张）。
+- `freq_control.py` 只登记 `storage_saving_img`；视频那条没实现，不需要自动重试。
+- `README.md`：存储那张整章改成「图片/视频省存储卡片」，补「视频卡为什么发不出来」一节、
+  `wip_note` 与 `unsupported_note` 的区别，文件表加 `scenario_storage_saving_video.py`。
 
 ## 2026-11-23
 

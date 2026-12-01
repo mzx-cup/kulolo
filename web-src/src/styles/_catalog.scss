@@ -496,6 +496,22 @@
 /* 机型不支持（如 NOTE 系列不支持纪念日策划案卡）：卡片变灰、打一枚小标 */
 .card.unsupported { opacity: .62; }
 .card.unsupported .card-glyph { filter: grayscale(.8); }
+
+/* 未完成（视频省存储卡）：功能本身还没做出来，也变灰，但小标走中性灰 + 虚线，
+   和「此机型不支持」的红棕实线区分开。 */
+.card.wip { opacity: .62; }
+.card.wip .card-glyph { filter: grayscale(.8); }
+.card-wip {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px dashed color-mix(in srgb, var(--ink-3) 55%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-3) 10%, transparent);
+  color: var(--ink-3);
+  font: 8.5px/1.5 var(--mono);
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
 .card-unsupported {
   flex: none;
   padding: 1px 6px;

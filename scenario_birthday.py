@@ -74,8 +74,13 @@ def on_timetable(nodes: list[Node]) -> bool:
     return False
 
 
-def launch_calendar(dev: Device, timeout: float = 10.0) -> bool:
+def launch_calendar(dev: Device, timeout: float = 10.0,
+                    check_timetable: bool = True) -> bool:
     """显式组件启动日历，绕开「Open With」选择框。返回是否真的进到日历。
+
+    check_timetable=False 时跳过后面的 on_timetable 探测 dump（一次约 2 秒）。
+    调用方若自己马上就要 dump（比如 _select_calendar_day 的等待循环，它本来
+    就会检查 on_timetable），就让那一份控件树兼做这件事，避免同一状态连 dump 两次。
 
     历史：早期用 `am start -a VIEW -d <content uri>` 直接打开月视图，但它只是
     「内容 URI」，任何声明了 VIEW + content scheme 的应用（Google App、
@@ -103,6 +108,8 @@ def launch_calendar(dev: Device, timeout: float = 10.0) -> bool:
             dev.key(KEY_BACK)
             time.sleep(0.6)
             continue
+        if not check_timetable:
+            return True
         # 起来了但落在课表页 → 按返回键退回日历主页，返回 True 让上层继续
         for _ in range(3):
             if not on_timetable(dev.dump()):
@@ -344,6 +351,58 @@ def restart_brain(dev: Device, r: Runner | None = None) -> None:
         r.ok("atomicbrain 已重启")
 
 
+ELLA_PACKAGE = "com.transsion.aivoiceassistant"
+
+
+def ensure_ella_enabled(dev: Device, r: Runner | None = None) -> bool:
+    """确保 Ella（com.transsion.aivoiceassistant）处于启用状态。
+
+    根因（2026-12-01 实测）：重要日卡片规则（BIRTHDAY_D3 / rule_id=10047）的
+    ability13 只校验「ella app installed」——被 `pm disable-user` 的包 installed
+    仍为 true，规则照样过；但运行时 brain 的 EllaSceneDetectHelper 去查
+    `com.transsion.aivoiceassistant.SceneDetectProvider` 会拿到
+    `Unknown authority`，ImportantDayIntent 的 intentMatch 恒为 false，
+    卡片永远不出（锁屏卡正常、桌面智慧建议槽位一直空）。
+    `pm enable` 之后同一规则立刻 match=true，桌面卡正常渲染。
+
+    非 root 机型（如 X6766，shell uid=2000）执行 pm enable 会抛
+    `SecurityException: Shell cannot change component state`，这里全吞掉只记
+    日志，绝不因此让场景挂掉。本函数幂等，已启用时无副作用。
+
+    返回是否确认「现在处于 enabled」。
+    """
+    if r is None:
+        class _NullR:
+            def step(self, *a, **k): pass
+            def ok(self, *a, **k): pass
+            def log(self, *a, **k): pass
+        r = _NullR()
+    r.step("确保 Ella 已启用（重要日卡片的 ella scene 探测依赖它）")
+    try:
+        out = dev.shell(f"pm enable --user 0 {ELLA_PACKAGE}") or ""
+    except Exception as exc:  # noqa: BLE001 —— 启不起 Ella 不该让整个场景挂掉
+        out = ""
+        r.log(f"pm enable Ella 抛错（{type(exc).__name__}: {exc}），继续")
+    # 判据不能只看 pm enable 的 stdout：非 root 机上它会把 SecurityException
+    # 打到 stderr 而命令本身仍返回 0。以 dumpsys 的 enabled= 字段为准：
+    # 1=enabled、2=disabled-user、0=default。
+    state = ""
+    try:
+        raw = dev.shell(
+            f"dumpsys package {ELLA_PACKAGE} | grep -m1 -o 'enabled=[0-9]'") or ""
+        m = re.search(r"enabled=(\d)", raw)
+        state = m.group(1) if m else ""
+    except Exception:  # noqa: BLE001
+        state = ""
+    if state == "1":
+        r.ok(f"Ella 已启用（{ELLA_PACKAGE}）")
+        return True
+    detail = f"enabled={state}" if state else "读不到 enabled 状态"
+    r.log(f"警告：Ella 未处于启用状态（{detail}），本次重要日卡片可能不出；"
+          f"pm enable 输出：{(out or '').strip()[:120]!r}")
+    return False
+
+
 class Runner:
     def __init__(self, dev: Device, emit=None, control: dict | None = None,
                  confirm_fn=None, ask_fn=None):
@@ -559,6 +618,28 @@ def _in_dialog(node: Node, nodes: list[Node]) -> bool:
         if a1 <= x1 and b1 <= y1 and x2 <= a2 and y2 <= b2:
             return True
     return False
+
+
+def _dismiss_popup_fast(dev: Device, r: Runner, nodes: list[Node]) -> bool:
+    """在**已有控件树**上找弹窗按钮并点掉，点完不再重新 dump。
+
+    只做一次点击：dump 一次要 2~3 秒，而"点掉弹窗"之后调用方本来就要再 dump
+    一次确认界面，重复 dump 纯属浪费。返回 True 表示确实点了一个按钮。
+    判定规则与 _dismiss_popups 完全一致（btn_negative → btn_positive → 文案兜底
+    且必须在真弹窗里），只是少了收尾那次 dump。
+    """
+    btn = dev.find_opt(nodes=nodes, rid="btn_negative")
+    if btn is None:
+        btn = dev.find_opt(nodes=nodes, rid="btn_positive")
+    if btn is None:
+        cand = _find_first_text(nodes, DIALOG_BUTTONS)
+        if cand is not None and _in_dialog(cand, nodes):
+            btn = cand
+    if btn is None:
+        return False
+    r.log(f"检测到弹窗，点「{btn.text or btn.desc or '按钮'}」关闭")
+    dev.tap_node(btn, 0.3)
+    return True
 
 
 def _dismiss_popups(dev: Device, r: Runner, nodes: list[Node] | None = None) -> list[Node]:
@@ -896,10 +977,16 @@ def _ensure_calendar_month(dev: Device, r: Runner, target: date,
         if not shown:
             focus = dev.focus() or ""
             if "calendar" not in focus:
-                if relaunched or not launch_calendar(dev):
+                if relaunched:
                     raise UiError(f"当前已离开日历，停止查找月份标题：{focus}")
+                try:
+                    fresh = ensure_calendar_ready(dev, r, launch=True)
+                except UiError as exc:
+                    raise UiError(f"当前已离开日历，停止查找月份标题：{focus}（{exc}）") from None
                 relaunched = True
                 r.log("当前窗口不在日历，重新打开日历；不在桌面连续按返回键")
+                # 重开时若弹了引导弹窗，这里已经点掉，直接用干净树继续；否则下一轮自己 dump
+                nodes = fresh or None
                 continue
             # 独立计数：以前这个分支只 continue 不涨 moved，会把 guard 预算吃光
             # 然后空转上百次（周条设备预算 140+20），失败信息还只说「滑了 0 次」。
@@ -1223,6 +1310,50 @@ def _day_cell(dev: Device, nodes: list[Node], target: date) -> Node | None:
     return _day_cell_by_text(nodes, target)
 
 
+def ensure_calendar_ready(dev: Device, r: Runner, *, launch: bool = True,
+                         timeout: float = 10.0) -> list[Node]:
+    """把日历带到「能正常看到月视图」的状态，返回最后一次 dump 的控件树。
+
+    只解决一件事：日历**首次**进入（或 pm clear 之后）会弹一个整页盖住的
+    「新功能提醒 / 支持下拉切换到详细月视图」引导弹窗，不点掉的话后面任何
+    找 dateTitle / 点日期的操作都会干等到超时（旧路径实测要 84 秒才轮到它）。
+    这里 dump 一次 → 有弹窗按钮就点 → 再 dump 确认，最多 3 轮。
+
+    launch=True 时负责自己启动日历（显式组件，绕开 Open With 选择框，并跳过
+    check_timetable 那次多余 dump）；launch=False 表示调用方已经把日历打开了
+    （比如只是 am start 一下让日历感知系统时间变更），这里只做弹窗清理。
+
+    为什么抽成公共函数：重要日卡片有多条出卡路径（策划案 / 祝福 / 节日 /
+    极速 fixture 重 seed），每条都会进日历，各写一套「关弹窗」必然会漂移。
+    """
+    if launch:
+        if not launch_calendar(dev, timeout=timeout, check_timetable=False):
+            raise UiError("未能打开日历（显式组件与 VIEW 两条启动命令都失败）")
+    try:
+        _focus_or_close_shade(dev, "calendar", timeout=timeout)
+    except UiError:
+        # 焦点不是日历不致命：下面 dump 出来看看再说。真不行由调用方的
+        # dateTitle / 日期格子检查报错，那里给的错误信息更有指向性。
+        r.log(f"等待日历窗口超时，当前窗口：{dev.focus() or '未知'}，继续尝试清理弹窗")
+    nodes: list[Node] = []
+    for attempt in range(3):
+        try:
+            view = dev.dump()
+        except UiError:
+            view = []
+        if not view:
+            break
+        nodes = view
+        if not _dismiss_popup_fast(dev, r, view):
+            break
+        if attempt:
+            r.log("引导弹窗不止一层，继续点")
+        # 点击后弹窗有一段消失动画（实测 0.5s 时控件树里还是旧弹窗），
+        # 等 1.0s 再 dump 就能一次拿到干净页面，不用反复轮询。
+        time.sleep(1.0)
+    return nodes
+
+
 def _select_calendar_day(dev: Device, r: Runner, target: date, note: str,
                          expect: str | None = None) -> None:
     """打开日历，收敛到 target 所在月份并点中该日。
@@ -1234,28 +1365,50 @@ def _select_calendar_day(dev: Device, r: Runner, target: date, note: str,
     # 只影响 seed 流程；极速更新 fixture 不会打开日历。
     dev.shell(f"am force-stop {CALENDAR_PKG}")
     time.sleep(0.3)
-    # 显式组件启动日历月视图，跳过 AI 课程表入口，也不走会被「Open With」截胡的 VIEW
-    if not launch_calendar(dev):
-        raise UiError("未能打开日历，停止选日期，避免在桌面继续操作")
-    _focus_or_close_shade(dev, "calendar")
+    # 显式组件启动日历月视图，跳过 AI 课程表入口，也不走会被「Open With」截胡的 VIEW；
+    # 冷启动的「新功能提醒」引导弹窗在同一个函数里一次点掉，并把那份干净控件树带回
+    # 给下面的等待循环复用，不再额外 dump。
+    try:
+        nodes = ensure_calendar_ready(dev, r, launch=True) or None
+    except UiError as exc:
+        raise UiError(f"未能打开日历，停止选日期，避免在桌面继续操作（{exc}）") from None
     r.log(f"启动后当前窗口：{dev.focus()}")
-    nodes = None
     for attempt in range(6):
-        try:
-            nodes = dev.wait_nodes(timeout=8, settle=0.8, rid="dateTitle")
-            break
-        except UiError:
+        view = nodes
+        nodes = None
+        if view is None:
+            try:
+                view = dev.dump()
+            except UiError:
+                view = []
+        if view:
+            # 冷启动的「新功能提醒 / 支持下拉切换到详细月视图」引导弹窗会整页盖住
+            # 日历主页，dateTitle 根本不在控件树里。旧写法先 wait_nodes(timeout=8)
+            # 干等 8 秒、超时后才进兜底分支，6 轮下来要 60 秒以上才轮到关弹窗 ——
+            # 这就是「进日历后要反应很久才点确定」的原因。
+            # 现在每轮只 dump 一次，先看有没有弹窗按钮，有就立刻点掉再继续找标题。
+            if _dismiss_popup_fast(dev, r, view):
+                # 点掉后等弹窗退场：实测 0.5s 时弹窗还在树里（点击后有一段消失动画），
+                # 再 dump 一次还是旧树，白花 2 秒。等 1.0s 后一次 dump 就能直接命中
+                # 日历主页的 dateTitle。
+                time.sleep(1.0)
+                continue
+            if dev.find_opt(nodes=view, rid="dateTitle") is not None:
+                nodes = view
+                break
             # 可能残留在事件详情页或别的子页，按返回键回到日历
-            view = dev.dump()
             if _calendar_detail(view) or on_timetable(view):
                 r.log(f"日历停在子页（第 {attempt + 1} 次），按返回键回到日历")
                 dev.key(KEY_BACK)
             elif "calendar" not in (dev.focus() or ""):
-                if not launch_calendar(dev):
-                    raise UiError("日历窗口已离开，重新打开失败")
+                # 重开时同样顺手清一次引导弹窗，并把干净控件树交给下一轮复用
+                try:
+                    nodes = ensure_calendar_ready(dev, r, launch=True) or None
+                except UiError as exc:
+                    raise UiError(f"日历窗口已离开，重新打开失败（{exc}）") from None
             else:
                 r.log(f"等待日历标题渲染（第 {attempt + 1} 次），不盲按返回键")
-            time.sleep(0.7)
+        time.sleep(0.7)
     nodes = _dismiss_popups(dev, r, nodes)
     nodes = _ensure_calendar_month(dev, r, target, nodes)
     cell = _day_cell(dev, nodes, target)
@@ -1666,6 +1819,9 @@ def run(dev: Device | None = None, emit=None, *, offset_days: int = 4,
     hour, minute = _to_hm(hour, minute)
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    # 极速模式会跳过 _prepare，所以 Ella 自愈必须放在 run 入口、device_date 之前。
+    ensure_ella_enabled(dev, r)
 
     today = device_date(dev)
     bday = today + timedelta(days=offset_days)

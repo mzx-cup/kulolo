@@ -27,6 +27,18 @@
 圆角半径 → 按几何重画 alpha，不靠颜色阈值猜（卡片浅绿渐变和灰壁纸的 RGB 距离
 只有 ~32，任何容差都会同时漏进卡片和漏出背景）。
 
+**不出卡也能抠图（离线模式）**：手上只有一张整屏截图时，量出卡片本体的紧框
+直接对文件跑，全程不连手机、不跑场景：
+
+```bash
+python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 --out show_day_ar
+```
+
+`--box` 是 `left,top,right,bottom`（卡片本体的屏幕像素框，不含周围壁纸）。
+产物写进 `web-src/public/cards/<out>.png`，和真机采集那一路（`cutout_png(png, box=hit.box)`）
+完全同一套渲染代码。**整屏截图必须给 `--box`**：不给就只能靠 top-hat 认描边，
+而整屏图里还有状态栏、时钟、别的卡片，认不出轮廓会退化成「整屏缩成一张方图」。
+
 **多语言卡片素材（生活服务两张卡）**：一键打车 / 一键点餐都备了中 / 英 / 阿三张
 `512×512` 透明圆角图，命名 `<场景id>_<语言>.png`（`one_tap_taxi_zh|en|ar.png`、
 `one_tap_food_zh|en|ar.png`）。`cardArt.ts` 里用 `LANG_ART` 存成「一个场景一组图」：
@@ -51,6 +63,11 @@
 其中 **纪念日策划案卡片（anniversary）在 NOTE 系列机型上不支持**（实测轮播翻一圈
 都不出卡），`main.py` 里给它标了 `unsupported_note = "NOTE 系列手机不支持"`：
 前端目录打标、运行按钮禁用，采集脚本也跳过它。
+
+和它相对的是 `wip_note`（「未完成」）：一个功能本身还没做出来时用这个字段，
+前端同样打标 + 禁用运行，但措辞是「未完成」、小标是中性灰虚线而不是报错色，
+也不跟机型挂钩（不需要按 `/api/status` 的 `modelInfo` 实时置灰）。当前只有
+视频省存储卡片用它，见下面那章。
 
 **纪念日类卡片等待时长**：`desktop_wait_sec > 0` 的二次触发流程（纪念日动效卡等）
 原本「回桌面等 60s + 亮屏等 8s」不够，卡片还没渲染完就截了图。现改为
@@ -334,6 +351,17 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
 在用的 App 一次都选不到，卡片推荐的是一个点不开的 App。现在 `_ensure_installed()`
 先看用户显式选的 `pkg`，再走 `prefer`，最后才退回写死的 `app`。
 
+⚠️ **`prefer` 和 `alt_apps` 的分工不能混，混了会装错包。**
+- `prefer` = 「这张卡希望跳哪个 App」，**只有它**能触发「盘上有包就装」。
+- `alt_apps` = 「主包没装时的退路」，**只在包已经装着时复用**，绝不触发下载安装。
+
+曾经把两者拼成一个 `cands` 列表去扫描共享盘，副作用是：高德通勤卡（`navi`，
+`prefer` 为空）`alt_apps` 写了百度/腾讯，于是点「高德通勤」会去装**百度地图**，
+再用 `com.baidu.BaiduMap` 发 `AppSuggestEvent`。但 10057 的 ability 9 白名单
+（`extra.app_rank=10`）**只有 `com.autonavi.minimap`**，百度/腾讯各有自己的规则
+10059 / 10062 —— 装了也过不了，必然不出卡。所以 `navi` 的 `alt_apps` 现在是空元组，
+高德没装时由 `_ensure_installed()` 按主包名去盘上装高德。
+
 **选了没装的 App 会自动从共享盘装**（`apk_share.py`）。共享盘上的文件名是人手工起的
 （`yango_full.apk` / `Ximalaya_android.apk` / `Didi_8.0.20_arm64.apk`），按文件名猜包名
 必然猜错，所以 `apk_share.find(package)` 直接读每个安装包自己的 `AndroidManifest.xml`
@@ -360,6 +388,11 @@ serviceId 35059）的 `actions.cardClick.packageName` 写死 `com.afmobi.boompla
 ⚠️ 下拉里每个包都必须**逐条核对过在对应规则的白名单里**，否则能力 9 直接不过：
 10043（音乐）95 条、10102（视频）59 条。已知**不在**白名单的常见包：
 `com.tencent.qqmusic`（QQ 音乐，音乐卡不能用，它走的是另一条 10044）。
+
+⚠️ 导航三张卡的 ability 9 白名单是**一个包**，不通用，别互相顶替：
+10057 只认 `com.autonavi.minimap`、10062 只认 `com.tencent.map`、
+10059 只认 `com.baidu.BaiduMap`。它们的 `apk` 也都写死到共享盘的 arm64 包，
+互不兜底。
 
 **出卡成功后一律不自动恢复系统时间**（`main.py` 的 `_keep_time_after_run`）。
 这条规则对**所有卡**生效，不再是音乐卡 / 视频卡的特例：卡能看见的前提就是「设备时间
@@ -2404,9 +2437,18 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 `btn_negative` 文本变成 `إيقاف التشغيل` 但 rid 不变，所以按 rid + 控件树 bounds 点即可，
 不需要为中文/阿语各写一套坐标。
 
-## 视频/图片省存储卡片（PhoneMaster 低存储 · 图片压缩）
+## 图片/视频省存储卡片（PhoneMaster 低存储）
 
-`storage_saving`，分组 `存储清理`。卡不是 TACS 规则评出来的，而是 **PhoneMaster 自己发**的：
+拆成两条场景，同在分组 `存储清理` 下：
+
+| 场景 | id | 状态 |
+|---|---|---|
+| 图片省存储卡片 | `storage_saving_img` | 真实可跑，三档实测都出卡 |
+| 视频省存储卡片 | `storage_saving_video` | **未完成**（前端标 `wip_note`、禁用运行），原因见下面「视频卡为什么发不出来」 |
+
+两条走的是同一条 PhoneMaster 低存储链路，只差最后发卡时的 `type`。下面先讲图片这条。
+
+图片卡的 id 是 `storage_saving_img`，模块仍是 `scenario_storage_saving.py`。卡不是 TACS 规则评出来的，而是 **PhoneMaster 自己发**的：
 `serviceId=00211`、`intentId=transsion.intent.aitips.AITIPS_STORAGE`、卡名 `Aitips_Storage`
 （TPK `com.transsion.phonemaster.tpk`，2*2，entry `suggestions_launcher`）。
 PhoneMaster 侧的入口是 `u;->l(String jumpType, long size, String type)` → `q6;->i(Lyn/a;)V` →
@@ -2440,9 +2482,25 @@ banner 都只是另一条岔路，实测不需要它们**。
   按策略压缩比 0.67 算，图片可压缩量上限约 4.2G —— 规格里 B 档「视频/图片 >5GB」
   在这台机器上物理不可达，先被 10% 闸门拦掉。
 - B 档的容量档位实测落 64~128G 段（阈值 2G）；A/C 档没有档位比较，只有 7 天 + 10% 两道。
-- **视频压缩卡（`type="24"`）产品侧写死 `return null`**，永远发不出来；`VIDEO_COMPRESS`
-  还要求真实可解码的视频容器（`MediaMetadataRetriever` 取首帧），fallocate / screenrecord
-  造的假 mp4 都过不了。所以场景只做「图片压缩」这条真实可达的分支，`result.media` 里如实回报。
+- 视频卡为什么发不出来，见下一节。
+
+### 视频卡为什么发不出来（`storage_saving_video`）
+
+- **发卡层写死**：`lowstorage/j;->l()` 的 compress 分支尾段，比完 `type="23"` 之后又比
+  `type="24"`，命中就 `return-object v17`（null）—— 视频卡根本走不到 `u;->l(...)` 那个
+  真正的发卡函数。这不是配置或频控问题，改机上任何开关都绕不过去。
+- **扫描层也过不去**：`ns/b0`（VideoCompressScanStrategy）要求扩展名
+  {3gp,mp4,avi,mkv,mov,mts}，且能被 `MediaMetadataRetriever` 取到首帧、分辨率低于
+  `min(1440, 系统能力)` 才算候选。fallocate 造的 1G 空 mp4（实测 `VIDEO_COMPRESS` 2 毫秒
+  FINISHED）、screenrecord 出的 20 秒 0.85MB 小视频都过不了。
+
+所以这条场景只放一个占位模块 `scenario_storage_saving_video.py`（直接抛 `UiError` 讲清原因），
+目录里用 `wip_note` 打「未完成」小标并禁用运行按钮。三处入口都会拦：舞台卡的运行按钮（文案也
+变成「未完成」）、左侧目录条目（`.catnav-wip` 虚线胶囊）、底部「最近使用」条（`.recentbar-wip`）；
+小标统一用中性灰 `--ink-3` 虚线，不用 `--amber` —— 各主题下它是粉/薄荷/紫/青，会被读成强调色。
+
+产品侧放开发卡后，实现方式应当是复用 `scenario_storage_saving` 的素材 / 水位 / 灭屏 / 找卡骨架，
+只把 type 换成 «24»。
 
 ### 素材与水位怎么造（`scenario_storage_saving.py`）
 
@@ -2522,13 +2580,13 @@ banner 都只是另一条岔路，实测不需要它们**。
 
 | 位置 | 内容 | 哪些卡有 |
 | --- | --- | --- |
-| 收藏按钮**上方** | 后端标了 `inline: true` 的那个 `select` 参数（如省存储卡的 `存储档位`）；没有就退回 `第几次触发 ［第 1 次（当天，默认）］` | 前者按场景声明；后者只有带频控的卡（后端注入 `trigger_no`） |
+| 收藏按钮**上方** | 后端标了 `inline: true` 的那个 `select` 参数（如图片省存储卡的 `存储档位`）；没有就退回 `第几次触发 ［第 1 次（当天，默认）］` | 前者按场景声明；后者只有带频控的卡（后端注入 `trigger_no`） |
 | 收藏按钮**下方** | `将以「［中文］」的方式触发` | 全部卡（后端恒补 `locale`） |
 
 **上方那一行优先用「场景自己指定」的档位，而不是千篇一律的「第几次触发」。**
 卡片参数里写 `"inline": True`（目前只对 `select` 生效），后端就原样下发，
 前端 `ScenarioStage.vue` 的 `inlineTopOf(it)` 先找 `inline === true && type === "select"`
-的参数，找不到才退回 `trigger_no`。省存储卡就是这么把「存储档位」顶上去的：
+的参数，找不到才退回 `trigger_no`。图片省存储卡就是这么把「存储档位」顶上去的：
 它的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 / noClickCount≥3 时 2 天），
 跟「测第几次 → 顺延设备日期」没关系，场景默认 `pm clear PhoneMaster` 已把频控复位，
 所以 `main.py` 在注入之后又把 `trigger_no` 从它的参数表里摘掉了
@@ -2787,7 +2845,8 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `tools/gms_guard.py` | **LK7k 防自动重置守护**：GMS 被重新启用就再次 `pm disable-user`，同时盯前台窗口，命中 ZTP `FactoryResetActivity` 就按 BACK。`--once` 单次排查，默认常驻；日志 `_gms_guard/guard.log` |
 | `tools/install_gms_guard.ps1` | 把 `gms_guard.py` 挂到当前用户「启动」文件夹并立刻拉起；`-Status` 看状态，`-Uninstall` 移除。不需要管理员 |
 | `tools/check_train_deadlock.py` | **火车卡 has cache 死局自愈的回归**：打桩 `_fans_rom=False` + 让 `CLEAR_TRAIN_CHECK` 空操作，造出「残留行程发车在未来」的死局，跑 `scenario_train_card.run()`，断言走了自愈（删短信 → `TRAIN_SET size=0` → 重发）且卡片出得来。`python tools/check_train_deadlock.py --wait 40`，跑完自动恢复设备时间与收件箱 |
-| `scenario_storage_saving.py` | 存储清理：PhoneMaster 低存储「图片压缩」卡片（`AITIPS_STORAGE` / `00211`）。按可用空间分 A/B/C 三档（>50% / 20%~50% / <20%），自造可压缩图片素材 + `/data/local/tmp` 填充块调水位，再「改时间 → 进 Phone Master → 灭屏等扫描 → 解锁」出卡。视频压缩卡产品侧不下发，实际只走图片分支 |
+| `scenario_storage_saving.py` | 存储清理：PhoneMaster 低存储「图片压缩」卡片（`AITIPS_STORAGE` / `00211`，场景 id `storage_saving_img`）。按可用空间分 A/B/C 三档（>50% / 20%~50% / <20%），自造可压缩图片素材 + `/data/local/tmp` 填充块调水位，再「改时间 → 进 Phone Master → 灭屏等扫描 → 解锁」出卡 |
+| `scenario_storage_saving_video.py` | 存储清理：视频省存储卡片**占位**（场景 id `storage_saving_video`，标 `wip_note` 未完成）。`lowstorage/j;->l()` 对 `type="24"` 写死 return null，产品侧永远发不出视频压缩卡，所以只保留一个抛 `UiError` 的占位 |
 | `fixtures.json` | 设备 fixture 登记（首次 seed 后自动生成；可删除重置） |
 
 ## 性能
@@ -2891,6 +2950,23 @@ XML（文件 1916 字节、没有 `</hierarchy>`），`--compressed` 直接报
 - **日历 extendedproperties 写保护**：重要日类型不能通过普通 content insert 新建，
   所以本工具采用「一次 UI seed + 后续更新 fixture」；如果某系统连 provider 更新
   也不刷新卡片，请把该类型用旧 UI 路径跑一次，或反馈场景日志
+- **Ella 被禁用会让重要日桌面卡静默消失**：规则里的 ability13 只校验
+  「ella app installed」，`pm disable-user --user 0 com.transsion.aivoiceassistant`
+  之后 installed 仍为 true、规则照样放行，但运行时 `EllaSceneDetectHelper` 查
+  `SceneDetectProvider` 会拿到 `Unknown authority`，`ImportantDayIntent` 的
+  `intentMatch` 恒为 false —— 表现是**锁屏卡正常、桌面智慧建议槽位一直空**。
+  四个重要日场景（birthday / greeting / festival / satellite）的 `run()` 入口已经
+  调 `scenario_birthday.ensure_ella_enabled()` 自动 `pm enable`（幂等；非 root 机型
+  会吞掉 `SecurityException` 只记警告）。手动排查：
+  `adb shell dumpsys package com.transsion.aivoiceassistant | grep -m1 -o 'enabled=[0-9]'`
+  （1=enabled、2=disabled-user⋯）
+- **进日历先关「新功能提醒」弹窗，别用 `wait_nodes` 干等**：`pm clear com.transsion.calendar`
+  （只重置引导开关、不删事件）之后首次进日历会弹一层整页盖住的引导弹窗，控件树里没有
+  `dateTitle`。旧写法先用 `wait_nodes(timeout=8)` 等标题、超时才 dump 关弹窗，6 轮下来
+  **实测 84.75 秒**才轮到点「确定」。现在是 `ensure_calendar_ready()` 里 dump 一次 →
+  `_dismiss_popup_fast()` 在**已有树**上找 `btn_negative`/`btn_positive`/文案兜底点掉 →
+  等 1.0s 再 dump 确认，四个重要日场景共用，实测降到 10~12 秒。要点：
+  点完必须等 `1.0s`（0.5s 时弹窗还在树里，白 dump）。
 - **事件名由程序自动生成**（`gen_name()`），前端不再提供姓名输入框；
   生成的都是 ASCII，因为 `input text` 不支持中文（中文需装 ADBKeyboard）
 - 日期以**手机时钟**为基准计算（场景本身会改手机时间，两个时钟会错位）

@@ -83,6 +83,10 @@ export default defineComponent({
           toast("先切回「触发」页再运行场景", true);
           return;
         }
+        if (state.selected?.wip_note) {
+          toast(state.selected.wip_note, true);
+          return;
+        }
         if (state.selected?.unsupported_note) {
           toast(state.selected.unsupported_note, true);
           return;
