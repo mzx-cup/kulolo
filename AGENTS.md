@@ -129,6 +129,9 @@ python main.py --port 9000 --no-open
   不够只补差额（成品编号接着残留张数往后排，母本必须重造成另一套，否则新旧图字节相同会被「重复文件清理」卡抢位）。
   只有残留撑破「图片总量 < 总容量 10%」才清空，**清完必须补一次 `scan_volume`**，否则 MediaStore 里已删条目的
   `_size` 还在、`_image_bytes()` 虚高。
+- **认到卡 ≠ 已入库**：场景自己 `card_probe.find_card_fast()` 命中后只设 `r.pre_hit` 是不够的，
+  **必须再调一次 `r.confirm()`** —— 截图 / 抠图 / `card_gallery.record` 全在 `main.py:_confirm_impl` 里，
+  它靠 `pre_hit` 短路入库。漏了这一步的卡会「报成功但 `/api/cards` 里没有实拍图」（省存储卡就是这么漏的）。
 - **Ella 被禁用 → 重要日桌面卡静默不出**：规则 ability13 只校验「ella installed」，`pm disable-user --user 0 com.transsion.aivoiceassistant` 后规则照样过，但运行时 `EllaSceneDetectHelper` 查 `SceneDetectProvider` 报 `Unknown authority`，`ImportantDayIntent` 的 `intentMatch` 恒 false（锁屏卡正常、桌面槽位空）。四个重要日场景 `run()` 入口已调 `scenario_birthday.ensure_ella_enabled()` 自愈；**不能只放 `_prepare`——极速模式跳过它**。
 - **输入法会纠正 ASCII 名字**（`Bday111760` → `B答应111760`）：`scenario_greeting` 用 `newest_event_id()` 定位事件，不按标题匹配。
 - **阿语卡片文案要照抄原文**：含 shadda 等变音符（`منبّه`），归一化后会匹配不上。WinRT OCR 认不了阿语，以 `uiautomator dump` 文本为准。

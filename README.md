@@ -2521,6 +2521,10 @@ banner 都只是另一条岔路，实测不需要它们**。
   避免新旧图字节相同被重复文件扫描器抢位）；只有残留自己撑破「图片总量 < 总容量 10%」
   这道闸门才 `rm -rf` 重来，且删完必须补一次 `scan_volume`——否则 MediaStore 里已删
   条目的 `_size` 还在，`_image_bytes()` 会虚高（实测删完仍报 0.09GB，补扫后才是 0.01GB）。
+- **认到卡不等于入库**：`_wait_card()` 命中后必须再调一次 `r.confirm()`。`main.py` 的
+  `_confirm_impl` 才是「截图 → `make_card_art.cutout_png` → `card_gallery.record`」的执行者，
+  它靠场景塞的 `r.pre_hit` 短路入库、不再重扫；只设 `pre_hit` 不调 `confirm()`，卡片库里
+  永远没有实拍图（`/api/cards` 查不到这条），前端只能退回 `cardArt.ts` 的设计稿。
 - **水位**：填充块用 `fallocate -l 1G /data/local/tmp/ss_fNNN.bin`。**必须放
   `/data/local/tmp`**——同分区、但不在任何扫描器视野里；放 `/sdcard` 会被 LARGE_FILE /
   重复文件扫描器抓成「大文件清理」「重复文件清理」卡，抢在压缩分支之前命中。

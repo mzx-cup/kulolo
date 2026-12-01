@@ -656,6 +656,19 @@ def run(dev=None, emit=None, *, band="C", wait_sec=90, scan_sec=300,
                 r.pre_hit = card_probe.CardHit(
                     where="home", text=card_text, keyword=card_text, texts=[card_text]
                 )
+            # 认到卡之后必须走一次 r.confirm()：main.py 的 _confirm_impl 看到
+            # pre_hit 会直接短路，用这张卡截图 → 抠成透明圆角 → 存进卡片库。
+            # 少了这一步，卡是「成功触发」了，但卡片库里永远没有实拍图
+            # （前端只能退回设计稿）。对照 scenario_life_card.py:1186-1195。
+            # 入不成功不回退判定：卡已经在桌面上认到了，这一步只影响素材入库。
+            if r.confirm_fn is not None:
+                try:
+                    if not r.confirm():
+                        r.log("卡片已认到，但自动入库没成功（卡片库可能仍是旧图）")
+                except UiError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 —— 入库失败不该判场景失败
+                    r.log("卡片已认到，入库流程抛错（不影响触发判定）：%s" % exc)
             ok = True
         elif r.confirm_fn is not None:
             ok = bool(r.confirm())
