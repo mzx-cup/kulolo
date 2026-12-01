@@ -208,6 +208,20 @@ _MORNING_HINTS = ("早安", "早上好", "今天加油", "新闻晨报",
                   "صباح الخير", "اقتراحات صباحية")
 
 
+def _target_label(keywords) -> str:
+    """把场景的 card_keywords 折成一句人话里的卡名。
+
+    card_keywords 的顺序就是优先级（README §4：具体的放前面），第一个即
+    这张卡最典型的叫法。拿不到就退回「目标卡」—— 这句只是解释给用户看
+    的，绝不能因为缺关键词抛错。
+    """
+    for k in (keywords or ()):
+        k = str(k).strip()
+        if k:
+            return k if k.endswith("卡") else f"{k}卡"
+    return "目标卡"
+
+
 def _recent_rule_blockers(dev: Device, seconds: int = 150) -> list[str]:
     """最近 `seconds` 秒里，规则判定「不匹配」时卡住的能力号。
 
@@ -260,6 +274,11 @@ def classify_failure(dev: Device, keywords, lock_texts=None,
        只能如实告知；
     4. 都不像就归「桌面轮播里没出现这张卡」，并让调用方去顺延时间重试。
     """
+    # 「排在它后面」这句话里的主语必须是调用方真正在等的卡：以前写死成
+    # 「重要日卡」，结果图片省存储、节日这类场景失败时也这么说，读起来像
+    # 串到了别的场景。交给调用方的 card_keywords 说话。
+    label = _target_label(keywords)
+
     blockers = _recent_rule_blockers(dev)
     for b in blockers:
         hit = _ABILITY_HINTS.get(b)
@@ -278,13 +297,13 @@ def classify_failure(dev: Device, keywords, lock_texts=None,
             if h in _low:
                 return ("morning_window",
                         "桌面小部件正被「早安卡」占着（它上午有独占曝光窗口），"
-                        "重要日卡排在它后面")
+                        f"{label}排在它后面")
         # 小部件里明明有卡，只是不是我们要的那张（使用引导、新闻晨报、系统
         # 更新提示……）。这类失败和早安卡同源：重要日卡排在别人的曝光窗口
         # 后面，推日期不会有用，得把时辰挪到下午才轮得到它。
         return ("slot_occupied",
                 f"桌面小部件正被另一张卡占着（「{joined[:40]}」），"
-                f"重要日卡排在它后面没轮到")
+                f"{label}排在它后面没轮到")
 
     if lock_texts:
         joined = " / ".join(str(t) for t in lock_texts)
