@@ -2514,6 +2514,13 @@ banner 都只是另一条岔路，实测不需要它们**。
   **push 后一定要走 `scan_volume`**：只发 `MEDIA_SCANNER_SCAN_FILE` 广播会留下
   `is_pending=1` + `_size=NULL` 的行，扫描器读不到；`content update ... is_pending` 会被
   MediaProvider 以 "not part of well-defined collection" 拒绝。
+- **上一轮留下的素材直接复用（别再删了重推）**：`/sdcard/DCIM/Camera/StorageSaving/` 里的
+  成品图就是上一轮造的素材（约 500 张 / 9GB）。`_top_up_images()` 现在**先量再决定**：
+  残留已够目标就直接用（补素材这一步从 8~10 分钟降到 2 秒；历史记录里 617s → 128s
+  就是这个差别），不够才按**差额**补（成品编号从已有张数往后排、母本重造成另一套，
+  避免新旧图字节相同被重复文件扫描器抢位）；只有残留自己撑破「图片总量 < 总容量 10%」
+  这道闸门才 `rm -rf` 重来，且删完必须补一次 `scan_volume`——否则 MediaStore 里已删
+  条目的 `_size` 还在，`_image_bytes()` 会虚高（实测删完仍报 0.09GB，补扫后才是 0.01GB）。
 - **水位**：填充块用 `fallocate -l 1G /data/local/tmp/ss_fNNN.bin`。**必须放
   `/data/local/tmp`**——同分区、但不在任何扫描器视野里；放 `/sdcard` 会被 LARGE_FILE /
   重复文件扫描器抓成「大文件清理」「重复文件清理」卡，抢在压缩分支之前命中。

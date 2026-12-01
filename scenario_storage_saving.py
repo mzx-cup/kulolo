@@ -26,6 +26,9 @@
   字节全一致，重复文件扫描器会抢先命中，卡面变成「重复文件清理 9.50 GB」。
 - 频控 sp（last_card_show_time / card_show_type / card_no_click_count）会拦住重复发卡，
   pm clear com.transsion.phonemaster 是最可靠的复位手段（reset_freq=1 时执行）。
+- 上一轮留在 MEDIA_DIR 里的成品图就是素材，第二次跑**直接复用**（2 秒），不要再删了重推
+  （造母本 + push + cp + 全卷 scan_volume 要 8~10 分钟）。只有残留撑破「图片 < 总容量 10%」
+  闸门才清空；清完必须补一次 scan_volume，MediaStore 里已删条目的 _size 不会自己消失。
 
 场景做三件事：堆够图片可压缩量、把 /data 剩余空间调到目标档位、跑一遍
 「改时间 -> 进 Phone Master -> 回桌面 -> 灭屏等扫描 -> 解锁看卡」。
@@ -150,8 +153,10 @@ def _clean_media_dir(dev, r):
     r.log("已清理素材目录 " + MEDIA_DIR)
 
 
-def _push_templates(dev, r, want):
+def _push_templates(dev, r, want, start=0):
     """PC 端用 PIL 现造一批**互不相同**的随机噪声 JPEG，推到 /data/local/tmp。
+
+    start>0 时按 imgNNNN 续编号（补差额时接着已有母本往后编，别覆盖前面的）。
 
     必须每一张都不一样！用同一张母本 cp 出 N 份，字节完全一致，PhoneMaster 的
     重复文件扫描器会把它们聚成 N GB 的「重复文件清理」卡，抢在图片压缩分支之前
@@ -166,7 +171,7 @@ def _push_templates(dev, r, want):
     local_dir = os.path.join(tmpdir, "imgs")
     os.makedirs(local_dir, exist_ok=True)
     for i in range(want):
-        local = os.path.join(local_dir, "img%04d.jpg" % i)
+        local = os.path.join(local_dir, "img%04d.jpg" % (start + i))
         Image.frombytes("RGB", (2000, 3000), os.urandom(2000 * 3000 * 3)).save(
             local, "JPEG", quality=98, subsampling=0
         )
@@ -183,20 +188,22 @@ def _push_templates(dev, r, want):
 
 
 def _push_copy_script(dev, r):
-    """把「从 N 张母本里取第 (i % N) 张拷成新文件」的脚本推到设备。
+    """把「母本 img[tpl0+i] → 成品 img[out0+i]」的脚本推到设备。
 
-    PowerShell / adb shell 的双层引号里写不了取模，落成 sh 脚本最稳。
+    PowerShell / adb shell 的双层引号里算不了下标，落成 sh 脚本最稳。
+    母本、成品各用一个起点，是因为**续捡上一轮残留的成品图**时：成品编号要从
+    已有张数接着往后排，母本却必须从 0 开始取本轮新造的（用旧母本会拷出与残留图
+    字节完全相同的文件，被「重复文件清理」卡抢位）。
     """
     body = (
         "#!/system/bin/sh\n"
-        "# 用法: sh ss_gen.sh <n> <done> <total>\n"
-        "n=$1; done=$2; total=$3\n"
+        "# 用法: sh ss_gen.sh <n> <out0> <tpl0>\n"
+        "n=$1; out0=$2; tpl0=$3\n"
         "i=0\n"
         "while [ $i -lt $n ]; do\n"
+        "  cp \"" + TEMPLATE_DIR + "/img$(printf %04d $((tpl0 + i))).jpg\" "
+        "\"" + MEDIA_DIR + "/img$(printf %04d $((out0 + i))).jpg\"\n"
         "  i=$((i+1))\n"
-        "  k=$(( (done + i) % total ))\n"
-        "  cp \"" + TEMPLATE_DIR + "/img$(printf %04d $k).jpg\" "
-        "\"" + MEDIA_DIR + "/img$(printf %04d $((done + i))).jpg\"\n"
         "done\n"
     )
     local = os.path.join(tempfile.mkdtemp(prefix="ss_gen_"), "ss_gen.sh")
@@ -236,48 +243,110 @@ def _ensure_templates(dev, r, want):
     _push_templates(dev, r, want)
 
 
+def _dir_image_stats(dev):
+    """本场景 MEDIA_DIR 里成品图的 (张数, 字节数, 最大编号+1) —— 即上一轮跑剩下的素材。
+
+    最大编号单独取：上一轮若中途失败，编号可能不连续（img0000、img0003），
+    续捡时从 count 接着排会覆盖掉已有的 img0003，所以新图一律从 max+1 开始编。
+    """
+    out = dev.shell(
+        "cd " + MEDIA_DIR + " 2>/dev/null || exit 0; "
+        "ls img*.jpg 2>/dev/null | wc -l; "
+        "du -sk . 2>/dev/null | cut -f1; "
+        "ls img*.jpg 2>/dev/null | sed 's/^img//; s/[.]jpg$//' | sort -n | tail -1"
+    ) or ""
+    lines = [x.strip() for x in out.splitlines() if x.strip()]
+    def _at(i, default=0):
+        try:
+            return int(lines[i])
+        except (ValueError, IndexError):
+            return default
+    n = _at(0)
+    size = _at(1) * 1024
+    maxidx = _at(2)
+    return n, size, (maxidx + 1 if n else 0)
+
+
 def _top_up_images(dev, r, target_bytes, limit_bytes):
-    """把 MediaStore 图片总量补到 target_bytes；已有量超闸门则直接报错。"""
+    """把 MediaStore 图片总量补到 target_bytes；已有量超闸门则直接报错。
+
+    上一轮留在相册里的成品图（MEDIA_DIR 下的 imgNNNN.jpg）**默认直接复用**：
+    实测 500 张噪声 JPEG 约 9GB，重新生成母本 + push + cp + 全卷扫描要 8~10 分钟；
+    复用后绝大多数情况下直接跳过整个补素材流程，只在不够时补差额（几十张）。
+    只有残留图自己撑破了 10% 硬闸门才清掉重来。
+    """
     r.step("准备素材：堆够可压缩的图片")
-    _clean_media_dir(dev, r)
     have = _image_bytes(dev)
-    r.log("设备现有图片 %.2f GB（目标 %.2f GB，闸门 %.2f GB）"
-          % (have / GIB, target_bytes / GIB, limit_bytes / GIB))
+    reuse_n, reuse_b, reuse_next = _dir_image_stats(dev)
+    r.log("设备现有图片 %.2f GB（目标 %.2f GB，闸门 %.2f GB）；上一轮残留 %d 张 / %.2f GB"
+          % (have / GIB, target_bytes / GIB, limit_bytes / GIB, reuse_n, reuse_b / GIB))
+
+    # 图在盘上但 MediaStore 没收录（换机 / 清过媒体库 / 上次扫描被打断）→ 先补扫一次，
+    # 否则会误判「不够」而重复拷一遍
+    if reuse_n and have < reuse_b * 0.8:
+        r.log("上一轮残留的素材还没进 MediaStore，先补扫一遍再统计")
+        _media_scan(dev, r)
+        have = _image_bytes(dev)
+        r.log("补扫后设备图片 %.2f GB" % (have / GIB))
+
+    if have > limit_bytes and reuse_n:
+        _clean_media_dir(dev, r)
+        # rm 之后 MediaStore 里还留着已删条目的 _size，必须重新扫描才会掉下去
+        _media_scan(dev, r)
+        have = _image_bytes(dev)
+        reuse_n, reuse_b, reuse_next = 0, 0, 0
+        r.log("清理本场景素材后，设备图片 %.2f GB（闸门 %.2f GB）"
+              % (have / GIB, limit_bytes / GIB))
     if have > limit_bytes:
         raise UiError(
             "设备已有图片 %.2f GB，超过总容量 10%% 的硬闸门（上限 %.2f GB），"
             "PhoneMaster 不会发压缩卡" % (have / GIB, limit_bytes / GIB)
         )
     if have >= target_bytes:
-        r.ok("已有图片 %.2f GB（可压缩约 %.2f GB），无需补"
-             % (have / GIB, have * COMPRESS_RATIO / GIB))
+        if reuse_n:
+            r.ok("直接复用上一轮留下的 %d 张素材（图片合计 %.2f GB，可压缩约 %.2f GB）"
+                 % (reuse_n, have / GIB, have * COMPRESS_RATIO / GIB))
+        else:
+            r.ok("已有图片 %.2f GB（可压缩约 %.2f GB），无需补"
+                 % (have / GIB, have * COMPRESS_RATIO / GIB))
         return have
 
     need = target_bytes - have
-    # 先估张数：母本约 18MB，用现有素材的大小（没有就按 18MB 估）
-    size = _template_size(dev) or 18 * 1024 * 1024
-    count = int(math.ceil(need / size))
-    _ensure_templates(dev, r, count)
+    # 先估张数：母本约 18MB，用设备上现有母本的大小（没有就按 18MB 估）
+    est = _template_size(dev) or 18 * 1024 * 1024
+    want = max(1, int(math.ceil(need / est)))
+    if reuse_n:
+        # 续捡：成品图编号从 reuse_n 往后排（绝不覆盖残留图）；母本必须**本轮重造**，
+        # 拿上一轮的母本会拷出与残留图字节完全相同的文件 → 被「重复文件清理」卡抢位
+        dev.shell("rm -rf " + TEMPLATE_DIR)
+        _push_templates(dev, r, want, start=0)
+    else:
+        _ensure_templates(dev, r, want)
+
     size = _template_size(dev)
     if size <= 0:
         raise UiError("拿不到素材母本大小：" + TEMPLATE_DIR)
-    count = int(math.ceil(need / size))
-    # 母本必须比要拷的张数多，否则 (i % total) 会重复取到同一张 → 又变成重复文件
-    if _template_count(dev) < count:
-        _push_templates(dev, r, count)
+    count = max(1, int(math.ceil(need / size)))
+    have_tpl = _template_count(dev)
+    if have_tpl < count:
+        # 估的张数不准（噪声 JPEG 单张大小有浮动）就按实际大小补够
+        _push_templates(dev, r, count - have_tpl, start=have_tpl)
 
-    r.log("每张 %.1f MB，需要 %d 张互不相同的素材" % (size / 1024 / 1024, count))
+    r.log("每张 %.1f MB，需要新拷 %d 张互不相同的素材%s"
+          % (size / 1024 / 1024, count,
+             "（沿用上一轮 %d 张）" % reuse_n if reuse_n else ""))
     dev.shell("mkdir -p " + MEDIA_DIR)
     _push_copy_script(dev, r)
+    out0 = reuse_next or reuse_n
     batch = 100
     done = 0
     while done < count:
         n = min(batch, count - done)
-        dev.shell("sh %s %d %d %d" % (GEN_SCRIPT, n, done, count))
+        dev.shell("sh %s %d %d %d" % (GEN_SCRIPT, n, out0 + done, done))
         done += n
         r.tick(max(1, count - done))
         r.check()
-    r.log("已生成 %d 张素材副本，开始入库扫描" % count)
+    r.log("已生成 %d 张新素材副本（编号排到 img%04d），开始入库扫描" % (count, out0 + count - 1))
     _media_scan(dev, r)
 
     got = _image_bytes(dev)
