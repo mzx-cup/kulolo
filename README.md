@@ -54,9 +54,10 @@ python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 
 → 过 `_render_boxed` + `defringe_rgba`。春节那张卡片库实拍就是这么救回来的
 （原图左右各带进 ~18px、底部 ~50px 蓝色壁纸）。
 
-**多语言卡片素材（生活服务两张卡）**：一键打车 / 一键点餐都备了中 / 英 / 阿三张
+**多语言卡片素材**：一键打车 / 一键点餐都备了中 / 英 / 阿三张
 `512×512` 透明圆角图，命名 `<场景id>_<语言>.png`（`one_tap_taxi_zh|en|ar.png`、
-`one_tap_food_zh|en|ar.png`）。`cardArt.ts` 里用 `LANG_ART` 存成「一个场景一组图」：
+`one_tap_food_zh|en|ar.png`）；火车出发提醒 `train_first_show` 目前是中 / 英两张
+（`train_first_show_zh|en.png`），火车改签 `train_change` 只有中文。`cardArt.ts` 里用 `LANG_ART` 存成「一个场景一组图」：
 - **场景中心缩略图固定用中文那张**（组内第一张），不走实拍图 —— 实拍图会随
   「上次跑场景时手机是什么语言」跳变，而产品要求缩略图恒定中文。
 - **缩略图走服务端派生的小图**（`/api/cards/<id>.png?w=96`、静态素材是
