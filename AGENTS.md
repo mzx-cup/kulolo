@@ -132,6 +132,15 @@ python main.py --port 9000 --no-open
 - **认到卡 ≠ 已入库**：场景自己 `card_probe.find_card_fast()` 命中后只设 `r.pre_hit` 是不够的，
   **必须再调一次 `r.confirm()`** —— 截图 / 抠图 / `card_gallery.record` 全在 `main.py:_confirm_impl` 里，
   它靠 `pre_hit` 短路入库。漏了这一步的卡会「报成功但 `/api/cards` 里没有实拍图」（省存储卡就是这么漏的）。
+- **抠图后必须 defringe，别只重画 alpha**：真机截图常贴黑底，卡片最外圈像素 RGB 被黑底污染但 alpha 仍是 255，
+  只按几何画 alpha 会留一圈黑描边。`tools/make_card_art.py` 的 `defringe_rgba(band=2)` 已接在两个渲染入口末尾
+  （`cutout_rgb()` 里的 `render()`、`_render_boxed()`），它会腐蚀出 `alpha>=250` 的核心区、把外面按由外向内
+  最近邻逐圈填充，**alpha 一个像素都不动**。但**裁切框把壁纸裁进来时 defringe 救不了**（壁纸是不透明的，
+  腐蚀碰不到），得先 color-key（`R > B + 12 且 R > 80`）+ 四边洪泛取真实卡片形状再 crop 重抠。
+- **沉浸页实拍只能追加不能替换**：`web-src/src/actions/cards.ts` 的 `zoomGallery()` 里实拍（`shotOf()`）
+  永远 push 在素材之后当额外一格，**不要改回「实拍优先」**——单图卡实拍优先会让跑完英语后缩略图/舞台卡
+  整张变成英语（用户报的「沉浸页 UI 图被替换」就是这个）。`cardLangArts()` 返回的是 `LANG_ART` 里的同一个
+  数组，追加前必须 `[...arr]` 拷一份。
 - **Ella 被禁用 → 重要日桌面卡静默不出**：规则 ability13 只校验「ella installed」，`pm disable-user --user 0 com.transsion.aivoiceassistant` 后规则照样过，但运行时 `EllaSceneDetectHelper` 查 `SceneDetectProvider` 报 `Unknown authority`，`ImportantDayIntent` 的 `intentMatch` 恒 false（锁屏卡正常、桌面槽位空）。四个重要日场景 `run()` 入口已调 `scenario_birthday.ensure_ella_enabled()` 自愈；**不能只放 `_prepare`——极速模式跳过它**。
 - **输入法会纠正 ASCII 名字**（`Bday111760` → `B答应111760`）：`scenario_greeting` 用 `newest_event_id()` 定位事件，不按标题匹配。
 - **阿语卡片文案要照抄原文**：含 shadda 等变音符（`منبّه`），归一化后会匹配不上。WinRT OCR 认不了阿语，以 `uiautomator dump` 文本为准。

@@ -2,6 +2,50 @@
 
 ## 2026-12-01
 
+### 素材：抠图后统一去黑边（defringe），春节卡黑弧修掉
+- 病根：真机截图里卡片常常贴在**黑底**上（深色主题、锁屏、截图边），按几何重画 alpha 时
+  卡片最外那一圈像素的 RGB 已经被黑底污染，而它们的 alpha 是 255 —— 所以卡片圆弧外缘
+  会留一圈黑描边 / 黑抗锯齿。实测 `festival_chunjie.png` 顶边 `y=0` 整行平均亮度只有 20
+  （不透明黑线），`y=1` 是 206 的暗边，`y=2` 才回到正常的 (255,123,105)。
+- 修法：`tools/make_card_art.py` 新增 `defringe_rgba(art, band=2)` —— 先把 `alpha >= 250`
+  的区域按 8 邻域腐蚀 `band` 次得到「干净核心区」，核心区外的像素用**由外向内的
+  最近邻逐圈填充**（取 8 邻域已知像素均值）覆盖 RGB。**alpha 一个像素都不动**，
+  所以不改卡片轮廓、不缩边、不糊字；band=2 既清掉最外黑线，又保住卡片自带 1~2px 亮描边。
+- 挂点：`cutout_rgb()` 内嵌的 `render()` 末尾、`_render_boxed()` 末尾各接一次
+  `return defringe_rgba(result)` —— 真机采集（`cutout_png(png, box=hit.box)`）和离线
+  `--src/--box` 两条路都经过。
+- 实测：`festival_chunjie.png` 顶边不透明暗像素从 1953 降到 782（剩下的全是卡面本体深色，
+  不用管），白底 / 深底 + 8 倍放大对照：圆弧外黑边全消，卡面（灯笼 / 星星 / 文案）一像素未变。
+- 顺带把春节那张**卡片库实拍**也修了：`festival_chunjie@1647125633004405.png` 原图不只是
+  黑边，裁切框左右各带进约 18px、底部约 50px 的**蓝色壁纸**（alpha 全是 255，defringe 管不到）。
+  用 color-key（暖色判据 `R > B + 12 且 R > 80`，再从四条边洪泛判背景）取出真实卡片形状 →
+  紧框 `(17, 0, 492, 462)` → 居中补成正方 → 512 + 圆角 alpha → 再过一遍 defringe，得到干净的 253001B。
+
+### 前端：沉浸页把「真机实拍」追加在素材后面，不再顶掉素材
+- 用户反馈「一键运行到英语，沉浸页的 UI 图就被替换成英语了」。根因不在灯箱，在取图链：
+  `web-src/src/actions/cards.ts` 的 `artFor()` 顺序是 `cardLangArts()[0] → shotOf() → cardArt()`，
+  **没有多语言素材的卡（比如火车出发提醒）就走实拍优先**——上次跑什么语言截到什么图，
+  缩略图和舞台卡就跟着变成那个语言。灯箱 `zoomGallery()` 更彻底：只返回 `cardLangArts()` 或
+  `immersiveGallery()`，**根本没有实拍的位置**。
+- 改法：实拍降级为**额外一格追加**。多语言卡 → 中 / 英 / 阿后面再 push 一张「真机实拍」；
+  单图卡 → 「素材图」+「真机实拍」两张并列。永远不会用实拍顶掉任何一张素材。
+  新增私有 `shotSlot()` 统一构造这一格（带 `shot: true`）。
+  注意 `cardLangArts()` 返回的是 `LANG_ART` 里的**同一个数组**，必须先 `[...arr]` 拷一份再 push，
+  否则会污染模块级常量、切几次灯箱副本越堆越多。
+- 样式：`_cards.scss` 新增 `.lightbox .card-zoom-item.is-shot` —— 虚线描边 + 更暗的角标，
+  一眼分得出「这不是随仓库走的素材图」。`CardZoom.vue` 两处的 `:class` 改成按 `a.shot` 判断：
+  实拍那一格给 `is-shot`，其余仍走 `lang-<语种>`。
+- 入库带语言：`card_gallery.record()` 新增 `lang: str = ""`（空串不写字段，老数据保持原样），
+  `main.py` 的 `_confirm_impl` 入库前用 `locale_kit.locale_family(locale_switch.read_locale(dev))`
+  读当前语言传进去。`/api/cards` 里新记录就带 `lang: "zh" | "en" | "ar"`，方便以后按语言取图。
+- 火车卡补英文素材：`train_first_show` / `train_change` 从 `ART`（单图）迁到 `LANG_ART`（按语言整组）。
+  `train_first_show` 现有中 / 英两张（英文版来自 2026-12-01 在 X6765 上跑英语那次自动入库的实拍，
+  站名仍是中文——短信里本来就是中文站名）；`train_change` 目前**只有中文**：真机没跑过英文版，
+  不硬编假图，只登记一条 zh（单条 LANG_ART 也有用：缩略图会锁死静态中文素材，不再被实拍顶掉）。
+- 验收（headless Chrome 打 DOM）：火车出发提醒灯箱 3 格（中文 / English / 真机实拍）、
+  火车改签 2 格（中文 / 真机实拍）、春节 2 格（素材图 / 真机实拍）、火车检票口 3 格（中 / 英 / 阿）
+  回归正常；侧栏缩略图 `train_first_show` 已锁 `./cards/train_first_show_zh.png?w=96`。
+
 ### 提速：图片压缩卡第二次运行直接复用上一轮素材（不再删了重推）
 - 病根：`_top_up_images()` 一进来就 `_clean_media_dir()`（`rm -rf /sdcard/DCIM/Camera/StorageSaving`），
   把上一轮造好的 500 张 / 约 9GB 素材全删掉，再 PIL 现造母本 → `adb push` → 逐张 `cp` →

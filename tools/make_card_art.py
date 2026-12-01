@@ -184,6 +184,85 @@ def rounded_mask(size: int, radius: float) -> np.ndarray:
     return m.reshape(size, SS, size, SS).mean(axis=(1, 3))
 
 
+# ── 去黑边（抠图的最后一公里）──────────────────────────────────
+#
+# 卡片是贴着桌面壁纸/黑底裁的：紧框外那 1~2px 的 RGB 已经把背景色混了进去，
+# 画完圆角 alpha 之后就成了卡片边缘的一圈黑描边 —— 最外一行甚至是不透明的
+# 纯黑，贴在深色 UI 上非常刺眼（春节卡就是这么脏的）。alpha 本身是对的，
+# 不能动（动了圆弧会缺口），只能把被污染的 RGB 换成「从内侧真实像素扩散出来」
+# 的颜色。实测（512 透明卡）：春节卡边缘暗像素 798 → 0，卡面内容一个像素不变。
+
+_DIRS8 = ((1, 0), (-1, 0), (0, 1), (0, -1),
+          (1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+def _shift(a: np.ndarray, dy: int, dx: int) -> np.ndarray:
+    """纯 numpy 平移，移出画面的部分补 0（本机没有 scipy）。"""
+    h, w = a.shape[:2]
+    out = np.zeros_like(a)
+    out[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)] = (
+        a[max(0, -dy):h + min(0, -dy), max(0, -dx):w + min(0, -dx)])
+    return out
+
+
+def _erode(mask: np.ndarray, times: int) -> np.ndarray:
+    """8 邻域腐蚀 times 次，把「实心区」从边缘往里缩。"""
+    m = mask.copy()
+    for _ in range(max(0, times)):
+        k = m.copy()
+        for dy, dx in _DIRS8:
+            k &= _shift(m, dy, dx)
+        m = k
+    return m
+
+
+def _nearest_fill(rgb: np.ndarray, known: np.ndarray,
+                  max_iter: int = 96) -> np.ndarray:
+    """把 known 区之外的颜色，按「由外向内逐圈取 8 邻域均值」填满。
+
+    不做插值拉伸、不缩放，所以卡片本体一个像素都不会被动；填出来的是内侧
+    真实像素的自然延伸，比直接缩一圈（inset+resize）更保真。
+    """
+    cur = rgb.copy()
+    filled = known.copy()
+    for _ in range(max_iter):
+        todo = ~filled
+        if not todo.any():
+            break
+        cnt = np.zeros_like(cur)
+        tot = np.zeros(cur.shape[:2], np.float32)
+        for dy, dx in _DIRS8:
+            nb = _shift(filled.astype(np.float32), dy, dx)
+            cnt += _shift(cur, dy, dx) * nb[..., None]
+            tot += nb
+        new = todo & (tot > 0)
+        if not new.any():
+            break
+        cur[new] = cnt[new] / tot[new][:, None]
+        filled |= new
+    return cur
+
+
+def defringe_rgba(art: Image.Image, band: int = 2) -> Image.Image:
+    """去掉圆角边缘被背景污染的那一圈 RGB，alpha 一个字不动。
+
+    `band` = 从 alpha 实心区往里腐蚀几个像素作为「可信核心」：1 太浅（最外
+    那条黑线还在），2 实测最干净，且不会把卡片自带的 1~2px 亮描边抹掉。
+    """
+    rgba = art.convert("RGBA")
+    arr = np.asarray(rgba)
+    al = arr[..., 3].astype(np.float32)
+    core = _erode(al >= 250, band)
+    if core.all() or not core.any():
+        return rgba               # 没有软边（全实心 / 全透明），没什么可修
+    rgb = arr[..., :3].astype(np.float32)
+    est = _nearest_fill(rgb, core)
+    out = rgb.copy()
+    out[~core] = est[~core]
+    return Image.fromarray(
+        np.dstack([np.clip(out, 0, 255), al]).astype(np.uint8), "RGBA")
+
+
 # ── 主流程 ───────────────────────────────────────────────────────
 
 def cutout_rgb(rgb: np.ndarray, out_size: int = OUT_SIZE) -> Image.Image:
@@ -220,7 +299,7 @@ def cutout_rgb(rgb: np.ndarray, out_size: int = OUT_SIZE) -> Image.Image:
         out_a = out_a.resize((big, big), Image.LANCZOS).resize((out_size, out_size), Image.LANCZOS)
         result = out_rgb.convert("RGBA")
         result.putalpha(out_a)
-        return result
+        return defringe_rgba(result)
 
     try:
         rim = rim_mask(rgb)
@@ -285,7 +364,7 @@ def _render_boxed(rgb: np.ndarray, box: tuple[int, int, int, int],
     out_a = out_a.resize((big, big), Image.LANCZOS).resize((out_size, out_size), Image.LANCZOS)
     result = out_rgb.convert("RGBA")
     result.putalpha(out_a)
-    return result
+    return defringe_rgba(result)
 
 
 def process(src: Path, probe: bool = False) -> Image.Image:

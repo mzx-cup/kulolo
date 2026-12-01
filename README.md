@@ -39,6 +39,21 @@ python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 
 完全同一套渲染代码。**整屏截图必须给 `--box`**：不给就只能靠 top-hat 认描边，
 而整屏图里还有状态栏、时钟、别的卡片，认不出轮廓会退化成「整屏缩成一张方图」。
 
+**抠完必须去黑边（defringe）**：真机截图常常贴在**黑底**上（深色主题 / 锁屏 / 截图边），
+卡片最外那一圈像素的 RGB 会被黑底污染，而它们的 alpha 仍是 255 —— 按几何重画 alpha
+只改透明度、不碰 RGB，于是卡片圆弧外缘留一圈黑描边。
+`make_card_art.defringe_rgba(art, band=2)` 把 `alpha >= 250` 的区域按 8 邻域腐蚀
+`band` 次得到「干净核心区」，核心区外的 RGB 用**由外向内最近邻逐圈填充**覆盖，
+**alpha 一个像素都不动**（不改轮廓、不缩边、不糊字；band=2 保住卡片自带的 1~2px 亮描边）。
+两个渲染入口 `cutout_rgb()` 里的 `render()` 末尾和 `_render_boxed()` 末尾都已接上，
+真机采集和离线模式两条路都会自动过一遍。
+
+注意它只管「边被污染」，管不到「框本身就大了一圈」：裁切框把壁纸裁进来时，那些壁纸像素
+是不透明的，defringe 按 alpha 腐蚀根本碰不到。这种要先 color-key（卡片本体是暖色，
+判据约 `R > B + 12 且 R > 80`）从四条边洪泛判出真实卡片形状 → crop 紧框 → 居中补正方
+→ 过 `_render_boxed` + `defringe_rgba`。春节那张卡片库实拍就是这么救回来的
+（原图左右各带进 ~18px、底部 ~50px 蓝色壁纸）。
+
 **多语言卡片素材（生活服务两张卡）**：一键打车 / 一键点餐都备了中 / 英 / 阿三张
 `512×512` 透明圆角图，命名 `<场景id>_<语言>.png`（`one_tap_taxi_zh|en|ar.png`、
 `one_tap_food_zh|en|ar.png`）。`cardArt.ts` 里用 `LANG_ART` 存成「一个场景一组图」：
@@ -52,6 +67,20 @@ python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 
   `immutable` 强缓存，滚动来回不再重复下载；灯箱要原图就别带 `?w=`。
 - **点缩略图展开的沉浸页（CardZoom 灯箱）一次陈列三张**，按中 → 英 → 阿顺序，
   每张带语言角标；阿语那张的角标走 RTL。
+- **真机实拍只追加、不替换**：跑完场景自动入库的那张实拍图（`shotOf()`）在灯箱里
+  固定排在所有素材之后，多一格「真机实拍」（虚线描边、角标更暗）。单图卡（没有
+  `LANG_ART` 的）也是「素材图 + 真机实拍」两张并列。**不要改成实拍优先**——以前
+  `artFor()` 对单图卡走实拍优先，跑一遍英语缩略图和舞台卡就整张变成英语，用户看到
+  的就是「沉浸页的 UI 图被替换了」。要按语言陈列就补 `LANG_ART` 的 `_en` / `_ar` 素材。
+- `cardLangArts()` 返回的是 `LANG_ART` 里的**同一个数组**，要往里追加必须先 `[...arr]`
+  拷一份，否则会污染模块级常量。
+- 火车出发提醒 / 火车改签也从 `ART` 迁到了 `LANG_ART`：`train_first_show` 有中 / 英两张
+  （英文版是真机跑英语那次自动入库的实拍，站名仍是中文——短信里本来就是中文站名）；
+  `train_change` 目前只有中文一条（没跑过英文版就不硬编假图）。
+- 入库记录现在带 `lang` 字段：`main.py` 的 `_confirm_impl` 用
+  `locale_kit.locale_family(locale_switch.read_locale(dev))` 读当前系统语言传给
+  `card_gallery.record(..., lang=...)`，`/api/cards` 里能看到 `lang: "zh" | "en" | "ar"`；
+  老记录没有这个字段（空串不写）。
 - 阿语文案的卡图必须真机切语言抓（`cmd locale set-device-locale ar-EG`），
   抓完记得把 `system_locales` 还回多语言列表；WinRT OCR 认不了阿语，
   校验以 `uiautomator dump` 的文本为准。

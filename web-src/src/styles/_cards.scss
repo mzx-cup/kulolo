@@ -69,6 +69,15 @@
   direction: rtl;
   font-size: 13px;      /* 阿拉伯字母本来就小，给大一点点 */
 }
+/* 「真机实拍」那一格：跑场景时截下来的，追加在素材后面而不是顶掉素材。
+   用一圈虚线描边 + 更暗的角标区分，一眼看得出它不是随仓库走的素材图。 */
+.lightbox .card-zoom-item.is-shot .card-zoom-img {
+  outline: 1px dashed rgba(255, 255, 255, .26);
+  outline-offset: 4px;
+}
+.lightbox .card-zoom-item.is-shot .card-zoom-tag {
+  color: rgba(255, 255, 255, .46);
+}
 
 /* ── 分组陈列（异常天气：白天 / 夜空两套卡面） ──────────────────────
    36 张图不能混成一片，按「白天 · 蓝天底」「夜空 · 深蓝底」各起一段，

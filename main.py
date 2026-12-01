@@ -3442,10 +3442,17 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
         png = b""
     entry = {}
     if png:
+        # 记下这张图是在哪种系统语言下拍的：会随语言换文案的卡（火车出发 / 节日）
+        # 前端要把它当「真机实拍」区分出来，不能拿去顶掉中/英/阿素材图。
+        # 读不到语言就留空，只是少一个标签，不影响入库。
+        try:
+            _shot_lang = locale_kit.locale_family(locale_switch.read_locale(dev))
+        except Exception:  # noqa: BLE001
+            _shot_lang = ""
         entry = card_gallery.record(
             sid, title=sce.get("title") or sid, png=png,
             text=hit.text, keyword=hit.keyword, where=hit.where,
-            serial=getattr(dev, "serial", "") or None)
+            serial=getattr(dev, "serial", "") or None, lang=_shot_lang)
     log(f"已识别：{hit.where} / 「{hit.text}」"
         + (f"，截图已存入卡片库（{entry.get('file')}）" if entry else "，但没有卡片图可入库"))
     emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,

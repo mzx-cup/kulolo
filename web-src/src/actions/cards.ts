@@ -111,10 +111,14 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
       : variant
         ? `同一张卡的 UI 变体 · ${variant}`
         : langs.length
-          ? `真机${langs.length > 1 ? "多语" : ""}卡片 · ${langs.map((a) => a.label).join(" / ")}`
-          : shot
-            ? `${shot.where === "lock" ? "锁屏" : "桌面"}识别 · ${shot.text || ""}`
-            : "示意素材",
+          ? `真机${langs.length > 1 ? "多语" : ""}卡片 · ${langs.map((a) => a.label).join(" / ")}${
+              shot ? " + 真机实拍" : ""
+            }`
+          : cardArt(id) && shot
+            ? `素材图 + 真机实拍 · ${shot.where === "lock" ? "锁屏" : "桌面"}识别`
+            : shot
+              ? `${shot.where === "lock" ? "锁屏" : "桌面"}识别 · ${shot.text || ""}`
+              : "示意素材",
     src: artFor(id),
   };
 }
@@ -130,5 +134,37 @@ export function zoomGallery(): CardLangArt[] {
   // immersiveGallery() 始终返回数组；没有专属沉浸分组时会返回空数组，
   // 不能用 `||` 回退，否则普通卡片的中/英/阿图片永远不会进入沉浸页。
   const gallery = immersiveGallery(state.cardZoomId);
-  return gallery.length ? gallery : cardLangArts(state.cardZoomId);
+  if (gallery.length) return gallery;
+  // 注意先拷一份：cardLangArts() 直接返回 LANG_ART 里的那个数组，
+  // 就地 push 会污染模块级常量，切几次灯箱后副本越堆越多。
+  const langs = [...cardLangArts(state.cardZoomId)];
+  /* 「跑一次英语，沉浸页的图就变成英语了」曾经像被替换 —— 因为实拍图
+     走的是另一条路（artFor 里单图卡实拍优先），灯箱里根本没有素材的位置。
+     现在实拍只作为**额外一格追加在素材之后**：中/英/阿三张永远在，跑哪种
+     语言就多一张那种语言的真机照片，不顶掉任何一张。单图卡同理：有素材图
+     又有实拍时两张都摆出来（素材在前、实拍在后），不再用实拍顶掉素材。 */
+  const shot = shotOf(state.cardZoomId);
+  if (langs.length) {
+    if (shot) langs.push(shotSlot(state.cardZoomId, shot));
+    return langs;
+  }
+  const art = cardArt(state.cardZoomId);
+  if (shot) {
+    return [
+      ...(art ? [{ lang: "zh" as const, label: "素材图", src: art.src, alt: art.alt }] : []),
+      shotSlot(state.cardZoomId, shot),
+    ];
+  }
+  return art ? [{ lang: "zh" as const, label: "素材图", src: art.src, alt: art.alt }] : [];
+}
+
+/** 灯箱里「真机实拍」那一格的统一构造：跑哪种语言就多一张那种语言的照片。 */
+function shotSlot(scenarioId: string, shot: CardShot): CardLangArt {
+  return {
+    lang: "zh",
+    label: "真机实拍",
+    src: shotUrl(scenarioId, shot.ts, shot.serial || undefined),
+    alt: `${shot.where === "lock" ? "锁屏" : "桌面"}识别到的真机卡片：${shot.text || ""}`,
+    shot: true,
+  };
 }

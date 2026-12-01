@@ -45,7 +45,7 @@ export default defineComponent({
       <section v-for="g in groups" :key="g.name" class="card-zoom-section">
         <h3 v-if="g.name" class="card-zoom-heading">{{ g.name }}<em>{{ g.items.length }} 张</em></h3>
         <div class="card-zoom-grid">
-          <figure v-for="a in g.items" :key="a.src" class="card-zoom-item" :class="`lang-${a.lang}`">
+          <figure v-for="a in g.items" :key="a.src" class="card-zoom-item" :class="a.shot ? 'is-shot' : `lang-${a.lang}`">
             <img class="card-zoom-img" :src="a.src" :alt="a.alt" loading="eager" decoding="async" />
             <figcaption class="card-zoom-tag">{{ a.label }}</figcaption>
           </figure>
@@ -53,7 +53,7 @@ export default defineComponent({
       </section>
     </div>
     <div v-else-if="gallery.length > 1" class="card-zoom-group">
-      <figure v-for="a in gallery" :key="a.src" class="card-zoom-item" :class="`lang-${a.lang}`">
+      <figure v-for="a in gallery" :key="a.src" class="card-zoom-item" :class="a.shot ? 'is-shot' : `lang-${a.lang}`">
         <img class="card-zoom-img" :src="a.src" :alt="a.alt" loading="eager" decoding="async" />
         <figcaption class="card-zoom-tag">{{ a.label }}</figcaption>
       </figure>

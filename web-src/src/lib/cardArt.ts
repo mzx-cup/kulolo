@@ -30,6 +30,9 @@ export interface CardLangArt extends CardArt {
   /** 可选分组标题。同一场景有「几套 UI」时用来分段陈列
    *  （目前只有异常天气：白天蓝底 / 夜空深蓝底两套）。 */
   group?: string;
+  /** 这一格是「跑场景时真机截下来的实拍」，不是随仓库走的素材图。
+   *  灯箱里排在素材图之后**追加**展示，永远不顶掉中/英/阿素材。 */
+  shot?: boolean;
 }
 
 /** 场景 id → 素材图。没列出 = 这张卡没有素材图（退回 SVG 图标）。 */
@@ -104,14 +107,11 @@ const ART: Record<string, CardArt> = {
   music_recent_widget: { src: "./cards/music_recent_zh.png", alt: "通用音乐卡片：黑胶唱片「为你推荐 / 专属音乐」" },
   ximalaya_audiobook_widget: { src: "./cards/ximalaya_audiobook_zh.png", alt: "听书卡片：喜马拉雅「最近订阅 / 暂无已订阅的专辑 / 发现专辑」" },
 
-  /* 火车卡片（同属生活组）。素材是真机跑出卡那一屏的截图，卡片库自动按
-     卡片真实像素边界裁好并画了圆角，512×512 透明底。
-     文案固定为「车次号 / 出发站 / 火车图标 / 到达站 / 发车时间」，
-     车次与时刻由短信里的 12306 内容决定。
-     接驳卡（train_transfer_ride）走的是另一套单图 —— 它其实是接驳建议 TPK
-     40503 的火车变体，素材见上面 LANG_ART 里的三语版本。 */
-  train_first_show: { src: "./cards/train_first_show_zh.png", alt: "火车出行卡：G12 / 10:00 / 上海虹桥出发 / 检票口" },
-  train_change: { src: "./cards/train_change_zh.png", alt: "火车改签后的新增行程：G14 / 11:00 / 上海虹桥出发 / 检票口" },
+  /* 火车卡（train_first_show / train_change）**不在 ART 里登记**：
+     它们会随系统语言换文案（中文「上海虹桥 出发 / 1A1B 检票口」、
+     英文「Departure 上海虹桥 / Ticket gate」），属于「同一张卡的多张照片」，
+     放到下面的 LANG_ART 里按语言整组陈列（见 train_first_show / train_change）。
+     接驳卡（train_transfer_ride）同理，走 LANG_ART 三语版本。 */
 
   /* 通用版火车 TPK（serviceId 36092 · AITIPS_Train_Reminder）的六种 UI 形态。
      它们**不是六张卡**，是同一张卡的六个 page：宿主按载荷顶层的
@@ -345,6 +345,28 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "zh", label: "中文", src: "./cards/transfer_ride_zh.png", alt: "接驳建议卡片（中文）：接驳建议「航班已抵达，可选择适合你的接驳方式 / 打车 · 公交地铁」" },
     { lang: "en", label: "English", src: "./cards/transfer_ride_en.png", alt: "接驳建议卡片（英文）：Shuttle「Flight arrived. Pick a transfer. / Taxi · Transit」" },
     { lang: "ar", label: "العربية", src: "./cards/transfer_ride_ar.png", alt: "بطاقة توصية النقل (العربية)：توصية النقل「اختر وسيلة النقل / سيارة أجرة · النقل العام」" },
+  ],
+
+  /* 火车出发提醒卡片（train_first_show · 出行&快递服务组）。
+   *  12306 短信解析出车次后，发车前 3 小时出的那张「G12 / 10:00 / 上海虹桥 出发 /
+   *  1A1B 检票口」。卡面文案**跟着系统语言走**（英文版是 Departure / Ticket gate，
+   *  站名仍是中文，因为短信里就是中文站名），所以按语言整组陈列。
+   *  中文版与 train_first_show@ASALE3741B000022 那张真机实拍同源；
+   *  英文版来自 2026-12-01 在 X6765 上跑英语那次的自动入库图。
+   *  两张都过 tools/make_card_art.py 的 cutout_png + defringe_rgba（去黑边）。 */
+  train_first_show: [
+    { lang: "zh", label: "中文", src: "./cards/train_first_show_zh.png", alt: "火车出发提醒卡片（中文）：G12 / 10:00 / 上海虹桥 出发 / 1A1B 检票口" },
+    { lang: "en", label: "English", src: "./cards/train_first_show_en.png", alt: "火车出发提醒卡片（英文）：G12 / 10:00 / Departure 上海虹桥 / 1A1B Ticket gate" },
+  ],
+
+  /* 火车改签提醒卡片（train_change · 出行&快递服务组）。
+   *  改签短信触发的新增行程（G14 / 11:00）。**目前只有中文素材** ——
+   *  真机上还没跑过英语/阿语版的改签卡，硬编一张英文图等于造假，
+   *  所以这里只登记一条 zh；等哪天真机跑出英文版再补 _en。
+   *  单条 LANG_ART 仍然有意义：它让缩略图锁定静态中文素材，
+   *  不再被「上次跑什么语言就截到什么语言」的实拍图顶掉。 */
+  train_change: [
+    { lang: "zh", label: "中文", src: "./cards/train_change_zh.png", alt: "火车改签后的新增行程（中文）：G14 / 11:00 / 上海虹桥 出发 / 检票口" },
   ],
 
   /* 火车待出行接驳卡片（train_transfer_ride · 出行&快递服务组）。

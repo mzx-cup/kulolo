@@ -108,11 +108,15 @@ def _entry_scenario(sid_key: str, entry: dict) -> str:
 
 def record(scenario_id: str, *, title: str, png: bytes,
            text: str = "", keyword: str = "", where: str = "",
-           serial: str | None = None) -> dict:
+           serial: str | None = None, lang: str = "") -> dict:
     """把一张卡片截图登记到某个场景名下，返回写进索引的那条记录。
 
     同一场景同一台设备重复跑会覆盖；不同设备各存各的，互不影响。
     不带 serial 时退化成老行为（按场景存一份）。
+
+    `lang` 记这张图是在哪种系统语言下拍的（zh / en / ar，见 locale_kit.locale_family）。
+    单图卡（同一张卡不随语言变）留空即可；会随语言换文案的卡由前端决定怎么用
+    —— 前端只把它当成「真机实拍」追加到沉浸页，不拿它顶掉中/英/阿素材。
     """
     # 挡住「整屏截图被当成卡片素材」这一类脏数据：卡片素材永远是近似正方形
     # （512x512 / 434x434）。2026-11 出过一次事故 —— 抠图分支被跳过，
@@ -142,6 +146,8 @@ def record(scenario_id: str, *, title: str, png: bytes,
         "ts": round(time.time(), 3),
         "file": file_name,
     }
+    if lang:
+        entry["lang"] = lang
     try:
         d = cards_dir()
         (d / file_name).write_bytes(png)
