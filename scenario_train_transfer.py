@@ -109,6 +109,7 @@ def card_texts(lang: str) -> dict[str, str]:
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         mode: str = "mock",
         trigger_app: str = "", drop_other: str = "1",
+        train_no: str = "G12", train_station: str = "上海虹桥", travel_date: str = "",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """直投一张火车版接驳卡并等它露出来。
 
@@ -120,7 +121,9 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         import scenario_train_card
         result = scenario_train_card.run(
             dev=dev, emit=emit, kind="transfer", mode="real",
-            wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
+            train_no=train_no, train_station=train_station, travel_date=travel_date,
+            wait_sec=wait_sec, trigger_app=trigger_app, drop_other=drop_other,
+            control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         result["mode"] = "real"
         return result
     if mode != "mock":

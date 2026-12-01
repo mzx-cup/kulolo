@@ -32,6 +32,9 @@ export interface ScenarioParam {
   unit?: string;
   placeholder?: string;
   options?: SelectOption[];
+  /** 后端标了这个参数要「贴在卡片上」直接改（不用点开参数浮层）。
+   *  目前只有 select 型会渲染成行内下拉，数字/文本仍留在浮层里。 */
+  inline?: boolean;
 }
 
 /** Hero 面板右上角那排「规格」：k = 名称，v = 静态值；

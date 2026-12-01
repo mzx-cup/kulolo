@@ -181,13 +181,17 @@ _RE_TICK_SEEN = re.compile(r"BrainEventManager: TimeTickEvent|onBusEvent:.*TimeT
 _RE_SMS_ID = re.compile(r"_id=(\d+)")
 
 
-def _wipe_train_sms(dev: Device, r: Runner | None = None) -> int:
+def _wipe_train_sms(dev: Device, r: Runner | None = None, train_no: str = "") -> int:
     """删掉收件箱里所有含本车次的 fixture 短信，返回删掉的条数。
 
     必须删：短信感知器按 date 增量扫，收件箱里只要还留着同车次的旧短信，
     TRAIN_SET 清理完之后它会被重新解析入库，死局会立刻复发。
+
+    train_no 默认取本模块的 TRAIN_NO（G12）；scenario_train_sms 走任意车次时
+    显式传号码进来。
     """
-    where = _shq(f"body LIKE '%{TRAIN_NO}%'")
+    number = train_no or TRAIN_NO
+    where = _shq(f"body LIKE '%{number}%'")
     before = _run(dev, f"content query --uri {SMS_URI} --projection _id --where {where} 2>&1")
     count = len(_RE_SMS_ID.findall(before))
     if count:
@@ -339,7 +343,10 @@ def run(
     kind: str = "first",
     mode: str = "real",
     day_offset: int = DEFAULT_DAY_OFFSET,
+    train_no: str = "G12", changed_train_no: str = "G14",
+    train_station: str = "上海虹桥", travel_date: str = "",
     wait_sec: int = CHECK_WINDOW_SEC,
+    trigger_app: str = "", drop_other: str = "1",
     control: dict | None = None,
     confirm_fn=None,
     ask_fn=None,
@@ -352,6 +359,15 @@ def run(
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    if mode in ("real", "sms"):
+        import scenario_train_sms
+        return scenario_train_sms.run(
+            dev=dev, emit=emit, kind=kind, train_no=train_no,
+            changed_train_no=changed_train_no, train_station=train_station,
+            travel_date=travel_date, day_offset=day_offset, wait_sec=wait_sec,
+            trigger_app=trigger_app, drop_other=drop_other,
+            control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
 
     if mode == "mock":
         if kind == "gate":
@@ -378,15 +394,15 @@ def run(
     result = {"kind": kind, "train_no": TRAIN_NO, "wait_sec": wait_sec}
     label = CARD_TITLE_KEYWORDS[kind]
 
-    # 待出行接驳卡：先探开关，跑不了就明确报错，不假装成功
+    # 待出行接驳卡：开关由 trip_environment.ensure_fans_pipeline() 自动补齐，
+    # 这里只做兜底断言（真实链路走上面的 real/sms 分支，早就 return 了）。
     if kind in ("transfer", "gate") and not _fans_rom(dev):
         raise UiError(
             "待出行接驳卡（AITIPS_Transfer_Ride）只由 TrainChinaCardPublisher 发出，"
             "而它的上游 TrainChinaUtils.checkTrainOnWorker 被 "
             "EventManager.shouldRunChinaTrainPipeline()（= persist.sys.fans.support == \"1\"）"
-            "整条拦掉。这台设备的 persist.sys.fans.support 是空的（非 FANS ROM），"
-            "所以接驳卡出不来。首次展示卡与改签卡不受影响 —— 它们走 TrainUtils 那条国际线。"
-        )
+            "整条拦掉。这条链路现在会自动 setprop 打开，仍失败说明设备没 root；"
+            "请确认 adb shell id 返回 uid=0。")
 
     r.step("检查短信写入权限（appops WRITE_SMS）")
     ensure_write_sms(dev, r)

@@ -44,10 +44,13 @@
   }
   .catnav {
     position: static;
+    height: auto;
     max-height: none;
     min-height: 0;
   }
   .catnav-scroll {
+    flex: none;
+    align-items: center;
     flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
@@ -59,6 +62,8 @@
   .catnav-foot { display: none; }
   .device-body { flex-direction: column; }
   .stage { min-height: 380px; }
+  .stage-title { flex: 1; }
+  .stage-dots { display: none; }
   /* 别把 min-height 压到卡片之下：长结果文案换行时卡片会长高，
      视口至少留出 pad 的余量，且用 padding 给上下留呼吸，避免居中的长卡片
      顶部被 stage-head 盖住、底部贴住下方面板（就是「文字被遮一半」）。 */
@@ -70,7 +75,22 @@
 }
 
 @media (max-width: 620px) {
-  :root { --topbar-h: 60px; }
+  :root { --topbar-h: 104px; }
+  .topbar {
+    height: auto;
+    min-height: var(--topbar-h);
+    padding: 10px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .brand { gap: 8px; }
+  .brand .tag { font-size: 7px; letter-spacing: .12em; }
+  .hdr-actions { gap: 5px; }
+  .hdr-actions .btn { min-height: 36px; padding-inline: 9px; }
+  .hdr-actions .btn .txt { display: none; }
+  #btn-scrcpy { font-size: 0; }
+  .topbar-mid { order: 3; flex: 1 0 100%; margin-left: 0; }
+  .devstatus { max-width: 100%; }
   .shell { padding: 12px 12px 26px; gap: 12px; }
   .page-trigger { gap: 12px; }
   .workspace { gap: 12px; }

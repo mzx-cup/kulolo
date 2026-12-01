@@ -41,6 +41,7 @@
 // 消失检测页与 dock 页面切换动画；排在 _dock 之后，让 .dismiss-* 收尾覆盖
 @use "_dismiss";
 @use "_tour";
+@use "_glass-finish";
 @use "_a11y";
 // 光标必须最后一个加载：它要覆盖前面各组件里写的 cursor 声明
 @use "_cursor";

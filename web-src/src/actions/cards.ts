@@ -104,7 +104,9 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
     // 沉浸图库优先：跨国/跨城那批「同一次触发可能出哪几张」，一组摆开。
     // 火车卡六个 UI 变体不走沉浸图库了（同一张卡的六个 page 摆一起分不清，
     // 现在各显示各的），改由 variant 报出「这一页叫什么」。
-    sub: gallery.length > 1
+    sub: id === "abnormal_weather"
+      ? `${gallery.length / 2} 种异常天气 × 白天/夜空两套卡面 · 真机实拍 · 按天气代码归档`
+      : gallery.length > 1
       ? `同一次触发可能出的 ${gallery.length} 张卡 · ${gallery.map((a) => a.label).join(" / ")}`
       : variant
         ? `同一张卡的 UI 变体 · ${variant}`

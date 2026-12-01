@@ -1,0 +1,153 @@
+// Final material pass, shared by all six themes. Keep coverflow transforms intact.
+:root {
+  --radius-xl: 30px;
+  --radius-lg: 24px;
+  --radius-md: 18px;
+  --radius-sm: 12px;
+  --glass-edge: rgba(255, 255, 255, .19);
+  --glass-edge-strong: rgba(255, 255, 255, .38);
+  --glass-rim: linear-gradient(135deg, rgba(255, 255, 255, .65),
+    rgba(255, 255, 255, .15) 22%, transparent 44%,
+    rgba(255, 255, 255, .04) 65%, rgba(255, 255, 255, .32));
+  --glass-inner: inset 0 1px 0 rgba(255, 255, 255, .24),
+    inset 1px 0 0 rgba(255, 255, 255, .08),
+    inset 0 -1px 0 rgba(255, 255, 255, .1),
+    inset 0 -16px 32px -28px rgba(0, 0, 0, .65);
+  --glass-surface: color-mix(in srgb, var(--panel-solid) 58%, transparent);
+  --glass-overlay: color-mix(in srgb, var(--panel-solid) 86%, transparent);
+}
+
+:root[data-theme="light"] {
+  --glass-surface: rgba(255, 250, 253, .56);
+  --glass-overlay: rgba(255, 250, 253, .9);
+  --glass-edge: rgba(255, 255, 255, .75);
+  --glass-edge-strong: rgba(190, 132, 166, .44);
+  --glass-inner: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(160, 100, 140, .12);
+}
+
+// Large soft shapes give transparent surfaces something visible to refract.
+.ambient {
+  background:
+    radial-gradient(ellipse at 12% 20%, color-mix(in srgb, var(--tone-violet) 21%, transparent), transparent 48%),
+    radial-gradient(ellipse at 78% 25%, color-mix(in srgb, var(--amber) 18%, transparent), transparent 48%),
+    radial-gradient(ellipse at 65% 95%, color-mix(in srgb, var(--blue) 15%, transparent), transparent 52%),
+    var(--bg);
+}
+
+.ambient .doodles { opacity: .055; animation: none; }
+.ambient::before {
+  inset: -15%;
+  background:
+    radial-gradient(ellipse 24% 40% at 24% 34%, color-mix(in srgb, var(--amber) 24%, transparent), transparent 75%),
+    radial-gradient(ellipse 30% 22% at 70% 64%, color-mix(in srgb, var(--tone-cyan) 18%, transparent), transparent 75%),
+    linear-gradient(125deg, transparent 32%, rgba(255, 255, 255, .035) 46%, transparent 57%);
+  mask-image: none;
+  -webkit-mask-image: none;
+  animation: glassAtmosphere 24s ease-in-out infinite alternate;
+}
+@keyframes glassAtmosphere {
+  from { transform: translate3d(-2%, -2%, 0) rotate(-4deg); }
+  to { transform: translate3d(3%, 4%, 0) rotate(5deg); }
+}
+
+.panel, .catnav, .catalog, .stage-card, .dockbar-shell {
+  background-color: var(--glass-surface);
+  background-image:
+    radial-gradient(ellipse at 0 0, rgba(255, 255, 255, .15), transparent 58%),
+    linear-gradient(145deg, rgba(255, 255, 255, .055), transparent 48%, rgba(255, 255, 255, .025));
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-inner), 0 18px 50px -28px rgba(0, 0, 0, .55);
+  -webkit-backdrop-filter: blur(26px) saturate(1.65);
+  backdrop-filter: blur(26px) saturate(1.65);
+}
+.stage-card.is-center {
+  background-color: color-mix(in srgb, var(--panel-solid) 70%, transparent);
+  border-color: var(--glass-edge-strong);
+  box-shadow: var(--glass-inner), 0 30px 65px -32px rgba(0, 0, 0, .65),
+    0 0 40px -25px var(--g-tone, var(--amber));
+  --glow-r: 160px;
+  --glow-strength: .25;
+}
+.stage-card.is-side { background-color: var(--glass-surface); }
+.panel-head { border-bottom-color: color-mix(in srgb, var(--line) 65%, transparent); }
+.panel:hover, .catnav:hover, .catalog:hover {
+  // Stationary work surfaces keep targets stable while controls animate.
+  transform: none;
+  box-shadow: var(--glass-inner), 0 24px 60px -30px rgba(0, 0, 0, .6);
+}
+.topbar {
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(28px) saturate(1.6);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+}
+.modal-card, .theme-menu, .sel-menu, .params-pop, .toast, .rt-card {
+  background-color: var(--glass-overlay);
+  border-radius: var(--radius-lg);
+}
+.dockbar-shell {
+  border-radius: 999px;
+  padding-block: 7px;
+  box-shadow: var(--glass-inner), 0 12px 36px -12px rgba(0, 0, 0, .6);
+}
+.dock-btn, .dock-ink { border-radius: 999px; }
+.dock-btn { overflow: hidden; }
+.dock-ink {
+  background: linear-gradient(140deg, color-mix(in srgb, var(--amber) 24%, transparent), rgba(255, 255, 255, .06));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 3px 12px rgba(0, 0, 0, .12);
+  transition-duration: .45s;
+}
+.btn, .vbtn, .filter, .sel-btn { border-radius: var(--radius-sm); }
+.commit { border-radius: 18px; }
+.recentbar-card { border-radius: 20px; }
+.catnav-item-inner, .catnav-subitem {
+  transition: background-color .22s var(--ease-out), color .22s var(--ease-out),
+    border-color .22s var(--ease-out), box-shadow .22s var(--ease-out);
+}
+.catnav-item.on .catnav-item-inner, .catnav-subitem.on {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 6px 18px -12px var(--accent-glow);
+}
+
+// Visible keyboard focus follows each control's actual rounded shape.
+:where(button, input, select, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 4px;
+}
+:where(button):disabled { cursor: not-allowed; }
+.ripple { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-loaded .shell { animation: glassReveal .65s var(--ease-out) both; }
+  .page-loaded .catnav { animation: glassReveal .65s var(--ease-out) .06s both; }
+  .page-loaded .device-panel { animation: glassReveal .65s var(--ease-out) .14s both; }
+  @keyframes glassReveal {
+    from { opacity: 0; translate: 0 12px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .filter:hover:not(:disabled), .dock-btn:hover:not(:disabled) { translate: 0 -2px; }
+    .filter:active:not(:disabled), .dock-btn:active:not(:disabled) { translate: 0 0; scale: .97; }
+  }
+}
+
+// Preserve legibility on older browsers, and use less blur on small screens.
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .panel, .catnav, .catalog, .stage-card, .stage-card.is-center,
+  .stage-card.is-side, .dockbar-shell, .topbar,
+  .modal-card, .theme-menu, .sel-menu, .params-pop, .toast, .rt-card {
+    background-color: var(--panel-solid);
+  }
+}
+@media (max-width: 760px) {
+  :root { --radius-xl: 24px; --radius-lg: 20px; }
+  .panel, .catnav, .catalog, .stage-card {
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(16px) saturate(1.4);
+  }
+  .ambient::before { animation: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ambient::before { animation: none; }
+}
+@media (forced-colors: active) {
+  .panel, .catnav, .catalog, .stage-card, .dockbar-shell { border: 1px solid CanvasText; }
+}

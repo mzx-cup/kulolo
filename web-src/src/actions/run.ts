@@ -10,6 +10,7 @@ import { refreshCards } from "./device";
 import { setShot, shotStateRefresh } from "./shot";
 import { capsOf, labelOf, multiRun, multiTargets, noteCard, syncRuns } from "./multi";
 import { oobeBlockReason } from "./oobe";
+import { syncRunHistory } from "./analytics";
 import {
   appendLine,
   bumpRunToken,
@@ -339,6 +340,8 @@ export async function poll(): Promise<void> {
     return;
   }
   if (!d || !d.run) return;
+  // 统计独立于当前设备视图，切台/事件重放时也必须保存完成记录。
+  syncRunHistory(d.runs);
   const view = state.selectedSerial;
   /* 主视图换了一台：整台重放这一台的运行现场（switchView）。
      这一批是切台之前拉回来的，新旧两台的现场会混在一起，直接丢弃：

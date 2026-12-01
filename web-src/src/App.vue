@@ -135,7 +135,7 @@ export default defineComponent({
         return;
       }
       if (typing) return;
-      /* 消失页没有轮播/场景列表，方向键不该在背后偷偷切卡 */
+      /* 卡片数据页没有轮播/场景列表，方向键不该在背后偷偷切卡 */
       if (state.dockPage === "dismiss") return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
@@ -202,7 +202,36 @@ export default defineComponent({
       ".sel-opt",
     ].join(",");
 
+    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let pointerFrame: number | null = null;
+    let latestPointer: PointerEvent | null = null;
+    let tiltedCard: HTMLElement | null = null;
+
+    function resetTilt(): void {
+      tiltedCard?.style.removeProperty("--tilt-y");
+      tiltedCard?.style.removeProperty("--tilt-x");
+      tiltedCard = null;
+    }
+
+    function clearPointer(): void {
+      if (pointerFrame !== null) cancelAnimationFrame(pointerFrame);
+      pointerFrame = null;
+      latestPointer = null;
+      resetTilt();
+    }
+
     function onPointerMove(e: PointerEvent): void {
+      if (motionPreference.matches || e.pointerType === "touch") return;
+      latestPointer = e;
+      if (pointerFrame !== null) return;
+      pointerFrame = window.requestAnimationFrame(() => {
+        pointerFrame = null;
+        if (latestPointer) paintPointer(latestPointer);
+        latestPointer = null;
+      });
+    }
+
+    function paintPointer(e: PointerEvent): void {
       const glow = (e.target as HTMLElement | null)?.closest<HTMLElement>(GLOW_SEL) ?? null;
       if (glow) {
         const r = glow.getBoundingClientRect();
@@ -214,25 +243,29 @@ export default defineComponent({
       /* 中央大卡的 3D 倾斜：拖拽时由 ScenarioStage 自己接管 --dx，
        *  这里只做悬停时的轻倾斜（拖拽中禁用，避免双重 transform 打架） */
       const center = document.querySelector<HTMLElement>(".stage-card.is-center");
+      if (tiltedCard !== center) resetTilt();
       if (!center) return;
-      if (center.closest(".stage-viewport")?.classList.contains("dragging")) return;
+      if (center.closest(".stage-viewport")?.matches(".dragging, .settling")) {
+        resetTilt();
+        return;
+      }
       if (center.contains(e.target as Node)) {
+        tiltedCard = center;
         const r = center.getBoundingClientRect();
         const px = (e.clientX - r.left) / r.width - 0.5;
         const py = (e.clientY - r.top) / r.height - 0.5;
         center.style.setProperty("--tilt-y", (px * 5).toFixed(2) + "deg");
         center.style.setProperty("--tilt-x", (-py * 4).toFixed(2) + "deg");
       } else {
-        center.style.setProperty("--tilt-y", "0deg");
-        center.style.setProperty("--tilt-x", "0deg");
+        resetTilt();
       }
     }
 
     /* 涟漪：挂在全局 pointerdown 上，只对指定控件生效 */
     function onPointerDown(e: PointerEvent): void {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || motionPreference.matches) return;
       const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        ".commit,.vbtn,.btn,.filter,.icon-btn",
+        ".commit,.vbtn,.btn,.filter,.icon-btn,.dock-btn,.stage-icbtn",
       );
       if (!el || (el as HTMLButtonElement).disabled) return;
       const r = document.createElement("span");
@@ -249,6 +282,7 @@ export default defineComponent({
       r.style.top = e.clientY - rect.top - d / 2 + "px";
       el.appendChild(r);
       r.addEventListener("animationend", () => r.remove());
+      window.setTimeout(() => r.remove(), 900);
     }
 
     let loopTimer: number | null = null;
@@ -272,14 +306,14 @@ export default defineComponent({
       sideResizeObserver.observe(device);
     }
 
-    /* 切换触发/消失页（Transition out-in 顺序渐隐）：
+    /* 切换触发/卡片页（Transition out-in 顺序渐隐）：
      *  新页 enter 时它才真正挂载，此刻量 .device-panel 才量得到——
      *  不能用 watch+nextTick，那时旧页还在淡出、新页尚未插入。 */
     function onPageEnter(): void {
       if (state.dockPage === "trigger") {
         void nextTick(() => syncSideHeight());
       } else {
-        /* 消失页没有 .device-panel（旧节点已随触发页卸载），断掉观测器 */
+        /* 卡片数据页没有 .device-panel，断掉观测器 */
         sideResizeObserver?.disconnect();
         sideResizeObserver = null;
       }
@@ -324,6 +358,9 @@ export default defineComponent({
       document.addEventListener("visibilitychange", onVisibility);
       document.addEventListener("pointerdown", onPointerDown);
       document.addEventListener("pointermove", onPointerMove, { passive: true });
+      document.documentElement.addEventListener("pointerleave", clearPointer);
+      window.addEventListener("blur", clearPointer);
+      motionPreference.addEventListener("change", clearPointer);
 
       /* 首屏渲染完成后给 shell 加 page-loaded 类，触发整页淡入 */
       window.requestAnimationFrame(() => {
@@ -341,6 +378,10 @@ export default defineComponent({
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("pointermove", onPointerMove);
+      document.documentElement.removeEventListener("pointerleave", clearPointer);
+      window.removeEventListener("blur", clearPointer);
+      motionPreference.removeEventListener("change", clearPointer);
+      clearPointer();
     });
 
     return { state, stageRef, onPageEnter };
@@ -363,7 +404,7 @@ export default defineComponent({
   <main class="shell">
     <div class="scrim" :class="{ show: state.catalogOpen }" :hidden="!state.catalogOpen" @click="state.catalogOpen = false" />
 
-    <!-- 页面切换：触发页=分类导航+卡片轮播工作台；消失页=卡片消失机制检测台。
+    <!-- 页面切换：触发页=分类导航+卡片轮播工作台；卡片页=运行数据看板。
          out-in 顺序渐隐渐现——旧页整页先慢慢淡掉，新页再慢慢浮现；
          catnav 移进触发分支，跟着整页一起淡，不再瞬间消失造成布局跳变。
          KeepAlive 缓存两页 DOM：切回时不再整页重挂，渐现曲线才不会中途卡顿。 -->

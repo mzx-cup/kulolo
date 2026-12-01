@@ -1,89 +1,27 @@
-r"""航班出行卡片：在桌面智慧建议里唤起「FM9101 → 办理值机」那张航班卡。
+"""航班值机提醒：短信入库 → 原子化感知 → 航班业务规则 → 桌面卡片。
 
-两条路，一主一备
-----------------
-**主路（mock 直投，成功率接近 100%）**：把一条 ``MockIntentEvent`` 直投给
-``com.transsion.atomicbrain/.debug.DebugService``，TACS 按 ``serviceId=65376``
-从 APK 预置目录加载 TPK ``com.transsion.atomicbrain.aitips.flightreminder``
-（``loadTPK: dir=.../files/tpk/65376``）并渲染成卡。这条路不碰短信、不碰
-``SmsDataPercept``、不碰规则引擎，也不受 ``persist.sys.fans.support`` 影响。
+默认 sms：先查询/接收手填行程，保存并准备测试 PUSH/计划态，结束后恢复服务端。
+优先通过本机 sms-mock skill 的 UTF-8 BodyFile 写入；没有 skill 时
+可使用 SmsMock 同源内置写入。选择 skill 后执行失败不会再重复写入。
+保留收件箱、原行程、服务进程和频控；只按明确的同日业务窗口调时，
+失败不清缓存、不换日、不回退卡片直投。旧 auto 参数兼容为 sms。
 
-**备路（真实短信链路，只有在 fans 版 ROM 上才可能成功）**：用 sms-mock 技能
-往收件箱写一条航班短信 → 感知器抽出 ``scene=flight`` → ``FlightManager``
-接管，按起飞前 24h / 6h 这一刻决策出卡。用户口径的操作序列是：
+需要 root 与测试环境；国内出行管线 persist.sys.fans.support 在 root 机上由
+trip_environment.ensure_fans_pipeline() 自动 setprop 打开（不要求出厂 FANS 版）。
+默认在起飞前6小时的前一分钟写短信，息屏跨过节点后解锁、检查值机卡。
+24小时前窗口需明确填写起飞日期，使触发窗口仍在手机当前测试日。
 
-    起飞前 24 小时（或 6 小时）的前一分钟 → 息屏等 1 分钟 → 亮屏上滑解锁 → 出卡
-
-为什么真实链路在多数机器上永远不出卡（代码级根因，别再重复踩）
-------------------------------------------------------------
-``Lcom/transsion/atomicbrain/rule/engine/flight/FlightManager;.isEnabled()Z``
-的字节码（full 包 classes6.dex ``code_off=106648``）是：
-
-    IS_FANS_ROM = "1".equals(SystemProperties.get("persist.sys.fans.support", "0"))
-    isEnabled() = IS_FANS_ROM && !RuleManager.shouldSkipByIntentList(
-                       "transsion.intent.aitips.AITIPS_Flight_Reminder")
-
-而所有入口（``onSmsExtract`` / ``onChange`` / ``onRefund``）都是这个形状::
-
-    [5]  invoke FlightManager.isEnabled
-    [9]  if-eqz -> 14          # 不满足就直接 return-void
-    [11] invoke data/flight/FlightManager.onSmsExtract
-    [14] return-void
-
-**不是 fans ROM 就静默返回，一行日志都不打。** 这就是「短信提取成功、
-``onBusEvent`` 也打了、然后什么都没有」的真正原因 —— 卡在
-``persist.sys.fans.support != 1``，不是云端配置、不是短信正文、不是时间点。
-
-``setprop persist.sys.fans.support 1`` 需要 root（SELinux + property_contexts
-限制），普通 user 版固件改不了，所以本模块的策略是：
-
-1. 先读一次 ``persist.sys.fans.support``，是 ``1`` 才认真跑备路；
-2. 否则直接说明原因、跳过备路，主路直投兜底（主路不看这个属性）。
-
-装 full 包只解决「有没有 DebugService」这一个问题，不解决 fans 属性门槛
-（两条是独立的）。不过 17.00.00.119 起的 release 包已经把
-``.debug.DebugService`` 裁掉了，此时直投改走 DemoHost（``com.example.tpk.client``）
-的 ``.RuleMockService``，缺包会自动从共享盘装 —— 不用再为了直投去装 full 包。
-
-主路调用方式（真机 2026-11-20 中/英/阿三种语言各出卡一次；组件由
-``card_inject.resolve_channel`` 运行时挑，下面写的是老固件那条通道）
-----------------------------------------------------------------------
-::
-
-    am start-service --user 0 -n <resolve_channel 返回的组件> \
-      -a <resolve_channel 返回的 action> \
-      --es action_type mock_json --es data_type MOCK_INTENT \
-      --es request_id <任意> --es json_data <BASE64> --ez json_b64 true
-
-渲染字段（TPK 65376 的 ``pages/index.json`` 里 ``@data/*``）::
-
-    tvFlightNo       大字航班号            FM9101
-    tvFromCityName   出发城市              上海虹桥
-    tvFromTerminal   出发航站楼            T2
-    tvToCityName     到达城市              北京大兴
-    tvToTerminal     到达航站楼            （空）
-    tvDepartsTime    起飞时间              18:15
-    tvArrivesTime    到达时间              20:30
-    tvCheckIn        右侧状态              办理值机
-    tvSeparator      箭头                  →
-    checkInVisibility / separatorVisibility   都填 visible
-
-四个必踩的坑（与快递卡/停电卡同一套，见 :mod:`card_inject`）：只能
-``am start-service``、载荷必须 base64、``json_b64`` 是布尔用 ``--ez``、
-渲染字段必须放在 ``businessData.data`` 里。
-
-卡片本体（1208x2644 真机 dump）落在 ``(639,238)-(1125,724)``，486x486，
-即屏宽 53%~93%、屏高 9%~27%；``mPriority=590000`` 排在轮播第 2 位，
-回桌面后要在智慧建议小部件里**竖滑** 2~4 次才露出来。
+mock 仅供明确选择的卡面调试，绕过短信和业务规则，不用于频控验收；
+延误通过测试 PUSH 模拟延误状态及预计时间，不会从 sms 切换到 mock。
 """
 from __future__ import annotations
 
 import datetime as dt
-import os
-import subprocess
 import time
 
 import card_inject
+import card_probe
+from sms_mock import insert_sms, insert_for_perception, require_root
 from phone_ctl import (
     KEY_HOME,
     KEY_WAKEUP,
@@ -117,16 +55,16 @@ DEFAULT_ARRIVE_HOUR = 20
 DEFAULT_ARRIVE_MINUTE = 30
 
 # 用户口径：起飞前 24 / 6 小时的那一刻，提前一分钟息屏
-LEAD_HOURS = 24
+LEAD_HOURS = 6
 OFF_SECONDS = 70          # 息屏跨过那个整点；用户说「等 1 分钟」
 SMS_WATCH_SEC = 12        # 解锁后先盯多久，看真实链路出没出卡
 MOCK_WATCH_SEC = 25       # 直投后盯多久（轮播要滑几次）
 
 # 短信（备路）用的发件号与正文模板
 DEFAULT_SENDER = "95530"
-DEFAULT_BODY_ZH = ("【中国东方航空】尊敬的旅客，您好！您预订的 {flight_no} 航班"
-                   "（{from_city}{from_terminal}-{to_city}{to_terminal}）将于"
-                   "{date_cn} {depart_time} 起飞，请提前2小时到达机场办理值机。")
+DEFAULT_BODY_ZH = ("【中国东方航空】航班{flight_no}，{date_cn} {depart_time}，"
+                   "{from_city}{from_terminal}-{to_city}{to_terminal}。"
+                   "请提前2小时到达机场办理值机。")
 
 # ── 三语文案 ────────────────────────────────────────────────────────
 #
@@ -212,12 +150,8 @@ DELAY_STYLE_GONE = {
     "delay_22_image": "",
 }
 
-# fans 版 ROM 的属性（真实链路的总开关）
+# 国内出行管线的属性（真实链路的总开关；root 机由 ensure_fans_pipeline 自动置 1）
 FANS_PROP = "persist.sys.fans.support"
-
-# sms-mock 技能的发送脚本（用户要求「让那个 skills 给手机发短信」）
-SKILL_SEND_SMS = r"D:\Users\admin\.dsh\skills\sms-mock\scripts\send-sms.ps1"
-
 
 def card_texts(lang: str, delay: bool = False) -> dict[str, str]:
     """取该语言的渲染字段，认不出的语言按英文出。
@@ -253,7 +187,7 @@ def fans_prop(dev: Device) -> str:
 
 
 def is_fans_rom(dev: Device) -> bool:
-    """这台机器是不是 fans 版 ROM（真实短信链路的第一道门槛）。"""
+    """这台机器当前是否已开国内管线（true = 属性为 1）。"""
     return fans_prop(dev) == "1"
 
 
@@ -272,8 +206,8 @@ def _sms_body(flight_no: str, from_city: str, from_terminal: str,
               to_city: str, to_terminal: str, depart: dt.datetime) -> str:
     """拼一条能被 ``struct_flight_*`` 规则抽全字段的航班短信。
 
-    实测能命中 5 条规则（含 ``struct_flight_cn_airline``），抽得出
-    flightNo / departure / arrival / departTime 四个字段。
+    日期放在航线之前，用逗号/句号隔开，避免固件的贪婪 arrival 正则把
+    “2026年11”吞掉、把11月26日错解析为次年1月26日。
     """
     return DEFAULT_BODY_ZH.format(
         flight_no=flight_no, from_city=from_city,
@@ -283,53 +217,27 @@ def _sms_body(flight_no: str, from_city: str, from_terminal: str,
         depart_time=f"{depart.hour:02d}:{depart.minute:02d}")
 
 
+def _sms_failure_hint(logs: str) -> str:
+    """解释固件的业务拒绝，不把 QUERY 误报为短信失败或频控耗尽。"""
+    if "bulk-import skipped dispatch" in logs:
+        return "系统将短信当作批量导入并跳过感知事件，尚未进入航班规则；保留收件箱和频控，不回退直投。"
+    if "Stale(source=QUERY)" in logs:
+        return ("测试航班接口返回 dataUpdateSource=QUERY；本机固件只采纳 PUSH，"
+                "缺少对应航班号、起飞日期的订阅推送数据。"
+                "请检查测试服务的订阅回调和数据；重复写短信不会解决此条件。")
+    if "source=PUSH" in logs:
+        return ("已收到 PUSH 航班数据。还需检查起飞前24/6小时窗口、"
+                "首次入库时间、提醒开关、已有点击/关闭状态及渲染过滤；"
+                "本机固件不会补发首次入库晚于起飞前6小时的值机提醒。")
+    return "检查短信提取的航班号/日期、测试航班接口、业务窗口与设备频控。"
+
+
 # ── 备路：让 sms-mock 技能发短信 ─────────────────────────────────────
 
 def send_sms_via_skill(dev: Device, r: Runner, *, body: str,
                        sender: str = DEFAULT_SENDER) -> str:
-    """调 sms-mock 技能的 ``send-sms.ps1`` 写一条短信，返回它的输出。
-
-    为什么绕这一层：用户明确要求「让那个 skills 给手机发短信」。技能脚本做
-    的事和直接 ``content insert`` 等价（``restricted:i:0`` + appops allow +
-    落库校验），但它还额外做了「值里冒号转义、写完按 address 回查」两件事，
-    串起来更省心。
-
-    两个已知限制，这里已经处理：
-    1. 技能的 ``Ensure-AdbRoot`` 在 user 版固件上会 throw —— 必须带
-       ``-SkipRoot``，并事先把 ``appops WRITE_SMS`` 设为 allow。
-    2. PowerShell 执行策略会拦 ``.ps1`` —— 必须
-       ``powershell.exe -NoProfile -ExecutionPolicy Bypass -File``。
-
-    脚本不存在或调用失败时抛 :class:`UiError`，由调用方决定是否退回
-    ``scenario_courier.insert_sms`` 的原生写法。
-    """
-    if not os.path.isfile(SKILL_SEND_SMS):
-        raise UiError(
-            f"sms-mock 技能脚本不在 {SKILL_SEND_SMS}。"
-            "请确认 DSH 用户级 skills 目录（$DSH_HOME/skills/sms-mock）已安装。")
-
-    cmd = [
-        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-        "-File", SKILL_SEND_SMS,
-        "-Body", body,
-        "-Sender", sender,
-        "-Serial", str(dev.serial),
-        "-SkipRoot",
-    ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=90)
-    except (OSError, subprocess.TimeoutExpired) as exc:  # noqa: BLE001
-        raise UiError(f"调用 sms-mock 技能失败：{type(exc).__name__}: {exc}") from exc
-
-    out = (proc.stdout or b"").decode("utf-8", errors="replace").strip()
-    err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
-    if "inserted" not in out:
-        raise UiError(
-            "sms-mock 技能没把短信写进去："
-            f"rc={proc.returncode} out={out[:300]!r} err={err[:300]!r}。"
-            "常见原因：①shell 的 appops WRITE_SMS 不是 allow（静默失败）；"
-            "②正文里有单引号（脚本会直接拒绝）。")
-    return out
+    """兼容旧入口：统一经 UTF-8 BodyFile 调 skill，失败不回退。"""
+    return insert_sms(dev, r, sender=sender, body=body, writer="skill")
 
 
 def ensure_write_sms(dev: Device, r: Runner) -> None:
@@ -350,16 +258,6 @@ def ensure_write_sms(dev: Device, r: Runner) -> None:
     else:
         r.ok("WRITE_SMS 已设为 allow")
         r.log("说明：默认是 reject，此时 content insert 返回 0 但不落库")
-
-
-def clear_inbox(dev: Device, r: Runner) -> None:
-    """清空收件箱 —— 出行卡要求「收件箱里只有这一条短信」（用户 m03268）。"""
-    out = _run(dev, "content delete --uri content://sms --where '_id>=1'")
-    left = _run(dev, "content query --uri content://sms --projection _id")
-    if "No result found" in left or not left:
-        r.ok("收件箱已清空" + (f"（{out}）" if out else ""))
-    else:
-        r.log(f"警告：清空后还能查到短信：{left[:200]}")
 
 
 # ── 主路：mock 直投 ────────────────────────────────────────────────
@@ -422,14 +320,16 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
               depart_hour: int, depart_minute: int, lead_hours: int,
               flight_no: str, from_city: str, from_terminal: str,
               to_city: str, to_terminal: str, sender: str, body: str | None,
-              off_sec: int, wait_sec: int) -> dict:
+              off_sec: int, wait_sec: int, sms_writer: str = "auto", delay: bool = False, delay_minutes: int = 60) -> dict:
     """备路：用户口径 —— 起飞前 N 小时前 1 分钟息屏 → 跨点 → 亮屏解锁 → 出卡。"""
     depart = _depart_at(target_day, depart_hour, depart_minute)
-    point = _lead_point(depart, lead_hours)
+    point = _lead_point(depart + dt.timedelta(minutes=delay_minutes if delay else 0), lead_hours)
     start = point - dt.timedelta(minutes=1)
 
-    r.step(f"清空收件箱（出行卡要求只有一条短信）")
-    clear_inbox(dev, r)
+    if start.date() != device_date(dev):
+        raise UiError("短信频控验证不自动换日：触发窗口必须在手机当前测试日。"
+                      "24小时前窗口请明确填写次日的起飞日期，或选择当天的6小时前窗口")
+    r.log("保留收件箱、航班行程和频控，不清缓存、不回退直投")
 
     r.step(f"把系统时间调到 {start:%Y-%m-%d %H:%M}（起飞前 {lead_hours}h 的前一分钟）")
     set_system_datetime(dev, r, start.date(), start.hour, start.minute)
@@ -438,26 +338,12 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
     ensure_write_sms(dev, r)
     text = body or _sms_body(flight_no, from_city, from_terminal,
                              to_city, to_terminal, depart)
-    r.step(f"用 sms-mock 技能写航班短信（{sender}）")
+    r.step(f"用 SmsMock / sms-mock skill 写航班短信（{sender}）")
 
     # 关掉旧日志，让「感知器有没有认领」的证据干净
     _run(dev, "logcat -c")
-    used_skill = True
-    try:
-        out = send_sms_via_skill(dev, r, body=text, sender=sender)
-        r.ok(f"sms-mock 技能：{out}")
-    except UiError as exc:
-        used_skill = False
-        r.log(f"sms-mock 技能不可用，改走原生 content insert：{exc}")
-        import scenario_courier
-        scenario_courier.insert_sms(dev, r, sender=sender, body=text,
-                                    when=start, restricted=True)
-        r.ok("已用 content insert 写入（restricted=0）")
-
-    # 真实收到短信时系统会发 SMS_RECEIVED；content insert 本身不会触发这个
-    # 广播。补发同一个系统事件，避免本机没有 sms-mock skill 时只落库、不进
-    # FlightManager.onSmsExtract。
-    _run(dev, "am broadcast -a android.provider.Telephony.SMS_RECEIVED")
+    insert_for_perception(dev, r, sender=sender, body=text, writer=sms_writer)
+    r.ok("短信已写入，等待系统感知和业务规则处理")
 
     r.step(f"息屏 {off_sec} 秒，跨过起飞前 {lead_hours} 小时那一刻")
     dev.key(KEY_HOME)
@@ -486,10 +372,23 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
     ensure_home_before_confirm(dev, r)
     r.ok("已解锁到桌面")
 
-    r.step(f"等真实链路出卡（{SMS_WATCH_SEC} 秒）")
-    found, kw, box = card_inject.wait_card(
-        dev, r, FLIGHT_INTENT_ID, CARD_KEYWORDS,
-        wait_sec=int(max(6, min(SMS_WATCH_SEC, wait_sec))), shot_tag=None)
+    r.step(f"等短信链路出卡（{max(60, wait_sec)} 秒，保留频控）")
+    deadline = time.monotonic() + max(60, wait_sec)
+    hit = None
+    while time.monotonic() < deadline:
+        r.check()
+        candidate = card_probe.find_card_fast(dev, (flight_no,), log=r.log)
+        if candidate:
+            texts = " / ".join(candidate.texts)
+            words = ("延误", "delayed", "مؤجل") if delay else ("值机", "check in", "check-in", "تسجيل")
+            if (not delay and lead_hours == 24) or any(word in texts.lower() for word in words):
+                hit = candidate
+                break
+        time.sleep(1)
+    found = " / ".join(hit.texts) if hit else None
+    kw, box = (hit.keyword, hit.box) if hit else (None, None)
+    if hit:
+        r.pre_hit = hit
     # 注意：wait_card 在「桌面没看到卡、但日志证明已下发」时会返回一句固定文案
     # （见 card_inject.wait_card 的兜底分支），那不是真的在桌面上看到了卡。
     # 真实链路出卡必须以「控件树命中」为准，否则会把「没出卡」误报成成功。
@@ -500,13 +399,12 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
     elif found is not None:
         r.log(f"日志显示卡已下发到轮播，但桌面上没滑出来：{found}")
     else:
-        r.log("真实链路没在窗口内出卡 —— 若这台不是 fans 版 ROM，这是预期结果"
-              "（FlightManager.isEnabled() 直接静默返回）")
+        r.log("观察窗口内未识别到值机卡；保留现有行程和频控，检查 FlightService 日志")
     return {"card_texts": (found,) if on_screen else (),
             "card_keyword": (kw or "") if on_screen else "",
             "card_box": box, "lang": lang,
             "path": "sms" if on_screen else "none",
-            "sms_body": text, "used_skill": used_skill,
+            "sms_body": text, "sms_writer": sms_writer,
             "lead_point": point.strftime("%Y-%m-%d %H:%M"),
             "sms_at": start.strftime("%Y-%m-%d %H:%M")}
 
@@ -516,7 +414,7 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
 def run(dev: Device | None = None, emit=None, *,
         mode: str = "sms",
         variant: str = "normal",
-        flight_no: str = DEFAULT_FLIGHT_NO,
+        flight_no: str = "",
         from_city: str = DEFAULT_FROM_CITY,
         from_terminal: str = DEFAULT_FROM_TERMINAL,
         to_city: str = DEFAULT_TO_CITY,
@@ -530,7 +428,9 @@ def run(dev: Device | None = None, emit=None, *,
         wait_sec: int = MOCK_WATCH_SEC,
         sender: str = DEFAULT_SENDER,
         body: str | None = None,
-        day_offset: int = 0,
+        day_offset: int = 0, travel_date: str = "", sms_writer: str = "auto",
+        flight_source: str = "query", from_code: str = "SHA", to_code: str = "PKX",
+        checkin_table: str = "C03-D07", delay_minutes: int = 60,
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     """跑完整场景。
@@ -542,32 +442,43 @@ def run(dev: Device | None = None, emit=None, *,
         右边挂橙黄色「延误」小方块。同一张 TPK、同一个 intentId，只切页面。
 
     ``mode``：
-      - ``sms``（默认）：只按用户口径跑真实短信链路（起飞前 24h 前 1 分钟 →
-        息屏 1 分钟 → 亮屏解锁），解锁后盯 12 秒；真实短信未出卡时直接报错，
+      - ``sms``（默认）：短信写入后跨过起飞前6小时节点，息屏亮屏并检查桌面；
+        不清收件箱、行程或频控，未出卡时直接报错，
         绝不改走直投。
       - ``mock``：跳过短信与息屏，改完时间直接投卡（几秒出卡，调试用）。
-      - ``auto``：真实短信未出卡时允许回退直投。
+      - ``auto``：兼容旧参数，等同 sms，禁止回退直投。
 
-    **延误变体没有真实短信链路**：``FlightManager`` 的延误分支同样在
-    ``isEnabled()`` 里被 fans 属性挡着，所以 ``variant="delay"`` 一律走直投。
+    延误变体走同一短信管线，按预计起飞时间计算窗口，结束恢复服务端数据。
     """
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+    r.preserve_frequency = True
+    require_root(dev)
+    starting_day = device_date(dev)
 
     delay = (variant or "normal").strip().lower() in ("delay", "delayed", "延误")
-    if delay and (mode or "auto").strip().lower() != "mock":
-        mode = "mock"
-    mode = (mode or "auto").strip().lower()
-    if mode not in ("auto", "mock", "sms"):
-        mode = "auto"
+    mode = (mode or "sms").strip().lower()
+    if mode == "auto":
+        mode = "sms"  # 兼容旧配置，禁止自动回退。
+    if mode not in ("mock", "sms"):
+        raise UiError("航班触发方式只能是短信 sms 或明确选择的调试 mock")
+    if mode == "sms":
+        if day_offset:
+            raise UiError("短信频控验证禁止自动顺延日期")
+        from trip_environment import ensure_fans_pipeline, ensure_test_environment, require_device_network
+        ensure_fans_pipeline(dev, r)
+        require_device_network(dev, r)
+        ensure_test_environment(dev, r)
     lead_hours = max(1, min(72, int(lead_hours)))
     off_sec = max(10, min(300, int(off_sec)))
     wait_sec = max(5, min(180, int(wait_sec)))
 
     lang = card_inject.device_lang(dev)
     fans = fans_prop(dev)
-    target_day = device_date(dev) + dt.timedelta(days=int(day_offset or 0))
+    if mode == "sms" and device_date(dev) != starting_day:
+        raise UiError("准备过程中手机日期发生变化，停止触发；不自动换日，请确认手机测试日期后再运行")
+    target_day = dt.date.fromisoformat(travel_date) if travel_date else starting_day
     depart = _depart_at(target_day, depart_hour, depart_minute)
 
     result = {
@@ -581,20 +492,9 @@ def run(dev: Device | None = None, emit=None, *,
     r.log(f"卡片文案：{flight_no} / {from_city}{from_terminal} → "
           f"{to_city}{to_terminal} / {depart_hour:02d}:{depart_minute:02d}"
           + ("（延误变体）" if delay else ""))
+    delay_minutes = max(1, min(360, int(delay_minutes)))
     if delay:
-        r.log("延误变体只走直投：FlightManager 的延误分支同样被 "
-              "IS_FANS_ROM 挡着，真实短信链路过不去")
-
-    if mode != "mock" and not is_fans_rom(dev):
-        if mode == "sms":
-            r.log(
-                "这台机器不是 fans 版 ROM（persist.sys.fans.support != 1），"
-                "短信链路会被 FlightManager.isEnabled() 拦截；本档只报失败，不回退直投。")
-        else:
-            r.log(
-                "这台机器不是 fans 版 ROM（persist.sys.fans.support != 1）。"
-                "航班卡真实短信链路会被 FlightManager.isEnabled() 拦截，"
-                "本轮允许按 auto 策略回退直投。")
+        r.log(f"测试接口模拟延误 {delay_minutes} 分钟；短信保留原计划起飞时间，按预计起飞时间跨节点")
 
     mock = None
     real = None
@@ -603,20 +503,39 @@ def run(dev: Device | None = None, emit=None, *,
     if mode == "mock":
         mock = _run_mock(dev, r, lang=lang, wait_sec=wait_sec, delay=delay)
     else:
-        # ── 备路：真实短信链路 ────────────────────────────────────
-        try:
+        from scenario_flight_api import prepared_data
+        if lead_hours not in (6, 24):
+            raise UiError("值机提醒请选择起飞前6或24小时窗口")
+        if target_day != device_date(dev) and lead_hours != 24:
+            raise UiError("不自动换日，请使用手机当前测试日的航班")
+        manual = dict(from_city=from_city, from_terminal=from_terminal, to_city=to_city,
+                      to_terminal=to_terminal, from_code=from_code, to_code=to_code,
+                      depart_hour=depart_hour, depart_minute=depart_minute,
+                      arrive_hour=arrive_hour, arrive_minute=arrive_minute, checkin_table=checkin_table)
+        from flight_state import read_trips
+        records = read_trips(dev)
+        r.log("已只读检查原行程的首次入库、点击及关闭状态，不改写频控")
+        with prepared_data(dev, r, day=target_day, number=flight_no, source=flight_source,
+                           lead_hours=lead_hours, manual=manual, window_day=device_date(dev), records=records,
+                           phase="delay" if delay else "checkin", delay_minutes=delay_minutes) as plan:
+            depart = plan["depart"]
+            row = plan["row"]
+            flight_no = plan["query"]["flightNo"]
+            depart_hour, depart_minute = depart.hour, depart.minute
+            result.update(flight_no=flight_no, depart_at=depart.strftime("%Y-%m-%d %H:%M"),
+                          flight_source=flight_source, business_simulation=True)
             real = _run_real(
-                dev, r, lang=lang, target_day=target_day,
-                depart_hour=int(depart_hour), depart_minute=int(depart_minute),
+                dev, r, lang=lang, target_day=depart.date(),
+                depart_hour=depart_hour, depart_minute=depart_minute,
                 lead_hours=lead_hours, flight_no=flight_no,
-                from_city=from_city, from_terminal=from_terminal,
-                to_city=to_city, to_terminal=to_terminal,
-                sender=sender, body=body, off_sec=off_sec, wait_sec=wait_sec)
-            result.update({k: v for k, v in real.items() if k != "card_texts"})
-        except UiError as exc:
-            r.log(f"真实链路中断：{exc}")
-            if mode == "sms":
-                raise
+                from_city=row.get("FlightDepAirport") or row.get("FlightDep", ""),
+                from_terminal=row.get("FlightHTerminal") or "",
+                to_city=row.get("FlightArrAirport") or row.get("FlightArr", ""),
+                to_terminal=row.get("FlightTerminal") or "",
+                sender=sender, body=body, off_sec=off_sec, wait_sec=wait_sec, sms_writer=sms_writer,
+                delay=delay, delay_minutes=delay_minutes)
+        result["server_restored"] = True
+        result.update({k: v for k, v in real.items() if k != "card_texts"})
 
         if real and real.get("card_texts"):
             result["path"] = "sms"
@@ -626,14 +545,9 @@ def run(dev: Device | None = None, emit=None, *,
             if real.get("card_keyword"):
                 result["card_keyword"] = real["card_keyword"]
         else:
-            if mode == "sms":
-                raise UiError(
-                    "真实航班短信已写入并完成时间窗口，但桌面未出现航班卡；"
-                    "sms 模式不会再自动改走 mock。请检查 FlightManager 日志、短信格式或规则频控。")
-            r.step("真实链路没出卡，改走直投主路（MockIntentEvent → TACS）")
-            mock = _run_mock(dev, r, lang=lang,
-                             wait_sec=max(wait_sec, MOCK_WATCH_SEC),
-                             delay=delay)
+            detail = dev.shell("logcat -d | grep -E 'TAB.Flight|scene=flight|filter by|SmsDataPercept' | grep -v adbd | tail -25")
+            raise UiError("航班短信已写入，但未识别到值机卡；保留原状态，不直投、不清缓存、不换日。\n"
+                          + _sms_failure_hint(detail) + "\n" + detail[-2800:])
 
     if mock is not None:
         result["path"] = mock.get("path", "mock")
@@ -654,6 +568,8 @@ def run(dev: Device | None = None, emit=None, *,
     elif real and real.get("card_texts"):
         shown = real["card_texts"][0]
         r.ok(f"真实链路已出卡：{shown}（不再重扫）")
+        if not r.confirm():
+            raise UiError("航班短信卡片入库确认失败")
     else:
         ensure_home_before_confirm(dev, r)
         ok = r.confirm()
@@ -663,14 +579,15 @@ def run(dev: Device | None = None, emit=None, *,
                 "①直投没被接住时看上面 inject 的返回值：新固件的 atomicbrain"
                 " 裁掉了 .debug.DebugService，直投改走 DemoHost（com.example.tpk.client）"
                 " 的 .RuleMockService，缺包会自动从共享盘装；"
-                "②真实链路还需要 fans 版 ROM（persist.sys.fans.support=1）。")
+                "②真实链路需要国内管线 persist.sys.fans.support=1（root 机会自动打开，"
+                "打不开说明设备没有 root）。")
         shown = r.card_hint or "（自动识别确认）"
 
     dev.stayon(False)
     result["device_time_after"] = _run(dev, "date \"+%Y-%m-%d %H:%M:%S %Z\"")
     result["steps"] = r._no
     result["ok"] = True
-    how = {"sms": "真实短信链路触发", "mock": "mock 直投触发",
+    how = {"sms": "短信感知＋测试 PUSH（服务端已恢复）", "mock": "mock 直投触发",
            "none": "未认出"}.get(result.get("path") or "", "未知")
     result["summary"] = (
         f"完成。航班 {flight_no}（{depart_hour:02d}:{depart_minute:02d} 起飞），"

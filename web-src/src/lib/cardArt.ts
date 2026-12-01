@@ -27,10 +27,14 @@ export interface CardLangArt extends CardArt {
   lang: CardLang;
   /** 灯箱里标在图下面的语言名（中文 / English / العربية） */
   label: string;
+  /** 可选分组标题。同一场景有「几套 UI」时用来分段陈列
+   *  （目前只有异常天气：白天蓝底 / 夜空深蓝底两套）。 */
+  group?: string;
 }
 
 /** 场景 id → 素材图。没列出 = 这张卡没有素材图（退回 SVG 图标）。 */
 const ART: Record<string, CardArt> = {
+  abnormal_weather: { src: "./cards/abnormal_weather_17_zh.png", alt: "异常天气真机卡片：未来 1 小时内预计有小雨" },
   visha_music_suggest: { src: "./cards/visha_music_actual_zh.png", alt: "Visha 音乐建议真机实拍（当前版本 2×2）：音乐与视频 · 尽享精彩时刻" },
   exam_greeting: { src: "./cards/exam-blessing.png", alt: "考试祝福卡片：四叶草「今天是Bday110792」" },
 
@@ -76,7 +80,7 @@ const ART: Record<string, CardArt> = {
 
   /* 停电预警卡片（停电建议组）走多语言（见下方 LANG_ART），这里不登记。 */
 
-  /* 生活组五张卡：导航 / 听歌 / 通用视频 / 通用音乐 / 听书。都只有中文版
+  /* 生活组卡片：导航（高德 / 腾讯 / 百度）/ 听歌 / 通用视频 / 通用音乐 / 听书。都只有中文版
      （这次只要求中文出卡），所以单图登记，不走下面的 LANG_ART。
      素材都是真机跑出卡那一屏的截图，按卡片真实像素边界 (571,215)-(1005,649)
      裁切（小部件 box 是 (546,189)-(1032,717)，卡片本体在中间那一块；
@@ -88,7 +92,13 @@ const ART: Record<string, CardArt> = {
      「我喜欢」→「喜欢」（不是 UI 稿上的「已播歌曲」，那个标题由云端 TCS
      下发，本地改不了）。机型分辨率变成 1208x2644 之后卡片位置也变了，
      这张图是按新分辨率重新采的。 */
-  navi_amap_widget: { src: "./cards/one_tap_navigation_zh.png", alt: "导航卡片：高德地图「附近充电桩 / 回家 / 去公司」" },
+  navi_amap_widget: { src: "./cards/one_tap_navigation_zh.png", alt: "导航卡片：高德地图「查路线 / 回家 / 去公司」" },
+  /* 腾讯 / 百度通勤卡：同一条地图通勤规则族（10062 / 10059），只是把
+     宿主 App 从高德换成腾讯地图、百度地图。两张素材都是真机跑对应场景
+     自动识别后由 cutout_png 裁成 512×512 透明圆角，随仓库走，和实拍优先生效
+     的逻辑不冲突（有实拍就用实拍，没实拍退回这三张静态兜底）。 */
+  navi_tencent_widget: { src: "./cards/one_tap_navigation_tencent_zh.png", alt: "导航卡片：腾讯地图「回家 / 设置家 / 去公司 / 设置公司」" },
+  navi_baidu_widget: { src: "./cards/one_tap_navigation_baidu_zh.png", alt: "导航卡片：百度地图「现在打车 / 回家 / 去公司」" },
   qqmusic_played_widget: { src: "./cards/qqmusic_played_zh.png", alt: "听歌卡片：QQ 音乐「我喜欢 / 喜欢」" },
   video_recent_widget: { src: "./cards/video_recent_zh.png", alt: "通用视频卡片：「为你推荐 / 精彩视频」" },
   music_recent_widget: { src: "./cards/music_recent_zh.png", alt: "通用音乐卡片：黑胶唱片「为你推荐 / 专属音乐」" },
@@ -100,8 +110,8 @@ const ART: Record<string, CardArt> = {
      车次与时刻由短信里的 12306 内容决定。
      接驳卡（train_transfer_ride）走的是另一套单图 —— 它其实是接驳建议 TPK
      40503 的火车变体，素材见上面 LANG_ART 里的三语版本。 */
-  train_first_show: { src: "./cards/train_first_show_zh.png", alt: "火车卡片：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
-  train_change: { src: "./cards/train_change_zh.png", alt: "火车卡片（改签）：G3357 / 重庆北 → 成都东 / 06:40 PM, 02 Nov" },
+  train_first_show: { src: "./cards/train_first_show_zh.png", alt: "火车出行卡：G12 / 10:00 / 上海虹桥出发 / 检票口" },
+  train_change: { src: "./cards/train_change_zh.png", alt: "火车改签后的新增行程：G14 / 11:00 / 上海虹桥出发 / 检票口" },
 
   /* 通用版火车 TPK（serviceId 36092 · AITIPS_Train_Reminder）的六种 UI 形态。
      它们**不是六张卡**，是同一张卡的六个 page：宿主按载荷顶层的
@@ -694,8 +704,38 @@ const ZOOM_GALLERY: Record<string, string[][]> = {
  *    真机出不来），所以传 en 时它自动退回中文版。
  *  没有沉浸图库的场景返回空数组，调用方退回 cardLangArts（多语言）
  *  或单图模式。 */
+const ABNORMAL_WEATHER: [number, string][] = [
+  [17, "小雨"], [18, "中雨"], [19, "大雨"], [21, "雷阵雨"],
+  [22, "暴雨"], [23, "大暴雨"], [24, "特大暴雨"], [25, "暴风雨"],
+  [30, "冻雨"], [41, "雨夹雪"], [33, "小雪"], [34, "中雪"],
+  [35, "大雪"], [36, "暴雪"], [40, "暴风雪"], [31, "冰雹"],
+  [43, "沙尘"], [126, "龙卷风"],
+];
+
+/** 异常天气的两套卡面（同一张卡、同一个真机链路，只是天气 App 的皮肤不同）。
+ *
+ *  App 的卡面底色跟「手机时钟」走：白天（10:00 前后）是蓝天渐变，
+ *  夜里（20:00 之后）是深蓝星空。同一段 mock 预报在两个时钟下各采一遍，
+ *  就有了两套 UI。文件名后缀 _day / _night 就是这一刻的区别，
+ *  两套都真机实拍、都来自「改天气小时表 → 规则引擎下发 WeatherTipsEvent」
+ *  这一条链路，没有任何 mock 直出。 */
+const ABNORMAL_WEATHER_VARIANTS: { key: string; group: string; suffix: string }[] = [
+  { key: "day", group: "白天 · 蓝天底", suffix: "_day" },
+  { key: "night", group: "夜空 · 深蓝底", suffix: "_night" },
+];
+
 export function immersiveGallery(scenarioId: string | undefined, lang?: CardLang): CardLangArt[] {
   if (!scenarioId) return [];
+  if (scenarioId === "abnormal_weather") {
+    return ABNORMAL_WEATHER_VARIANTS.flatMap((v) =>
+      ABNORMAL_WEATHER.map(([code, name]) => ({
+        lang: "zh" as CardLang,
+        group: v.group,
+        label: `${name} · ${code}`,
+        src: `./cards/abnormal_weather_${code}${v.suffix}_zh.png`,
+        alt: `异常天气真机实拍（${v.group}）：未来 1 小时内预计有 ${name}。天气代码 ${code}`,
+      })));
+  }
   const groups = ZOOM_GALLERY[scenarioId];
   if (!groups) return [];
   const out: CardLangArt[] = [];

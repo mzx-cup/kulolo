@@ -70,9 +70,82 @@
   font-size: 13px;      /* 阿拉伯字母本来就小，给大一点点 */
 }
 
+/* ── 分组陈列（异常天气：白天 / 夜空两套卡面） ──────────────────────
+   36 张图不能混成一片，按「白天 · 蓝天底」「夜空 · 深蓝底」各起一段，
+   每段一个标题，段内还是原来的网格。 */
+.lightbox .card-zoom-sections {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  /* 这条必须显式写：.card-zoom-group 是 justify-content:center（横排时居中好看），
+     但两段 18 张竖排起来有 1378px、比 max-height 高，
+     center 会把溢出的部分平均顶到上下两侧 —— 第一排被顶到可视区上方，
+     而 scrollTop 不能为负，那段内容根本滚不回来，看起来就是「第一排显示不全」。 */
+  justify-content: flex-start;
+  gap: 22px;
+  max-width: min(96vw, 1160px);
+  max-height: 78vh;
+}
+.lightbox .card-zoom-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lightbox .card-zoom-heading {
+  margin: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  color: rgba(255, 255, 255, .78);
+  /* 不做吸顶：吸顶不论通栏还是小胶囊，都会在滚动时压住上一排的角标。
+     两段各 18 张、一屏半就滚完了，标题跟着段落走反而更清楚。 */
+  align-self: flex-start;
+  padding: 3px 10px 5px;
+  margin-left: -10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .05);
+}
+.lightbox .card-zoom-heading em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, .42);
+}
+.lightbox .card-zoom-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: flex-start;
+}
+.lightbox .card-zoom-section .card-zoom-item .card-zoom-img {
+  max-width: min(15vw, 172px);
+  max-height: 30vh;
+  border-radius: 16px;
+}
+.lightbox .card-zoom-section .card-zoom-tag {
+  margin-top: 6px;
+  font-size: 10px;
+}
+
 /* ── 窄屏 */
 @media (max-width: 720px) {
   .lightbox .card-zoom-img { max-width: 86vw; border-radius: 20px; }
   .lightbox .card-zoom-group { flex-direction: column; align-items: center; gap: 14px; }
   .lightbox .card-zoom-item .card-zoom-img { max-width: 78vw; max-height: 42vh; }
+  /* 分组陈列在手机上要单独收一下：
+     - .card-zoom-section 的 15vw 在 414 宽的手机上只有 62px，
+       4 张挤一行、卡面文字全糊；
+     - 窄屏 .card-zoom-item 是 flex: 0 1 auto，会被压成极窄，
+       网格必须显式横排 + 卡片不许收缩，才能稳定两列。 */
+  .lightbox .card-zoom-section .card-zoom-grid { flex-direction: row; flex-wrap: wrap; gap: 12px; }
+  .lightbox .card-zoom-section .card-zoom-item { flex: 0 0 auto; }
+  /* 42vw 时两张加间距超出内容宽（414 宽屏：2×174+12 > 346）只能排 1 张；
+     38vw 刚好两列，卡面也看得清。 */
+  .lightbox .card-zoom-section .card-zoom-item .card-zoom-img { max-width: 38vw; max-height: none; }
+  /* 窄屏那条 .card-zoom-group 会把两段的外层也变成 align-items:center，
+     段落被压成内容宽度、标题就跑到中间去了 —— 这里改回 stretch。 */
+  .lightbox .card-zoom-sections { flex-direction: column; align-items: stretch; gap: 16px; max-height: 82vh; }
 }

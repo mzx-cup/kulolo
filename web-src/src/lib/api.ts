@@ -80,6 +80,8 @@ function postJSON<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  runHistory: () => request<{ records: import("@/stores/core").RunHistoryItem[] }>("/api/run-history", { cache: "no-store" }),
+  migrateRunHistory: (records: import("@/stores/core").RunHistoryItem[]) => postJSON<{ records: import("@/stores/core").RunHistoryItem[] }>("/api/run-history", { records }),
   scenarios: () => requestRetry<ScenariosResponse>("/api/scenarios"),
 
   /* 状态轮询给 8 秒上限（后端单条 getprop 也是 8 秒兜底）：设备半死时宁可

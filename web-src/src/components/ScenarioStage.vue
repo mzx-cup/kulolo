@@ -183,7 +183,7 @@ export default defineComponent({
     /* 角标只数「还在浮层里」的参数：触发语言与第几次触发已经搬到卡片上了，
        再算进来会让人以为浮层里还有两项没看到。 */
     const paramCount = computed(
-      () => (center.value?.params ?? []).filter((p) => !isInlineParam(p.key)).length,
+      () => (center.value?.params ?? []).filter((p) => !isInlineParam(p)).length,
     );
     const favorited = computed(() => (center.value ? isFavorite(center.value.id) : false));
     const runningThis = computed(() => state.running && state.selected?.id === center.value?.id);
@@ -207,10 +207,13 @@ export default defineComponent({
       return it.slot === index.value;
     }
 
-    /* ── 卡片上直接呈现的两个参数 ────────────────────────────────
+    /* ── 卡片上直接呈现的几项参数 ────────────────────────────────
      * 触发语言（locale）与第几次触发（trigger_no）是「跑之前必须确认一眼」的两项，
      * 藏在参数浮层里意味着每次都要「点开面板 → 改 → 关掉」。现在它们贴在收藏按钮
-     * 上下：上方「第几次触发」（只有带频控的卡有），下方「将以「中文」的方式触发」。
+     * 上下：上方是「跑之前要先选的那一项」，下方是「将以「中文」的方式触发」。
+     * 上方那项默认是「第几次触发」（只有带频控的卡有）；后端给某个参数标了
+     * `inline: true` 时改用它 —— 比如省存储卡的「存储档位」，那张卡的频控由
+     * 场景自己 pm clear 复位，选「第几次」没有意义，档位才是真要先选的。
      * 参数定义仍来自后端（_scenarios_json 注入），这里只负责取出来渲染。 */
 
     /** 取某张卡里的一个参数定义（没有就 null） */
@@ -218,8 +221,13 @@ export default defineComponent({
       return card?.params?.find((p) => p.key === key) ?? null;
     }
 
-    /** 「第几次触发」：只有带频控的卡才注入，没有就整行不渲染 */
-    function triggerNoOf(it: DeckItem): ScenarioParam | null {
+    /** 收藏按钮上方那一行要显示哪个参数：
+     *  后端显式标了 `inline: true` 的 select 参数优先（省存储卡就是「存储档位」），
+     *  否则退回「第几次触发」（只有带频控的卡才有）。都没有就整行不渲染。 */
+    function inlineTopOf(it: DeckItem): ScenarioParam | null {
+      const params = it.card?.params ?? [];
+      const custom = params.find((p) => p.inline === true && p.type === "select");
+      if (custom) return custom;
       return paramOf(it.card, "trigger_no");
     }
 
@@ -896,7 +904,7 @@ export default defineComponent({
       deckStyle,
       isCenterSlot,
       sideTone,
-      triggerNoOf,
+      inlineTopOf,
       localeOf,
       optsOf,
       inlineValue,
@@ -1055,20 +1063,22 @@ export default defineComponent({
             </div>
           </div>
 
-          <!-- 第几次触发：只有带频控的卡才有这一项（后端 _wire_freq_params 注入）。
-               放在收藏按钮上方 —— 它决定「这次跑的是第几次」，先于运行按钮被看到。 -->
+          <!-- 跑之前要先选的那一项，放在收藏按钮上方、先于运行按钮被看到。
+               默认是「第几次触发」（只有带频控的卡才有，后端 _wire_freq_params 注入）；
+               后端给某个参数标了 inline: true 时改用它 —— 省存储卡这里就是「存储档位」，
+               那张卡的频控由场景自己 pm clear 复位，选「第几次」没有意义。 -->
           <div
-            v-if="triggerNoOf(it)"
+            v-if="inlineTopOf(it)"
             class="stage-paramline is-trigger"
             :class="{ 'is-live': isCenterSlot(it) }"
           >
-            <span class="paramline-k">{{ triggerNoOf(it)?.label || '第几次触发' }}</span>
+            <span class="paramline-k">{{ inlineTopOf(it)?.label || '第几次触发' }}</span>
             <SelectMenu
               class="sel-inline"
-              :label="'第几次触发'"
-              :options="optsOf(triggerNoOf(it))"
-              :model-value="inlineValue(it, triggerNoOf(it))"
-              @update:model-value="(v: string) => onInlineSelect(it, 'trigger_no', v)"
+              :label="inlineTopOf(it)?.label || '第几次触发'"
+              :options="optsOf(inlineTopOf(it))"
+              :model-value="inlineValue(it, inlineTopOf(it))"
+              @update:model-value="(v: string) => onInlineSelect(it, inlineTopOf(it)?.key ?? '', v)"
             />
           </div>
 

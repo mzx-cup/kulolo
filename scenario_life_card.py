@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-# 目标：导航卡 / 听歌卡 / 通用视频卡 / 通用音乐卡 / 喜马拉雅听书卡
-#      5 个场景，中文卡片，真机出卡。
+# 目标：导航卡（高德 / 腾讯 / 百度）/ 听歌卡 / 通用视频卡 / 通用音乐卡 /
+#      喜马拉雅听书卡，7 个场景，中文卡片，真机出卡。
 #
-# 这五张卡走的是**同一条链路**：
+# 这七张卡走的是**同一条链路**：
 #   发 AppSuggestEvent（app_list=[包名]）→ atomicbrain 的规则引擎把推荐列表
 #   塞进 ExtraWrapper → 各 ability 依次判定 → 全过就 sendIntent 给桌面
 #   → launcher3 的「智慧建议」小部件把卡渲染出来。
@@ -12,12 +12,14 @@ from __future__ import annotations
 #
 #   card      rule  前置条件
 #   navi      10057 高德已装 + 工作日 + 07-10 / 17-19 + 高德前台满 30 分钟
+#   tencent_navi 10062 腾讯地图已装 + 工作日 + 07-10 / 17-19 + 前台满 30 分钟
+#   baidu_navi   10059 百度地图已装 + 工作日 + 07-10 / 17-19 + 前台满 30 分钟
 #   qqmusic   10023 QQ音乐已装 + 已连耳机 + 前台满 30 分钟 + 当前没在放歌
 #   video     10102 白名单视频 App 之一 + 当天最多 2 次 + 当前没在放视频
 #   music     10043 白名单音乐 App 之一 + 没插耳机 + 当前没在放音频
 #   audiobook 10056 喜马拉雅已装 + 前台满 30 分钟
 #
-# 五张卡还都带 country=CN（ability 29 CountryArea）和 language=zh
+# 七张卡还都带 country=CN（ability 29 CountryArea）和 language=zh
 # （ability 63 Language）。真机出厂 OOBE 国家是 NG，所以不带 mock 就跑不出来。
 #
 # 两个反复踩过的坑（改这个模块前务必先看）：
@@ -63,6 +65,16 @@ SHARE = r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk"
 NAVI_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "回家",
                  "高德地图", "Amap", "Navigate",
                  "الاتجاهات", "موقع", "محطات الشحن", "الذهاب إلى العمل", "المنزل")
+# 腾讯地图通勤卡文案：与高德同构（同一张 map_widget 模板换包名），真机出卡后
+# 以 card_area_texts 校准。这里先按高德那套通用文案 + 腾讯品牌词覆盖。
+TENCENT_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "回家",
+                    "腾讯地图", "Tencent Maps", "Tencent Map", "Navigate",
+                    "الاتجاهات", "موقع", "محطات الشحن", "الذهاب إلى العمل", "المنزل")
+# 百度地图通勤卡文案：同高德/腾讯（同一张 map_widget 模板换包名），真机出卡后
+# 以 card_area_texts 校准。先按高德那套通用文案 + 百度品牌词覆盖。
+BAIDU_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "回家",
+                  "百度地图", "Baidu Maps", "Baidu Map", "Navigate",
+                  "الاتجاهات", "موقع", "محطات الشحن", "الذهاب إلى العمل", "المنزل")
 QQMUSIC_KEYWORDS = ("已播歌曲", "最近播放", "我喜欢",
                     "Played songs", "Recently played", "I like",
                     "الأغاني المُشغَّلة", "تشغيل حديث", "المفضلة")
@@ -175,6 +187,30 @@ CARDS: dict[str, dict] = {
         "apk": f"{SHARE}\\Ximalaya_android.apk",
         "alt_apps": (),
     },
+    "tencent_navi": {
+        "app": "com.tencent.map",
+        "label": "导航卡片（腾讯通勤）",
+        "rule_id": "10062",
+        "need_usage_min": 30,
+        "need_headset": False,
+        "window": ((7, 0), (10, 0), (17, 0), (19, 0)),
+        "weekday_only": True,
+        # 腾讯地图 arm64 包已下到共享盘；显式给出路径，装不上时报得更清楚。
+        "apk": f"{SHARE}\\TencentMap_11.8.1.6031_arm64.apk",
+        "alt_apps": (),
+    },
+    "baidu_navi": {
+        "app": "com.baidu.BaiduMap",
+        "label": "导航卡片（百度通勤）",
+        "rule_id": "10059",
+        "need_usage_min": 30,
+        "need_headset": False,
+        "window": ((7, 0), (10, 0), (17, 0), (19, 0)),
+        "weekday_only": True,
+        # 百度地图 arm64 包已下到共享盘（官网直链，包名已核实 com.baidu.BaiduMap）。
+        "apk": f"{SHARE}\\BaiduMap_22.2.20.1_arm64.apk",
+        "alt_apps": (),
+    },
 }
 
 CARD_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -183,6 +219,8 @@ CARD_KEYWORDS: dict[str, tuple[str, ...]] = {
     "video": VIDEO_KEYWORDS,
     "music": MUSIC_KEYWORDS,
     "audiobook": AUDIOBOOK_KEYWORDS,
+    "tencent_navi": TENCENT_KEYWORDS,
+    "baidu_navi": BAIDU_KEYWORDS,
 }
 
 # 规则里两个通用前提。
@@ -585,7 +623,7 @@ def _country_is_cn(dev: Device) -> bool:
 
 
 def ensure_country_cn(dev: Device, r: Runner) -> bool:
-    """让 brain 看到的国家是 CN，否则五张卡全都过不了 ability 29。
+    """让 brain 看到的国家是 CN，否则生活组这几张卡全都过不了 ability 29。
 
     真机的 OOBE 国家读的是 ``persist.tr_oobe.country``（出厂 NG），该属性不可写；
     厂商在 com.example.tpk.client 的「调试功能」页留了 Mock 国家码入口，写进

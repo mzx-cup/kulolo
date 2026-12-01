@@ -39,13 +39,13 @@ r"""火车出行卡片（含「检票口变更」黄色小方块）。
 这个名字去 TPK 里取 ``pages/<pageId>``。实现见
 :func:`card_inject.build_payload` 的 ``page_id`` 参数。
 
-真实短信链路走不通（与航班同一个门槛）
---------------------------------------
-火车这边比航班还彻底 —— 不止一个入口被 fans 属性挡着，四条路径全部有：
+真实短信与接口链路（需国内火车管线）
+----------------------------------
+``mode=real`` 的变更卡由 scenario_train_gate_api 自动查询车次、写短信、修改
+服务端检票口，再调时等待。非 FANS ROM 的四条路径被属性门控：
 ``updateTrainInfo:skip not fans rom.``、``refreshTrainStatus:skip not fans rom.``、
 ``saveTrainData:not fans rom,but 12306 train.``、
-``transferRide:skip later fans trip trainNo=``。所以本模块**只走直投**，
-没有 ``mode=sms`` 那一档。
+``transferRide:skip later fans trip trainNo=``。这些设备只能使用 mock 调试模式。
 
 渲染字段（``index_ticket_gate_change.json`` 的 ``@data/*``）
 ----------------------------------------------------------
@@ -156,6 +156,8 @@ def card_texts(lang: str, change: bool = True) -> dict[str, str]:
 def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         mode: str = "mock",
         change: bool = True,
+        train_no: str = "G796", train_station: str = "上海虹桥",
+        travel_date: str = "", new_gate: str = "",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     """按真实短信或直投触发火车检票口卡。
@@ -166,9 +168,16 @@ def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
     """
     mode = (mode or "mock").strip().lower()
     if mode in ("real", "sms"):
+        if change:
+            import scenario_train_gate_api
+            return scenario_train_gate_api.run(
+                dev=dev, emit=emit, train_no=train_no, train_station=train_station,
+                travel_date=travel_date, new_gate=new_gate, wait_sec=wait_sec,
+                control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         import scenario_train_card
         result = scenario_train_card.run(
             dev=dev, emit=emit, kind="gate", mode="real",
+            train_no=train_no, train_station=train_station, travel_date=travel_date,
             wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         result["mode"] = "real"
         return result

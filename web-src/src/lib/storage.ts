@@ -15,6 +15,8 @@ export const STORAGE_KEYS = {
   favorites: "ui.favorites",
   dockPage: "ui.dockPage",
   dismissObs: "ui.dismissObs",
+  /** 本机运行历史，只保留轻量统计字段；卡片数据页据此生成真实图表 */
+  runHistory: "ui.runHistory.v1",
   /** 新手引导是否已经看过（"1" = 别自动弹了；手动点帮助仍会打开） */
   onboarding: "ui.onboarding",
 } as const;

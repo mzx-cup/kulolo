@@ -3,7 +3,7 @@ import { defineComponent } from "vue";
 import { state } from "@/stores/core";
 import { setDockPage } from "@/actions/dock";
 
-/** 底部 dock：触发 / 消失 是两个页面的切换器（不是动作按钮）。
+/** 底部 dock：触发 / 卡片 是两个页面的切换器（不是动作按钮）。
  *  当前页高亮，下方滑块跟着走，页面切换动画在 App.vue 的 <Transition> 里。 */
 export default defineComponent({
   name: "DockBar",
@@ -30,11 +30,12 @@ export default defineComponent({
       <button class="dock-btn is-dismiss" type="button" role="tab"
         :aria-selected="state.dockPage === 'dismiss'"
         :class="{ on: state.dockPage === 'dismiss' }" @click="go('dismiss')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
-          stroke-linecap="round" aria-hidden="true">
-          <path d="M3 12h18M8 7l-5 5 5 5M16 7l5 5-5 5" />
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="5" width="16" height="14" rx="3" />
+          <path d="M8 14l2.7-3 2.2 2.2L15 11l2 3" />
         </svg>
-        <span>消失</span>
+        <span>卡片</span>
       </button>
       <span class="dock-ink" :class="{ right: state.dockPage === 'dismiss' }" aria-hidden="true" />
     </div>

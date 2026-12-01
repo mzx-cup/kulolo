@@ -1,0 +1,184 @@
+import datetime as dt
+import re
+from contextlib import nullcontext
+import unittest
+from unittest.mock import Mock, patch
+
+import scenario_flight as flight
+import trip_environment
+import sms_mock
+from pathlib import Path
+from types import SimpleNamespace
+from phone_ctl import UiError
+
+
+class TripFrequencyTest(unittest.TestCase):
+    def test_flight_sms_date_survives_installed_firmware_extractor(self):
+        # 从实机 17.00.00.122 的 struct_flight_cn_flight_date_time_route 提取。
+        # 仅将 Java 命名组语法转换为 Python 语法，验证固件而非重复拼接逻辑。
+        pattern = (
+            r"(?:航班)?(?P<flightno>(?:[A-Z]{2,3}\s?\d{2,4}|\d[A-Z]\d{3,4}))"
+            r"(?:\([^)]{0,40}\))?\s*[,，]\s*"
+            r"(?P<departdate>(?:\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日?|"
+            r"\d{1,2}\s*月\s*\d{1,2}\s*日?|\d{4}[-/]\d{1,2}[-/]\d{1,2}|"
+            r"\d{2}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}|\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}))"
+            r"\s+(?P<departtime>\d{1,2}:\d{2}(?::\d{2})?)\s*[,，]\s*"
+            r"(?P<departure>(?=[A-Za-z\u4e00-\u9fa5()（）])[\u4e00-\u9fa5A-Za-z0-9()（）]+?)"
+            r"\s*(?:-|~|→|至|到(?!达))\s*"
+            r"(?P<arrival>(?=[A-Za-z\u4e00-\u9fa5()（）])[\u4e00-\u9fa5A-Za-z0-9()（）]+?)"
+            r"(?=\s*[,，。；;/]|航班|回程|去程|订单|$)"
+        )
+        for month in (1, 10, 11, 12):
+            with self.subTest(month=month):
+                body = flight._sms_body("FM9101", "上海虹桥", "T2", "北京大兴", "",
+                                        dt.datetime(2026, month, 26, 18, 15))
+                match = re.search(pattern, body)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.groupdict(), dict(flightno="FM9101",
+                    departdate=f"2026年{month}月26日", departtime="18:15",
+                    departure="上海虹桥T2", arrival="北京大兴"))
+
+    def test_stale_query_explains_missing_push_without_claiming_quota(self):
+        hint = flight._sms_failure_hint("查询未采纳 Stale(source=QUERY)")
+        self.assertIn("dataUpdateSource=QUERY", hint)
+        self.assertIn("PUSH", hint)
+        self.assertNotIn("频控耗尽", hint)
+        self.assertIn("首次入库", flight._sms_failure_hint("source=PUSH"))
+
+    def test_runner_ignores_old_retry_and_day_shift_and_keeps_clock_on_failure(self):
+        import main
+        session = main.Session("unit-flight")
+        dev = Mock()
+        dev.shell.return_value = "uid=0(root)"
+        session.dev = dev
+        session.prev_run.update(id="flight_reminder", ok=False)
+        module = SimpleNamespace(run=Mock(side_effect=UiError("quota retained")))
+        scenario = dict(main.SCENARIOS_BY_ID["flight_reminder"], module=module)
+        with patch.dict(main.SCENARIOS_BY_ID, {"flight_reminder": scenario}), \
+             patch.object(main, "_session", return_value=session), \
+             patch.object(main, "_peek_session", return_value=session), \
+             patch.object(main, "get_device", return_value=dev), \
+             patch.object(main.freq_control, "advance") as advance, \
+             patch.object(main.freq_control, "apply_clear") as clear, \
+             patch.object(main.fast_clock, "restore_auto_time") as restore, \
+             patch.object(main.fast_clock, "read_auto_time", return_value="0"), \
+             patch.object(main.fast_clock, "read_clock_text", return_value="2026-11-26 12:16:00"), \
+             patch.object(main.scenario_power_outage, "restore_region_after_run"), \
+             patch.object(main, "_restore_locale_after_run"), \
+             patch.object(main.run_history, "record_run"), \
+             patch.object(main.traceback, "print_exc"):
+            main._run_scenario("unit-flight", "flight_reminder",
+                               {"mode": "auto", "trigger_no": "9", "auto_retry": "1", "retry": "1"})
+            module.run.assert_called_once()
+            self.assertEqual(module.run.call_args.kwargs["mode"], "sms")
+            advance.assert_not_called()
+            clear.assert_not_called()
+            restore.assert_not_called()
+        self.assertIn("quota retained", session.run["error"])
+
+    def test_environment_check_does_not_restart_or_init_brain(self):
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = "uid=0(root)"
+        node = Mock()
+        node.attrs = {"checked": "true"}
+        dev.find.return_value = node
+        with patch("scenario_birthday._prepare"), \
+             patch.object(trip_environment.card_inject, "ensure_demo_host"), \
+             patch.object(trip_environment.card_inject, "init_rules") as init, \
+             patch.object(trip_environment.time, "sleep"):
+            trip_environment.ensure_test_environment(dev, runner)
+            init.assert_not_called()
+        commands = "\n".join(str(c.args[0]) for c in dev.shell.call_args_list)
+        for forbidden in ("force-stop", "pm clear", "CLEAR_TRAIN", "INIT"):
+            self.assertNotIn(forbidden, commands)
+
+    def test_skill_failure_is_not_retried_with_builtin(self):
+        dev, runner = Mock(), Mock()
+        dev.serial = "test"
+        dev.shell.side_effect = ["uid=0(root)", "Row: 0 _id=1", "No result found"]
+        process = Mock(returncode=1, stdout=b"", stderr=b"failed")
+        with patch.object(sms_mock, "skill_script", return_value=Path(__file__)), \
+             patch.object(sms_mock.subprocess, "run", return_value=process), \
+             patch.object(sms_mock, "_insert_sms_builtin") as builtin:
+            with self.assertRaises(UiError):
+                sms_mock.insert_sms(dev, runner, sender="95530", body="test", writer="skill")
+            builtin.assert_not_called()
+
+    def test_sms_policy_includes_legacy_auto(self):
+        for sid in ("train_first_show", "train_change", "train_transfer_ride", "train_gate", "train_gate_change", "flight_reminder", "flight_delay", "baggage_carousel"):
+            self.assertTrue(trip_environment.preserves_sms_frequency(sid, {}))
+            self.assertTrue(trip_environment.preserves_sms_frequency(sid, {"mode": "auto"}))
+            self.assertFalse(trip_environment.preserves_sms_frequency(sid, {"mode": "mock"}))
+        self.assertFalse(trip_environment.preserves_sms_frequency("navi_amap_widget", {}))
+
+    def test_fans_pipeline_auto_enables_on_root_only(self):
+        # 已经是 fans=1：一句 setprop 都不该发
+        dev = Mock()
+        dev.shell.return_value = "1"
+        trip_environment.ensure_fans_pipeline(dev, Mock())
+        self.assertEqual([c.args[0] for c in dev.shell.call_args_list], ["getprop persist.sys.fans.support"])
+
+        # 空属性 + root：自动 setprop 并读回为 1
+        dev = Mock()
+        dev.shell.side_effect = ["", "uid=0(root) gid=0(root) context=u:r:su:s0", "", "1"]
+        runner = Mock()
+        self.assertTrue(trip_environment.ensure_fans_pipeline(dev, runner))
+        cmds = [c.args[0] for c in dev.shell.call_args_list]
+        self.assertIn("setprop persist.sys.fans.support 1", cmds)
+        runner.log.assert_called_once()
+
+        # 空属性 + 非 root：保留可解释的报错，且绝不假装成功
+        dev = Mock()
+        dev.shell.side_effect = ["", "uid=2000(shell) gid=2000(shell)"]
+        with self.assertRaisesRegex(UiError, "root"):
+            trip_environment.ensure_fans_pipeline(dev, Mock())
+        self.assertFalse(any("setprop" in c.args[0] for c in dev.shell.call_args_list))
+
+    def test_device_network_checks_connection_not_wifi_switch(self):
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = "Active default network: none"
+        with self.assertRaisesRegex(UiError, "默认网络"):
+            trip_environment.require_device_network(dev, runner)
+        self.assertEqual(dev.shell.call_count, 1)
+        dev.shell.side_effect = ["Active default network: 110", "ping: unknown host test-os-atomic.transsion-os.com"]
+        with self.assertRaisesRegex(UiError, "解析"):
+            trip_environment.require_device_network(dev, runner)
+        dev.shell.side_effect = ["Active default network: 110", "PING nlb.example (8.222.247.159) 56(84) bytes\n100% packet loss"]
+        trip_environment.require_device_network(dev, runner)  # ICMP 被拦不能误报 DNS 失败。
+
+    def test_failed_legacy_auto_never_calls_mock(self):
+        dev = Mock()
+        dev.shell.return_value = "diagnostics"
+        with patch.object(flight, "require_root"), \
+             patch.object(flight, "is_fans_rom", return_value=True), \
+             patch.object(flight, "fans_prop", return_value="1"), \
+             patch.object(flight, "device_date", return_value=dt.date(2026, 11, 26)), \
+             patch.object(flight.card_inject, "device_lang", return_value="zh"), \
+             patch.object(trip_environment, "ensure_test_environment"), \
+             patch.object(trip_environment, "require_device_network"), \
+             patch("flight_state.read_trips", return_value=[]), \
+             patch("scenario_flight_api.prepared_data", return_value=nullcontext(dict(
+                 depart=dt.datetime(2026, 11, 26, 18, 15), row={}, query={"flightNo": "FM9101"}))), \
+             patch.object(flight, "_run_real", return_value={"card_texts": ()}), \
+             patch.object(flight, "_run_mock") as mock:
+            with self.assertRaises(UiError):
+                flight.run(dev, mode="auto", lead_hours=6)
+            mock.assert_not_called()
+
+    def test_cross_day_window_does_not_set_clock_or_write(self):
+        dev, runner = Mock(), Mock()
+        with patch.object(flight, "device_date", return_value=dt.date(2026, 11, 26)), \
+             patch.object(flight, "set_system_datetime") as clock, \
+             patch.object(flight, "insert_sms") as sms:
+            with self.assertRaises(UiError):
+                flight._run_real(dev, runner, lang="zh", target_day=dt.date(2026, 11, 26),
+                                 depart_hour=18, depart_minute=15, lead_hours=24,
+                                 flight_no="FM9101", from_city="上海虹桥", from_terminal="T2",
+                                 to_city="北京大兴", to_terminal="", sender="95530", body=None,
+                                 off_sec=70, wait_sec=60)
+            clock.assert_not_called()
+            sms.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

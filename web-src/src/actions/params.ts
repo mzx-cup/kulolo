@@ -16,9 +16,24 @@ import type { ScenarioParam } from "@/types/api";
  *  提交体不受影响：collectParams 遍历的是完整 params，这两个 key 照样进 body。 */
 export const INLINE_PARAM_KEYS = ["trigger_no", "locale"] as const;
 
-/** 这个参数是否已经被搬到卡片上、不该再出现在浮层里 */
-export function isInlineParam(key: string): boolean {
+/** 这个参数是否已经被搬到卡片上、不该再出现在浮层里。
+ *
+ *  两个来源：① 上面那份固定名单（触发语言 / 第几次触发）；
+ *  ② 参数自己带了 `inline: true` —— 后端按卡片逐个声明，比如省存储卡的
+ *  「存储档位」（那张卡没有有意义的触发次数，档位才是要先选的一项）。
+ *  传参数对象才能看到 ②，传字符串只按名单判。 */
+export function isInlineParam(p: { key: string; inline?: boolean } | string): boolean {
+  const key = typeof p === "string" ? p : p.key;
+  if (typeof p !== "string" && p.inline === true) return true;
   return (INLINE_PARAM_KEYS as readonly string[]).includes(key);
+}
+
+/** 自动查询采用接口字段，只在手填模式展示航线和时刻。 */
+export function isVisibleParam(key: string): boolean {
+  if (!["flight_reminder", "flight_delay"].includes(state.selected?.id ?? "")) return true;
+  const manual = ["depart_hour", "depart_minute", "arrive_hour", "arrive_minute",
+    "from_city", "from_code", "from_terminal", "to_city", "to_code", "to_terminal", "checkin_table"];
+  return !manual.includes(key) || state.params.flight_source === "manual";
 }
 
 /** 场景切换时把参数重置成默认值 */

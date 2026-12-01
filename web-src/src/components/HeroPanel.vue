@@ -2,7 +2,7 @@
 import { computed, defineComponent } from "vue";
 import { state } from "@/stores/core";
 import type { ScenarioParam, ScenarioSpec } from "@/types/api";
-import { collectParams, resetParams, setParam, specValue } from "@/actions/params";
+import { collectParams, resetParams, setParam, specValue, isVisibleParam } from "@/actions/params";
 import { oobeBlockReason, oobeBlockLabel } from "@/actions/oobe";
 import { capsOf } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
@@ -20,7 +20,7 @@ export default defineComponent({
   components: { SelectMenu },
   setup() {
     const sel = computed(() => state.selected);
-    const params = computed<ScenarioParam[]>(() => sel.value?.params ?? []);
+    const params = computed<ScenarioParam[]>(() => (sel.value?.params ?? []).filter(p => isVisibleParam(p.key)));
 
     /** 分组强调色，驱动 .crumb-group 与 .hero 的 --g-tone */
     const groupTone = computed(() => {

@@ -241,8 +241,20 @@ def _pt_rtl(dev: Device, pt: tuple[int, int]) -> tuple[int, int]:
 
 
 # ── 通用小工具 ──────────────────────────────────────────────────────────
-def _dump_retry(dev: Device, tries: int = 8):
-    """uiautomator 偶发空树 / could not get idle state，重试并清残留进程。"""
+def _dump_retry(dev: Device, tries: int = 2):
+    """读控件树，失败就快速放弃（**不要多试**）。
+
+    2026-11-30 实测（LK7k / Android 17，见 README「dump 有毒」）：
+      · 这台机器上 uiautomator 一旦坏掉就是持续坏掉，单次白等 4~6 秒；
+      · 连续 3~4 次 dump 会把 adbd 打崩、整机从 adb 掉线（复现 2 次）。
+    旧实现的默认次数是 8，且 per-try 还 pkill + sleep 0.8 —— 一次识别能
+    刷出十几行 `落盘式 dump 没拿到完整控件树` 并耗掉 100+ 秒，正是用户
+    反馈的「每次运行一直在识别」。
+
+    现在默认只试 2 次；Device.dump() 自己带熔断，失败后再调会立刻抛
+    UiError，这里的循环自然一瞬间走完。调用方必须把 `[]` 当成
+    「这台机器读不到控件树」，立刻走 logcat / 固定坐标的兜底路径。
+    """
     for _ in range(tries):
         try:
             ns = dev.dump()
@@ -254,7 +266,6 @@ def _dump_retry(dev: Device, tries: int = 8):
             dev.shell("pkill -9 -f uiautomator")
         except Exception:
             pass
-        time.sleep(0.8)
     return []
 
 
@@ -387,9 +398,30 @@ def _close_page(dev: Device) -> None:
     time.sleep(0.6)
 
 
+def _zen_mode(dev: Device) -> int | None:
+    """读系统 zen_mode（settings get global zen_mode，约 0.07s）。
+
+    **为什么能用**：见 _open_worship_mode_page 的注释 —— 礼拜模式开关不在
+    settings 库里，toggle 前后全库 diff 只有 global:zen_mode 0→1 一项。
+    也就是说「礼拜模式开 ⇒ zen_mode=1」，反过来 **zen_mode=0 就能反证礼拜模式
+    是关的**，一次 0.07s 的查询顶替「am start + 两次 dump」的十几秒。
+
+    **只用于证否**：zen_mode=1 不能正证（别的勿扰也会是 1），那一侧老老实实读 UI。
+    """
+    try:
+        out = (dev.shell("settings get global zen_mode") or "").strip()
+    except Exception:
+        return None
+    return int(out) if out.lstrip("-").isdigit() else None
+
+
 def _worship_mode_on(dev: Device, r: Runner) -> bool | None:
     """读「礼拜模式」开关状态；读不到返回 None。"""
     r.step("读取「礼拜模式」开关状态（设置 · 礼拜模式）")
+    zen = _zen_mode(dev)
+    if zen == 0:
+        r.ok("礼拜模式已关闭（zen_mode=0 快判，不进设置页）")
+        return False
     switches = _open_prayer_mode_page(dev, r)
     if not switches:
         r.log("读不到礼拜模式开关状态（详情页没找到 6 个以上 switchWidget）")
@@ -486,6 +518,15 @@ def _muslim_clock_on(dev: Device, r: Runner) -> bool | None:
     return state
 
 
+def _muslim_clock_signal_text(out: str) -> bool | None:
+    """从一段 logcat 文本里判总开关状态（纯函数，省一次 logcat）。"""
+    if "MuslimAlarmFragment: alarmTime" in out or "checkMuslimClock:state=1" in out:
+        return True
+    if "MuslimAlarmFragment" in out or "DeskClockApplication" in out:
+        return False
+    return None
+
+
 def _muslim_clock_signal(dev: Device) -> bool | None:
     """从 logcat 判「穆斯林时钟总开关」是开还是关（不进设置页）。
 
@@ -501,11 +542,7 @@ def _muslim_clock_signal(dev: Device) -> bool | None:
         out = dev.shell("logcat -d -b all") or ""
     except Exception:                 # noqa: BLE001
         return None
-    if "MuslimAlarmFragment: alarmTime" in out or "checkMuslimClock:state=1" in out:
-        return True
-    if "MuslimAlarmFragment" in out or "DeskClockApplication" in out:
-        return False
-    return None
+    return _muslim_clock_signal_text(out)
 
 
 def _ensure_muslim_clock_on(dev: Device, r: Runner,
@@ -619,42 +656,56 @@ def _read_clock_home(dev: Device, r: Runner):
 
     返回 (pairs, muslim_on)：pairs 是 {"fajr": (5, 58), ...}，
     muslim_on 是 True / False / None（判不出来）。
+
+    ⚠ 2026-11-30 改：**logcat 是主路径，控件树只是补充**。
+    以前是「dump 4 次 × 3 轮」去凑 5 个时刻，在 LK7k 上一次 dump 就要
+    4~6 秒、还经常读不到，于是日志里刷满「落盘式 dump 没拿到完整控件树」，
+    启动一次时钟要磨 100 秒以上。而 logcat 一次只要 **0.64 秒**，且
+    6 条 alarmTime 与 clockname_1..6 严格同序（晨礼/日出/晌礼/晡礼/昏礼/宵礼），
+    已经能给出全部礼拜时刻 + 总开关状态。所以：
+      1. 启动时钟后先等 alarmTime 行出现（轮询 logcat，最多 ~8s，
+         通常 2~3 秒就有），拿到就**完全不需要 dump**；
+      2. 只有 logcat 一直不出行时才补一次控件树（带礼拜名的时刻表）；
+      3. 两边都拿不到才重启时钟再来一轮（最多 2 轮）。
     """
     r.step("启动时钟主页，读取礼拜时间与穆斯林时钟开关")
     pairs: dict[str, tuple[int, int]] = {}
     signal: bool | None = None
-    for attempt in range(3):
+    for attempt in range(2):
         dev.shell("logcat -c")
         time.sleep(0.4)
         dev.shell(f"am force-stop {DESKCLOCK_PKG}")
-        time.sleep(1.0)
+        time.sleep(0.8)
         dev.shell(f"am start -a android.intent.action.MAIN "
                   f"-c android.intent.category.LAUNCHER -n {DESKCLOCK_PKG}/.DeskClock")
-        time.sleep(4.0)
-        pairs = _clock_pairs_from_nodes(_dump_retry(dev, tries=4))
-        signal = _muslim_clock_signal(dev)
-        if len(pairs) >= 5:
-            break
+        # 等时钟 App 把 6 条 alarmTime 打完（实测 2~3s；关掉总开关时一条都不打，
+        # 所以这里必须同时盯「有没有出现任何穆斯林时钟的日志」来判开关为 False）。
+        out = _wait_clock_logcat(dev, timeout=8.0)
+        signal = _muslim_clock_signal_text(out)
+        pairs = _pairs_from_text(out)
         if signal is False:
             r.log("穆斯林时钟总开关是关的，时钟不会产出礼拜时刻，先交给开关修复")
             break
-        r.log(f"第 {attempt + 1} 次只解析到 {len(pairs)} 个礼拜时刻，重启时钟再试")
+        if len(pairs) >= 5:
+            break
+        # logcat 没给出完整时刻（极少见：语言/ROM 差异），补一次控件树。
+        # 注意 _dump_retry 已经压到 2 次且带熔断，读不到就立刻收，不纠缠。
+        pairs = _clock_pairs_from_nodes(_dump_retry(dev, tries=2))
+        if len(pairs) >= 5:
+            break
+        r.log(f"第 {attempt + 1} 次只拿到 {len(pairs)} 个礼拜时刻，重启时钟再试")
 
     if len(pairs) < 5:
-        # 兜底：控件树 dump 偶尔拿不全（时钟 App 有动画时 uiautomator 取不到
-        # idle，实测同一台设备手动跑能拿到 6 个、批量跑偶尔 0 个）。logcat 的
-        # alarmTime 六行与 clockname_1..6 同序（晨礼/日出/晌礼/晡礼/昏礼/宵礼），
-        # 拿它补齐，避免整轮白跑。
         filled = _pairs_from_logcat(dev)
         if len(filled) > len(pairs):
-            r.log(f"控件树只给了 {len(pairs)} 个，改用 logcat 的 alarmTime 补齐到 "
+            r.log(f"只拿到 {len(pairs)} 个，改用 logcat 的 alarmTime 补齐到 "
                   f"{len(filled)} 个")
             pairs = filled
 
     dev.key(KEY_BACK)
-    time.sleep(0.8)
+    time.sleep(0.6)
     dev.key(KEY_BACK)
-    time.sleep(0.8)
+    time.sleep(0.6)
 
     if pairs:
         r.ok("礼拜时刻：" + " / ".join(
@@ -665,19 +716,32 @@ def _read_clock_home(dev: Device, r: Runner):
 _ALARM_TIME_RE = re.compile(r"MuslimAlarmFragment: alarmTime:\s*(\d{1,2}):(\d{2})")
 
 
-def _pairs_from_logcat(dev: Device) -> dict[str, tuple[int, int]]:
-    """兜底：从 logcat 的 alarmTime 六行推「礼拜名 → 时刻」。
+def _wait_clock_logcat(dev: Device, timeout: float = 8.0) -> str:
+    """轮询 logcat 直到时钟 App 把 6 条 alarmTime 打完（或超时）。
 
-    时钟 App 每次启动都会按 clockname_1..6 的顺序打 6 条
-    "MuslimAlarmFragment: alarmTime: HH:MM"（同日多轮打印会重复，按首次出现去重）。
-    顺序与 PRAYER_SLOTS 一致：晨礼 / 日出 / 晌礼 / 晡礼 / 昏礼 / 宵礼。
+    一次 logcat -d 约 0.64s，比 dump 便宜一个数量级。这里按 0.5s 间隔读，
+    一旦出现 6 条就立刻返回 —— 不用再等固定那 4 秒。
     """
-    try:
-        out = _logcat_all(dev)
-    except Exception:                     # noqa: BLE001
-        return {}
+    deadline = time.time() + timeout
+    out = ""
+    while True:
+        try:
+            out = _logcat_all(dev)
+        except Exception:                 # noqa: BLE001
+            out = ""
+        if len(_ALARM_TIME_RE.findall(out)) >= 6:
+            return out
+        if time.time() >= deadline:
+            return out
+        # 一次 logcat 本身要 0.64s，这里只补 0.3s：实际轮询节奏 ~0.9s，
+        # 比原来的 1.14s 更跟得上「时钟启动 2~3 秒就打完全部行」的节奏。
+        deadline += dev._ctl_sleep(0.3)
+
+
+def _pairs_from_text(out: str) -> dict[str, tuple[int, int]]:
+    """从一段 logcat 文本里按首次出现顺序取 6 个时刻（纯函数）。"""
     seen: list[tuple[int, int]] = []
-    for m in _ALARM_TIME_RE.finditer(out):
+    for m in _ALARM_TIME_RE.finditer(out or ""):
         hm = (int(m.group(1)), int(m.group(2)))
         if hm not in seen:
             seen.append(hm)
@@ -687,6 +751,19 @@ def _pairs_from_logcat(dev: Device) -> dict[str, tuple[int, int]]:
         return {}
     return {key: seen[idx] for idx, (_n, key, _cn, _al) in enumerate(PRAYER_SLOTS)
             if key in PRAYER_KEYS and idx < len(seen)}
+
+
+def _pairs_from_logcat(dev: Device) -> dict[str, tuple[int, int]]:
+    """兜底：从 logcat 的 alarmTime 六行推「礼拜名 → 时刻」。
+
+    时钟 App 每次启动都会按 clockname_1..6 的顺序打 6 条
+    "MuslimAlarmFragment: alarmTime: HH:MM"（同日多轮打印会重复，按首次出现去重）。
+    顺序与 PRAYER_SLOTS 一致：晨礼 / 日出 / 晌礼 / 晡礼 / 昏礼 / 宵礼。
+    """
+    try:
+        return _pairs_from_text(_logcat_all(dev))
+    except Exception:                     # noqa: BLE001
+        return {}
 
 
 def _slot_target(pair: tuple[int, int], lead_min: int) -> tuple[int, int, int]:
@@ -827,42 +904,47 @@ def _logcat_hits(dev: Device) -> tuple[int, int]:
     return show, exposed
 
 
-def _find_card_texts(dev: Device) -> list[str]:
-    """控件树里找卡片文案。"""
-    texts: list[str] = []
-    for n in _dump_retry(dev):
-        for v in ((n.text or "").strip(), (n.desc or "").strip()):
-            if not v:
-                continue
-            if any(k in v for k in CARD_KEYWORDS):
-                texts.append(v)
-    return texts
+def _wait_card_logcat(dev: Device, timeout: float) -> tuple[int, int]:
+    """亮屏后轮询 logcat：一出现 show/exposed 就立刻返回，最多等 timeout 秒。
+
+    2026-11-30 改：原来这里是一句 `time.sleep(wait_sec)` 死等 10 秒，等完才
+    查一次 logcat。实测卡片多数在亮屏解锁后 2~4 秒就派发完了，死等等于每次
+    白扔 6~8 秒；而 `logcat -d -b all` 只要 0.64 秒，轮询成本远低于固定等待。
+    返回最后一次读到的 (show, exposed)，超时没出现就返回 (0, 0)。
+    """
+    deadline = time.time() + max(0.0, float(timeout))
+    show = exposed = 0
+    while True:
+        show, exposed = _logcat_hits(dev)
+        if show > 0 or exposed > 0:
+            return show, exposed
+        remain = deadline - time.time()
+        if remain <= 0:
+            return show, exposed
+        # 暂停（_ctl_gate）堵住的秒数要加回 deadline，否则一暂停就把等待预算吃光。
+        # 一次 logcat 0.64s，这里只补 0.3s，实际轮询节奏 ~0.9s —— 卡片多在解锁后
+        # 2~4 秒派发，够用；再细也没意义，logcat 自身就有半秒成本。
+        deadline += dev._ctl_sleep(min(0.3, remain))
 
 
-def _swipe_widget(dev: Device, r: Runner, keywords=CARD_KEYWORDS,
-                  max_swipes: int = 8) -> list[str]:
-    """智慧建议轮播是竖滑翻卡：向下拖（手指从下往上）看下一张。"""
-    cx = (WIDGET_BOX[0] + WIDGET_BOX[2]) // 2
-    y_top, y_bot = WIDGET_BOX[1] + 120, WIDGET_BOX[3] - 120
-    for i in range(max_swipes):
-        r.check()
-        hit = _find_card_texts(dev)
-        if hit:
-            r.log(f"第 {i} 屏命中卡片文案：{hit}")
-            return hit
-        dev.swipe(cx, y_bot, cx, y_top, 300)
-        time.sleep(1.8)
-    return []
-
-
-def _locate_card(dev: Device, r: Runner) -> "card_probe.CardHit | None":
+def _locate_card(dev: Device, r: Runner, fast: bool = True,
+                 flips: int = 2) -> "card_probe.CardHit | None":
     """在智慧建议轮播里认出这张卡，返回 CardHit（带 box，供抠图入库）。
 
     用 card_probe 的通用翻牌器而不是自己再写一套：它已经处理了
     「不在桌面先按 HOME」「灵动岛挡住先收起」「竖滑翻轮播」这些细节，
     并且返回的 `box` 正好是 main.py `_confirm_fn` 抠图要用的字段。
+
+    2026-11-30：默认走 `find_card_fast`（~2.5s，只看当前屏 + 往后 3 张）。
+    旧实现走 `find_card_anywhere`（6.7~10.5s，回首页 3.1s + 翻满轮播），
+    而调用点前面刚解锁亮屏完、`ensure_home_before_confirm`
+    也刚回过首页 —— 再回一次首页纯属重复劳动。认不到就走 logcat 兜底，
+    不值得为一张截图多花 10 秒。
     """
     try:
+        if fast:
+            return card_probe.find_card_fast(dev, CARD_KEYWORDS, log=r.log,
+                                             flips=flips)
         return card_probe.find_card_anywhere(dev, CARD_KEYWORDS, log=r.log)
     except UiError as exc:            # 翻不到不算失败，交给 logcat 兜底
         r.log(f"控件树里没翻到卡片：{exc}")
@@ -914,15 +996,30 @@ def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
     time.sleep(1.2)
     _unlock_with_retries(dev, r, 3)
     dev.stayon(True)
-    time.sleep(wait_sec)
 
-    # 桌面已经停了 wait_sec，卡片若已派发这里就能直接翻到；
-    # 若还在渲染，logcat 的 show/exposed 会兜底判命中。
-    show, exposed = _logcat_hits(dev)
-    texts = _swipe_widget(dev, r)
-    hit = bool(texts) or show > 0 or exposed > 0
-    if not texts and hit:
-        r.log(f"控件树没文字，但 logcat 显示已派发（show={show} exposed={exposed}）")
+    # 亮屏解锁后**轮询** logcat，而不是死等 wait_sec：实测卡片多数在解锁后
+    # 2~4 秒就派发了，原来固定 `sleep(wait_sec)`=10 秒等于每次白等 6~8 秒。
+    show, exposed = _wait_card_logcat(dev, wait_sec)
+    log_hit = show > 0 or exposed > 0
+
+    # 顺手认一眼卡片（拿到 CardHit 就直接当 pre_hit 交给 main.py 入库，
+    # 省掉确认环节最长 90 秒的重扫）。分两档，别一上来就翻轮播：
+    #   ① 零翻页：只看当前屏，1 次 dump（~2.4s）。没翻手机、没划轮播。
+    #   ② 只有 logcat 说已派发、但当前屏没看到时才翻 2 张（+~4s）——
+    #      这时卡片确实在生成，值得多花；否则（真的没出卡）立刻收，
+    #      不把 3 次顺延重试各拖慢 6 秒。
+    hit_obj = None
+    if getattr(dev, "_dump_fail_until", 0.0) <= time.time():
+        hit_obj = _locate_card(dev, r, flips=0)
+        if hit_obj is None and log_hit:
+            time.sleep(0.8)
+            hit_obj = _locate_card(dev, r, flips=2)
+
+    texts = [hit_obj.text] if hit_obj is not None else []
+    hit = log_hit or hit_obj is not None
+    if hit_obj is None and log_hit:
+        r.log(f"logcat 显示已派发（show={show} exposed={exposed}），"
+              "但控件树里还没翻到卡片，仍按已触发处理")
     blocked = None
     fired = False
     if not hit:
@@ -940,6 +1037,7 @@ def _trigger_once(dev: Device, r: Runner, hour: int, minute: int,
     return {"hour": hour, "minute": minute, "date": target_date.isoformat(),
             "shift": day_shift,
             "texts": texts, "show": show, "exposed": exposed, "hit": hit,
+            "card": hit_obj,          # CardHit 或 None：给 run() 塞 pre_hit 用
             "blocked_ability": blocked, "event_fired": fired}
 
 
@@ -1003,16 +1101,24 @@ def _ensure_tacs_ready(dev: Device, r: Runner) -> bool:
     ids_before = _tacs_service_ids(dev)
     r.step(f"重建 TACS 侧本卡注册（意图定义={'有' if before else '缺'}，"
            f"TPK 服务 {'有' if '18808' in ids_before else '缺失/未知'}）")
+    # 两项都在就别重建了：pm clear + 等服务拉起是这里最大的一笔固定开销
+    # （3s 静置 + 至少一轮查询），而重建本身是幂等的 —— 只有"缺"的时候
+    # 才有必要付这笔钱。查不到 TPK（logcat 被 -c 清过）就按缺失处理，
+    # 走原来的重建路径，行为不变。
+    if before and "18808" in ids_before:
+        r.log("TACS 侧意图定义与 TPK 服务 18808 都在，跳过重建")
+        return True
     dev.shell(f"pm clear {TACS_PKG}")
     time.sleep(3.0)
     ok = False
-    # 任意 content query 都会把 provider 进程拉起来（拉起即走启动重建）
+    # 任意 content query 都会把 provider 进程拉起来（拉起即走启动重建）。
+    # 2026-11-30：先查再睡（原来先睡 2s 再查），命中就少等 2 秒；间隔也从
+    # 2.0 收到 1.2 —— 重建实测在 provider 拉起后 1 秒内就完成。
     for _ in range(15):
-        dev.shell(f'content query --uri "{DEF_CHECK_URI}{INTENT}"')
-        time.sleep(2.0)
         if _definition_present(dev):
             ok = True
             break
+        time.sleep(1.2)
     ids_after = _tacs_service_ids(dev)
     has_tpk = "18808" in ids_after
     r.log(f"TACS 重建完成：意图定义={'有' if ok else '仍缺'}，"
@@ -1204,7 +1310,9 @@ def run(dev: Device | None = None, emit=None, *,
         # 基准日期只取一次：后面多候选顺延都基于它算，避免读回被改过的日期
         # 导致偏移累加（0→8→38 会变成 +46 天）。
         base_date = device_date(dev)
-        disconnect_network(dev, r)
+        # settle 从 5 秒压到 2 秒：断网本来就有 ping 复核兜底，恢复网络
+        # 后面也没有任何步骤依赖它（收口只回桌面截图），白等 5+5 秒没意义。
+        disconnect_network(dev, r, settle=2.0)
         try:
             result["tacs_ready"] = _ensure_tacs_ready(dev, r)
             checks: list[dict] = []
@@ -1234,15 +1342,19 @@ def run(dev: Device | None = None, emit=None, *,
             result["trigger_date"] = check.get("date")
             result["blocked_ability"] = check.get("blocked_ability")
         finally:
-            restore_network(dev, r)
+            restore_network(dev, r, settle=2.0)
 
         # 收口：回桌面首页再判定（和智能路况一样，避免停在别的分页）
         ensure_home_before_confirm(dev, r)
 
         r.step("确认「开启礼拜模式」卡片")
         hit_ok = bool(check["hit"])
-        found = None
-        if hit_ok:
+        found = check.get("card")      # _trigger_once 里已经认到的就直接复用
+        if hit_ok and found is not None:
+            r.pre_hit = found
+            r.log(f"已认出卡片：{found.where} / 「{found.text}」"
+                  f"（关键词 {found.keyword}，box={found.box}）")
+        elif hit_ok:
             # 场景自己先认到卡 → 放进 pre_hit，main.py 的 _confirm_fn 看到
             # 就直接抠图入库，不再回桌面重扫最长 90 秒（会把轮播划走）。
             found = _locate_card(dev, r)

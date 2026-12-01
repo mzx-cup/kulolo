@@ -51,6 +51,11 @@ const ROOT_REQUIRED_IDS = new Set([
   "power_outage_restore",
 ]);
 
+function tripRequiresRoot(id: string): boolean {
+  return id.startsWith("train_") || id.startsWith("flight_")
+    || ["airport_security", "baggage_carousel", "transfer_ride"].includes(id);
+}
+
 /** 这张卡当前选中的「触发方式」是不是「只走真实链路」（需要 root 才会被拦）。
  *
  *  取值优先级：参数浮层里正在编辑的值（state.params）> 注册表里的默认值。
@@ -109,6 +114,9 @@ export function oobeBlockReason(
   const modelInfo = caps ? caps.modelInfo : state.modelInfo;
   const root = caps ? caps.root : state.root;
   const fans = caps ? caps.fans : state.fans;
+  if (tripRequiresRoot(sc.id) && root?.is_root === false) {
+    return "设备未 root：火车、航班及其附属卡片需要 root 手机，请连接已开启 adb root 的测试设备。";
+  }
 
   // ── 开启礼拜模式：必须 OOBE 国家=孟加拉 ──────────────────────
   if (BD_REQUIRED_IDS.has(sc.id)) {
@@ -175,6 +183,7 @@ export function oobeBlockLabel(
 ): string {
   const why = oobeBlockReason(sc, caps);
   if (!why) return "";
+  if (tripRequiresRoot(sc!.id)) return "需要 root 手机";
   if (NON_NOTE_REQUIRED_IDS.has(sc!.id)) return "NOTE 系列不支持";
   if (ROOT_REQUIRED_IDS.has(sc!.id)) return "只走真实链路需要 root";
   if (BD_REQUIRED_IDS.has(sc!.id)) return "需要孟加拉国家";

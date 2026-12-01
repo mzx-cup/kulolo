@@ -57,6 +57,9 @@ _backup_*/
 web-src/node_modules/
 web-src/.vite/
 web-src/dist/
+# 构建时把 TMP/TEMP 指到这里，绕开 %TEMP% 被拒导致的 esbuild 清理失败
+web-src/.vitetmp/
+web-src/.tmp-build/
 *.tsbuildinfo
 
 # OS/editor noise

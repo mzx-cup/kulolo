@@ -32,6 +32,18 @@ export interface StepItem {
 
 export type RunStateKind = "idle" | "doing" | "ok" | "fail";
 
+export interface RunHistoryItem {
+  key: string;
+  scenarioId: string;
+  title: string;
+  group: string;
+  method: string;
+  ok: boolean;
+  ts: number;
+  durationSec: number;
+  serial: string;
+}
+
 /** 整个界面共享的唯一一份状态。
  *
  *  为什么不用 Pinia：这份状态只有一个消费者树（App 一个根），
@@ -194,11 +206,13 @@ export const state = reactive({
   cardFailReason: "",
   cardFailText: "",
 
-  /* ── 底部 dock：页面切换 + 消失检测记录 ─────────────────────── */
-  /** 当前页面："trigger"=卡片触发工作台 / "dismiss"=卡片消失检测台 */
+  /* ── 底部 dock：触发工作台 / 卡片数据页 ────────────────────── */
+  /** 内部值沿用 dismiss 以兼容已经落盘的页面偏好 */
   dockPage: "trigger" as "trigger" | "dismiss",
   /** 消失检测台的观察记录：行 id → "gone"=卡片消失 / "stay"=卡片仍在 */
   dismissObs: {} as Record<string, "gone" | "stay" | "">,
+  /** 后端本地文件中的运行历史，打开卡片页时刷新 */
+  runHistory: [] as RunHistoryItem[],
 
   /* ── 新手引导 ─────────────────────────────────────────────── */
   /** 引导是否打开。首次进站自动打开一次；之后只能从顶栏「?」按钮手动打开 */

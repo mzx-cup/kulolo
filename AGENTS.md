@@ -30,7 +30,7 @@ python main.py --port 9000 --no-open
 | `card_probe.py` | 卡片自动识别：滑智慧建议轮播 + 比对控件树关键词 |
 | `card_gallery.py` / `card_thumbs.py` | 卡片库落盘 / 缩略图 WebP 派生 |
 | `runtime_paths.py` | 只读资源 vs 可写状态的路径分离 |
-| `scenario_*.py` | 29 个场景模块，每个暴露 `run(dev, emit, **kwargs)` |
+| `scenario_*.py` | 37 个场景模块，每个暴露 `run(dev, emit, **kwargs)` |
 | `scenario_aviation_common.py` | 航空/火车三张附属卡的公共骨架（`run_generic` / `reset_tpk_registry`） |
 | `web-src/src/` | 前端源码：`actions/`（按职责拆分）、`components/`、`stores/core.ts`（唯一响应式状态）、`styles/`（35 个 partial） |
 | `tools/` | 正经工具脚本：`dump_ui.py` / `grep_log.py` / `dex_grep.py` / `collect_*.py` / `make_card_art.py` |

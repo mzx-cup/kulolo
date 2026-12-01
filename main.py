@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 import adbutils
 import card_gallery
+import run_history
 import card_probe
 import card_thumbs
 import fast_clock
@@ -54,6 +55,8 @@ import scenario_power_restore
 import scenario_power_saving
 import scenario_satellite
 import scenario_smart_traffic
+import scenario_storage_saving
+import scenario_abnormal_weather
 import scenario_summary_report
 import scenario_personal_knowledge
 import scenario_worship_mode
@@ -171,7 +174,7 @@ METHOD_PARAM = {"key": "method", "type": "select", "label": "触发方式",
 LOCALE_PARAM = {"key": "locale", "type": "select", "label": "触发语言",
                 "value": locale_kit.DEFAULT_LOCALE, "options": LOCALE_OPTIONS}
 
-# 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）：五张卡走同一条触发链路
+# 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）：七张卡走同一条触发链路
 # （AppSuggestEvent → atomicbrain 规则引擎 → 桌面智慧建议小部件），
 # 差异全在 scenario_life_card.CARDS 里，这里只负责把它们暴露给前端。
 _WAIT_PARAM = {"key": "wait_sec", "type": "number", "label": "实时检查",
@@ -284,8 +287,9 @@ def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
 
     火车卡不走 AppSuggestEvent 规则，而是「写 12306 短信 → 感知器解析入库 →
     派发 TimeTickEvent 驱动 checkTrain」这条独立链路，所以不能用 _life_card。
-    supported=False 的（接驳 / 退票）在非 FANS ROM 上跑不通，模块里会直接抛
-    带原因的 UiError；这里通过 unsupported_note 让前端提前标出来。
+    国内管线开关（persist.sys.fans.support）现在由 trip_environment.ensure_fans_pipeline()
+    在 root 机上自动补写，所以不再按 ROM 版本预判能不能跑；supported=False
+    只是历史分支，当前没有调用点。
     """
     item = {
         "id": cid,
@@ -303,9 +307,10 @@ def _train_card(*, cid: str, title: str, tag: str, desc: str, kind: str,
     }
     if not supported:
         item["unsupported_note"] = (
-            "这台设备不是 FANS ROM（persist.sys.fans.support 为空），"
-            "接驳卡与退票/停运都走 TrainChinaUtils 那条国内管线，"
-            "被 EventManager.shouldRunChinaTrainPipeline() 整条拦掉。"
+            "这台设备打不开国内管线（persist.sys.fans.support 既不是 1，"
+            "adb 也不是 root，补不上）。接驳卡与退票/停运都走 "
+            "TrainChinaUtils 那条国内管线，会被 "
+            "EventManager.shouldRunChinaTrainPipeline() 整条拦掉。"
         )
     return item
 
@@ -706,44 +711,49 @@ SCENARIOS = [
         "id": "flight_reminder",
         "title": "航班值机提醒",
         "tag": "flight · boarding · sms",
-        "desc": "让桌面智慧建议出现「FM9101 → 办理值机」那张航班卡。"
-                "默认 auto：先按真实短信链路跑 —— 把时间调到起飞前 24 小时的前"
-                "一分钟 → 用 sms-mock 技能写一条航班短信 → 息屏跨过那个整点 → "
-                "亮屏上滑解锁，解锁后盯 12 秒；没出卡就自动走主路兜底：把一条 "
-                "MockIntentEvent 直投给宿主的 MOCK 入口（atomicbrain 的 DebugService，"
-                "新固件自动改走 DemoHost 的 RuleMockService），TACS 按 "
-                "serviceId=65376 从 APK 预置目录加载 TPK 渲染成卡。"
-                "注意真实链路在非 FANS 版 ROM 上**必然不出卡** —— "
-                "rule/engine/flight/FlightManager.isEnabled() 的第一道门槛就是 "
-                "persist.sys.fans.support == 1，不满足时它直接 return、"
-                "一行日志都不打；这种机器上场景会说明原因后直接走直投。"
-                "选 mock 则跳过短信与息屏，直接投卡（几秒出卡，调试用）。",
+        "desc": "查询真实航班或手填行程，自动准备测试 PUSH、写短信并调时出卡，结束后恢复服务端数据。保留原频控。",
         "module": scenario_flight,
         "group": "出行&快递服务",
         "icon": "plane",
         "retryable": False,
         "card_keywords": scenario_flight.CARD_KEYWORDS,
         "params": [
+            {"key": "flight_source", "type": "select", "label": "航班信息", "value": "query",
+             "options": [{"v": "query", "t": "自动查询真实航班"}, {"v": "manual", "t": "手动填写测试行程"}]},
+            {"key": "flight_no", "type": "text", "label": "航班号（留空自动选择）", "value": ""},
             {"key": "mode", "type": "select", "label": "触发方式", "value": "sms",
              "options": [{"v": "sms", "t": "真实短信（推荐，不回退直投）"},
-                         {"v": "auto", "t": "自动（短信失败才直投）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
-            {"key": "lead_hours", "type": "number", "label": "起飞前",
-             "value": 24, "min": 1, "max": 72, "unit": "小时"},
+            {"key": "lead_hours", "type": "select", "label": "提醒节点", "value": "6",
+             "options": [{"v": "6", "t": "起飞前6小时"}, {"v": "24", "t": "起飞前24小时（填写次日起飞日期）"}]},
+            {"key": "sms_writer", "type": "select", "label": "短信写入", "value": "auto",
+             "options": [{"v": "auto", "t": "优先 sms-mock skill"},
+                         {"v": "skill", "t": "只用 sms-mock skill"},
+                         {"v": "builtin", "t": "SmsMock 内置同源写入"}]},
+            {"key": "travel_date", "type": "text", "label": "起飞日期（留空手机当天）", "value": ""},
             {"key": "off_sec", "type": "number", "label": "息屏",
              "value": 70, "min": 10, "max": 300, "unit": "秒"},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+             "value": 120, "min": 60, "max": 180, "unit": "秒"},
             {"key": "depart_hour", "type": "number", "label": "起飞时",
              "value": 18, "min": 0, "max": 23, "unit": "点"},
+            {"key": "depart_minute", "type": "number", "label": "起飞分（手填）", "value": 15, "min": 0, "max": 59},
+            {"key": "arrive_hour", "type": "number", "label": "到达时（手填）", "value": 20, "min": 0, "max": 23},
+            {"key": "arrive_minute", "type": "number", "label": "到达分（手填）", "value": 30, "min": 0, "max": 59},
+            {"key": "from_city", "type": "text", "label": "出发机场（手填）", "value": "上海虹桥"},
+            {"key": "from_code", "type": "text", "label": "出发三字码（手填）", "value": "SHA"},
+            {"key": "from_terminal", "type": "text", "label": "出发航站楼（手填）", "value": "T2"},
+            {"key": "to_city", "type": "text", "label": "到达机场（手填）", "value": "北京大兴"},
+            {"key": "to_code", "type": "text", "label": "到达三字码（手填）", "value": "PKX"},
+            {"key": "to_terminal", "type": "text", "label": "到达航站楼（手填）", "value": ""},
+            {"key": "checkin_table", "type": "text", "label": "值机柜台（手填）", "value": "C03-D07"},
         ],
-        "hidden": {"flight_no": scenario_flight.DEFAULT_FLIGHT_NO,
-                   "sender": scenario_flight.DEFAULT_SENDER},
+        "hidden": {"sender": scenario_flight.DEFAULT_SENDER},
         "specs": [
             {"k": "短信", "v": "起飞前 24h / 6h 前 1 分钟"},
             {"k": "息屏", "v": "跨过那个整点后解锁"},
-            {"k": "主路", "v": "MockIntentEvent 直投 65376"},
-            {"k": "限制", "v": "真实链路需 FANS ROM"},
+            {"k": "频控", "v": "保留原状态，无直投兜底"},
+            {"k": "限制", "v": "真实链路需 root（自动开国内感知管线）"},
         ],
     },
     {
@@ -819,28 +829,27 @@ SCENARIOS = [
     },
     {
         "id": "baggage_carousel",
-        "title": "航班行李转盘（仅直投）",
+        "title": "航班行李转盘",
         "tag": "baggage · carousel · flight",
-        "desc": "让桌面智慧建议出现「FM9101 / 12 / 行李转盘 / 18:15 20:30 / "
-                "SHA PKX」那张卡。走 mock 直投：TACS 按 serviceId=22568 加载 TPK "
-                "渲染成卡，渲染字段是 tvFlightNo / tvBaggageNo / tvBaggageLabel / "
-                "tvFromCode / tvToCode / tvDepartsTime / tvArrivesTime。"
-                "这张卡在 atomicbrain 的 81 个预置规则 json 里**没有对应规则**，"
-                "真实链路只能靠云端 regular 配置，所以本场景只走直投。"
-                "采图时中文第 1 屏、英文第 7 屏、阿语第 7 屏露出。",
+        "desc": "查询航班并写入短信，准备测试到达状态，调到到达后由原生规则出卡。结束后恢复服务端数据，保留设备频控。",
         "module": scenario_baggage_carousel,
         "group": "出行&快递服务",
         "icon": "suitcase",
         "retryable": False,
         "card_keywords": scenario_baggage_carousel.CARD_KEYWORDS,
         "params": [
+            {"key": "flight_no", "type": "text", "label": "航班号", "value": "FM9103"},
+            {"key": "travel_date", "type": "text", "label": "起飞日期（留空手机当天）", "value": ""},
+            {"key": "sms_writer", "type": "select", "label": "短信写入", "value": "auto",
+             "options": [{"v": "auto", "t": "优先 sms-mock skill"}, {"v": "skill", "t": "只用 sms-mock skill"},
+                         {"v": "builtin", "t": "SmsMock 同源写入"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+             "value": 120, "min": 60, "max": 180, "unit": "秒"},
         ],
         "specs": [
-            {"k": "规则", "v": "无预置规则（只走直投）"},
-            {"k": "主路", "v": "MockIntentEvent 直投 22568"},
-            {"k": "语言", "v": "中 / 英 / 阿"},
+            {"k": "触发", "v": "短信感知 + 到达后"},
+            {"k": "数据", "v": "已到达 + 非空转盘号"},
+            {"k": "频控", "v": "保留原状态"},
         ],
     },
     {
@@ -887,7 +896,7 @@ SCENARIOS = [
         cid="navi_amap_widget",
         title="导航卡片（高德通勤）",
         tag="life · navigation · amap",
-        desc="桌面智慧建议里的高德通勤卡：查地点 / 回家 / 去公司。"
+        desc="桌面智慧建议里的高德通勤卡：查路线 / 回家 / 去公司。"
                 "触发条件是四条同时满足 —— 高德已装、工作日、07:00~10:00 或 "
                 "17:00~19:00、高德前台累计满 30 分钟（最近 7 天）。"
                 "自动把系统时间调到时间窗内，再发 AppSuggestEvent"
@@ -907,6 +916,54 @@ SCENARIOS = [
             {"k": "时机", "v": "工作日 07-10 或 17-19"},
             {"k": "门槛", "v": "前台满 30 分钟"},
             {"k": "规则", "v": "10057 / map_widget"},
+        ],
+    ),
+    _life_card(
+        cid="navi_tencent_widget",
+        title="导航卡片（腾讯通勤）",
+        tag="life · navigation · tencent",
+        desc="桌面智慧建议里的腾讯地图通勤卡：回家 / 设置家 / 去公司 / 设置公司。\n"
+                "触发条件与高德通勤卡一致 —— 腾讯地图已装、工作日、\n"
+                "07:00~10:00 或 17:00~19:00、腾讯地图前台累计满 30 分钟（最近 7 天）。\n"
+                "自动把系统时间调到时间窗内，再发 AppSuggestEvent\n"
+                "（app_list=com.tencent.map）；前台时长不够时保持腾讯地图前台攒够。",
+        icon="navigation",
+        card="tencent_navi",
+        keywords=scenario_life_card.TENCENT_KEYWORDS,
+        params=[
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 7, "m": 30},
+            _WAIT_PARAM,
+            _ACCUM_PARAM,
+        ],
+        specs=[
+            {"k": "应用", "v": "腾讯地图"},
+            {"k": "时机", "v": "工作日 07-10 或 17-19"},
+            {"k": "门槛", "v": "前台满 30 分钟"},
+            {"k": "规则", "v": "10062 / map_widget"},
+        ],
+    ),
+    _life_card(
+        cid="navi_baidu_widget",
+        title="导航卡片（百度通勤）",
+        tag="life · navigation · baidu",
+        desc="桌面智慧建议里的百度地图通勤卡：现在打车（预计 N 分钟接驾）/ 回家 / 去公司。\n"
+                "触发条件与高德/腾讯通勤卡一致 —— 百度地图已装、工作日、\n"
+                "07:00~10:00 或 17:00~19:00、百度地图前台累计满 30 分钟（最近 7 天）。\n"
+                "自动把系统时间调到时间窗内，再发 AppSuggestEvent\n"
+                "（app_list=com.baidu.BaiduMap）；前台时长不够时保持百度地图前台攒够。",
+        icon="navigation",
+        card="baidu_navi",
+        keywords=scenario_life_card.BAIDU_KEYWORDS,
+        params=[
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 7, "m": 30},
+            _WAIT_PARAM,
+            _ACCUM_PARAM,
+        ],
+        specs=[
+            {"k": "应用", "v": "百度地图"},
+            {"k": "时机", "v": "工作日 07-10 或 17-19"},
+            {"k": "门槛", "v": "前台满 30 分钟"},
+            {"k": "规则", "v": "10059 / map_widget"},
         ],
     ),
     _life_card(
@@ -1018,7 +1075,7 @@ SCENARIOS = [
             {"k": "车次", "v": "G12 上海虹桥→北京南"},
             {"k": "发车", "v": "每天 10:00"},
             {"k": "出卡时机", "v": "发车前 3 小时"},
-            {"k": "发件人", "v": "12306（FANS ROM）"},
+            {"k": "发件人", "v": "12306（已自动开 fans）"},
         ],
     ),
     _train_card(
@@ -1057,8 +1114,8 @@ SCENARIOS = [
                 "「火车将发车」这句文案本来就写在 TPK 的 i18n 里（train_arrived），"
                 "只是把 tvTitle 换成它。走 mock 直投：TACS 按 serviceId=40503 加载 TPK "
                 "渲染成卡，渲染字段是 tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel。"
-                "火车真实链路在 FANS ROM 上可走短信解析与 TimeTick；非 FANS ROM "
-                "才会被 updateTrainInfo / refreshTrainStatus / saveTrainData 的门槛挡住。"
+                "火车真实链路依赖国内管线（persist.sys.fans.support=1），"
+                "root 机上由本程序自动 setprop 打开，不需要出厂 FANS 版。"
                 "直投不受设备规则门槛影响 —— "
                 "TransferRideIntent 里没有 IS_FANS_ROM 引用。"
                 "真机实测第 0 屏就露出，卡片本体 (611,213)-(1153,801)。"
@@ -1085,7 +1142,7 @@ SCENARIOS = [
             {"k": "文案", "v": "TPK train_arrived"},
             {"k": "选页", "v": "按滴滴 / 支付宝装没装自动挑"},
             {"k": "App", "from": "trigger_app"},
-            {"k": "限制", "v": "真实链路需 FANS ROM"},
+            {"k": "限制", "v": "真实链路需 root（自动开国内管线）"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
@@ -1093,15 +1150,8 @@ SCENARIOS = [
         "id": "train_gate_change",
         "title": "火车检票口变更",
         "tag": "train · ticket gate · change · 变更",
-        "desc": "火车检票口变更卡：桌面智慧建议出现「D7923 / 09:30 重庆西 / "
-                "B15 [变更] / 检票口」—— 检票口号码右边多一个橙黄小方块写着「变更」。"
-                "它不是新卡，是 TPK 49171（trainreminder_China）的**另一个 page**："
-                "index_ticket_gate_change.json 里 delayVisibility=visible、"
-                "delay_bg_color=#33FF5F0F、delay_22_image=@tpk/assets/images/change.png。"
-                "真实路径先由 12306 短信入库并生成常态检票口卡；只有设备收到真实的"
-                "检票口更新状态时才会切换到变更页。直投时则在载荷顶层发 cardData.pageId，"
-                "这就是 TrainChinaCardPublisher.sendGateTrainIntent(Z) 在 bool 为 true 时"
-                "干的事。非 FANS ROM 会被火车规则入口门控，但 FANS ROM 可选择真实短信路径。",
+        "desc": "自动查询车次、写入短信、调用测试接口修改检票口，再调至发车前91分钟等待变更卡。"
+                "需要国内火车管线与测试环境；日期留空使用实际当天，无需安装 Postman。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1109,13 +1159,17 @@ SCENARIOS = [
         "card_keywords": scenario_train_gate.CARD_KEYWORDS,
         "params": [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
-             "options": [{"v": "real", "t": "真实短信链路（推荐）"},
+             "options": [{"v": "real", "t": "接口自动触发（推荐）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
+            {"key": "train_no", "type": "text", "label": "车次", "value": "G796"},
+            {"key": "train_station", "type": "text", "label": "出发站", "value": "上海虹桥"},
+            {"key": "travel_date", "type": "text", "label": "出发日期（留空当天）", "value": ""},
+            {"key": "new_gate", "type": "text", "label": "新检票口（留空自动）", "value": ""},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+             "value": 60, "min": 60, "max": 180, "unit": "秒"},
         ],
         "specs": [
-            {"k": "主路", "v": "直投 49171 + pageId 切页"},
+            {"k": "主路", "v": "短信 + 测试接口"},
             {"k": "页", "v": "index_ticket_gate_change.json"},
             {"k": "黄标", "v": "tvGateChangeChip（#33FF5F0F）"},
             {"k": "语言", "v": "中 / 英 / 阿"},
@@ -1132,8 +1186,8 @@ SCENARIOS = [
                 "（visible+橙底 vs gone+透明）。真实链路里，"
                 "TrainChinaCardPublisher.sendGateTrainIntent(Z) 的 Z=false 就走这一页："
                 "12306 短信解析出车次/检票口之后第一次出卡是常态，"
-                "只有检票口真的变了才会补一张「变更」。非 FANS ROM 会被火车规则入口门控，"
-                "FANS ROM 可选择真实短信路径。",
+                "只有检票口真的变了才会补一张「变更」。国内管线由本程序在 root 机上"
+                "自动打开（persist.sys.fans.support=1），不要求出厂 FANS 版。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1665,6 +1719,35 @@ SCENARIOS = [
         ],
     },
     {
+        "id": "abnormal_weather",
+        "title": "异常天气卡片",
+        "tag": "weather · abnormal · local-mock",
+        "desc": "使用测试天气 App（版本 .035，已把接口指向本机反代）的定位城市 72 小时预报。"
+                "所选天气由本机反代写入预报的前两个小时，再刷新天气、通知规则引擎并识别桌面卡片。"
+                "需先运行 python tools/local_weather_mock.py --port 8899 --tls 并 adb reverse tcp:8899 tcp:8899。",
+        "module": scenario_abnormal_weather,
+        "group": "路况天气",
+        "icon": "road",
+        "card_keywords": ("未来 1 小时内预计有",),
+        "params": [
+            {"key": "weather_code", "type": "select", "label": "异常天气",
+             "value": 17, "options": [
+                 {"v": code, "t": f"{name}（{code}）"}
+                 for code, name in scenario_abnormal_weather.WEATHER_TYPES.items()
+             ]},
+            {"key": "longitude", "type": "text", "label": "Mock 经度", "value": "106.673"},
+            {"key": "latitude", "type": "text", "label": "Mock 纬度", "value": "29.677"},
+            {"key": "wait_sec", "type": "number", "label": "等卡片", "value": 60,
+             "min": 5, "max": 300, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "规则", "v": "10008 · 异常天气"},
+            {"k": "天气", "v": "18 种天气代码 × 白天/夜空两套皮肤"},
+            {"k": "前置", "v": "测试天气 App（.035 补丁版）· 本机反代 8899"},
+            {"k": "素材", "v": "36 张真机卡片 · web-src/public/cards/abnormal_weather_<code>_{day,night}_zh.png"},
+        ],
+    },
+    {
         "id": "festival_xinnian",
         "title": "节日祝福卡片 · 新年",
         "tag": "festival · New Year",
@@ -1963,6 +2046,54 @@ SCENARIOS = [
             {"k": "可靠性", "v": "每次都派发 · 滑轮播找白卡"},
         ],
     },
+    {
+        "id": "storage_saving",
+        "title": "视频/图片省存储卡片",
+        "tag": "phonemaster · storage · low storage · img compress",
+        "desc": "PhoneMaster 低存储建议卡（intent transsion.intent.aitips.AITIPS_STORAGE，"
+                "serviceId 00211，卡名 Aitips_Storage）。三组条件按可用空间分档："
+                "A 剩余>50%、B 剩余 20%~50%、C 剩余<20%。场景会先堆够可压缩的图片素材"
+                "（设备端 cp 复制 + MediaStore 入库，只落在自建目录），再用 /data/local/tmp 的"
+                "1G 填充块把剩余空间调到目标档位，然后「改时间到 10 点后 → 进 Phone Master → "
+                "回桌面 → 灭屏等低存储扫描 → 解锁回桌面」，launcher 从 TACS 拉到卡片，"
+                "卡面标题为「图片压缩」。视频压缩卡 PhoneMaster 产品侧不下发，且需真实可解码"
+                "视频（本机造不出），所以实际走图片压缩分支。",
+        "module": scenario_storage_saving,
+        "group": "存储清理",
+        "icon": "battery",
+        "retryable": False,
+        "card_keywords": (
+            "图片压缩", "视频压缩",
+            "Compress Images", "Video Compression",
+            "ضغط الصور", "ضغط الفيديو",
+        ),
+        "params": [
+            # inline=True：这一项贴在卡片上的运行按钮上方，像「第几次触发」那样
+            # 一眼能改（这张卡没有有意义的触发次数，档位才是要先选的那一项）。
+            {"key": "band", "type": "select", "label": "存储档位", "value": "C",
+             "inline": True,
+             "options": [
+                 {"v": "A", "t": "A · 剩余 >50%"},
+                 {"v": "B", "t": "B · 剩余 20%~50%"},
+                 {"v": "C", "t": "C · 剩余 <20%"},
+             ]},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 10, "m": 30},
+            {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
+             "value": 90, "min": 20, "max": 240, "unit": "秒"},
+            {"key": "scan_sec", "type": "number", "label": "等扫描超时",
+             "value": 300, "min": 30, "max": 600, "unit": "秒"},
+            {"key": "reset_freq", "type": "number", "label": "重置频控",
+             "value": 1, "min": 0, "max": 1, "unit": "（1=pm clear PhoneMaster）"},
+        ],
+        "specs": [
+            {"k": "触发", "v": "可用<20% / 20%~50% / >50% 三档"},
+            {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
+            {"k": "卡面", "v": "图片压缩（视频卡产品侧下发不出）"},
+            {"k": "闸门", "v": "图片总量<总容量10% · 3/7 天频控"},
+            {"k": "档位", "from": "band"},
+            {"k": "息屏", "from": "scan_sec", "suffix": "s"},
+        ],
+    },
 ]
 
 
@@ -1977,6 +2108,10 @@ def _wire_freq_params() -> None:
 
     参数顺序也统一：插在 params 最前面 —— 用户最先要回答的就是「测第几次」，
     排在「找卡超时」这类细项前面更符合点开的顺序。
+
+    例外：有的卡「测第几次」没有意义（频控在 App 自己的 sp 里、场景每次都会清掉），
+    它们会在注入之后把 trigger_no 从参数表里摘掉，改由卡面上的 inline 参数顶上来，
+    见下面 storage_saving 那一段。摘掉的只是展示，_allowed_params 仍放行这两个键。
     """
     for sce in SCENARIOS:
         sid = str(sce.get("id") or "")
@@ -2036,6 +2171,62 @@ if _visha_params is not None:
                 {"v": "2", "t": "下一天"},
                 {"v": "0", "t": "自动（满 2 次后切下一天）"},
             ])
+# 火车短信入口统一使用 SmsMock 的 UTF-8 脚本写入方式。
+for _train_sce in SCENARIOS:
+    if not _train_sce["id"].startswith("train_"):
+        continue
+    _train_params = _train_sce["params"]
+    _train_keys = {p["key"] for p in _train_params}
+    for _train_param in (
+        {"key": "train_no", "type": "text", "label": "原车次" if _train_sce["id"] == "train_change" else "车次", "value": "G12"},
+        {"key": "train_station", "type": "text", "label": "出发站", "value": "上海虹桥"},
+        {"key": "travel_date", "type": "text", "label": "出发日期（留空当天）", "value": ""},
+    ):
+        if _train_param["key"] not in _train_keys:
+            _train_params.append(_train_param)
+    for _train_param in _train_params:
+        if _train_param["key"] == "mode":
+            for _option in _train_param["options"]:
+                if _option["v"] == "real":
+                    _option["t"] = "短信模拟写入（推荐）"
+        if _train_param["key"] == "wait_sec":
+            _train_param.update(value=120, min=60)
+    if _train_sce["id"] == "train_change":
+        _train_params.append({"key": "changed_train_no", "type": "text", "label": "改签车次", "value": "G14"})
+        _train_sce["desc"] = "先写入原车次购票短信并确认出卡，再写入另一车次的改签短信；保留两趟行程，在原车次发车后一分钟检查改签卡。"
+        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "改签", "v": "新增第二趟行程"}, {"k": "设备", "v": "root + 测试环境"}]
+    elif _train_sce["id"] == "train_first_show":
+        _train_sce["desc"] = "查询车次后，按 SmsMock 方法写入12306购票短信，调到发车前3小时，通过手机感知规则触发出行卡。"
+        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前3小时"}, {"k": "设备", "v": "root + 测试环境"}]
+    elif _train_sce["id"] == "train_transfer_ride":
+        _train_sce["desc"] = ("按 SmsMock 方法写入购票短信并确认出行卡，再调到发车前90分钟触发接驳卡。"
+                              "接驳卡还要过一道 App 门：滴滴/支付宝都没装时 "
+                              "TrainChinaUtils 打 transferRide:skip no didi/alipay 直接返回，"
+                              "所以真实链路会在两个都没装时自动装滴滴（76MB 单 APK）。")
+        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前90分钟"},
+                               {"k": "App", "v": "没装滴滴就自动装（支付宝 388MB 不做默认）"},
+                               {"k": "设备", "v": "root + 测试环境"}]
+_flight_form = next(s for s in SCENARIOS if s["id"] == "flight_reminder")
+_delay_form = next(s for s in SCENARIOS if s["id"] == "flight_delay")
+_delay_form.update(title="航班延误提醒", desc="查询真实航班或手填行程，准备测试延误 PUSH，写短信后由原生规则出卡；结束恢复服务端，保留频控。",
+    params=[dict(p) for p in _flight_form["params"] if p["key"] != "mode"] + [
+        {"key": "delay_minutes", "type": "number", "label": "延误分钟", "value": 60, "min": 1, "max": 360}],
+    hidden={"mode": "sms", "variant": "delay", "sender": scenario_flight.DEFAULT_SENDER},
+    specs=[{"k": "触发", "v": "短信 + 延误 PUSH"}, {"k": "频控", "v": "保留原状态"}, {"k": "数据", "v": "验证后恢复服务端"}])
+for _sms_sce in SCENARIOS:
+    if _sms_sce["id"].startswith("train_") or _sms_sce["id"] in ("flight_reminder", "flight_delay", "baggage_carousel"):
+        _sms_sce["params"] = [p for p in _sms_sce["params"]
+                              if p["key"] not in ("trigger_no", "auto_retry", "day_offset")]
+# 省存储卡的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 /
+# noClickCount>=3 时 2 天），和「第几次触发」的那套设备日期顺延完全无关 ——
+# 场景默认 pm clear PhoneMaster 已经把频控整体复位了。所以「第几次触发」从参数里
+# 摘掉，让「存储档位」（inline=True）成为卡片上方那一行、也是唯一要先选的一项。
+# 「没出卡时」（auto_retry）留着：这张卡本来就慢且偶尔被同屏的天气卡挤掉，
+# 要不要自动重试值得让人自己决定。只摘前端展示：_allowed_params 照样放行
+# trigger_no，老前端/脚本显式传它也不会报错。
+for _ss_sce in SCENARIOS:
+    if _ss_sce["id"] == "storage_saving":
+        _ss_sce["params"] = [p for p in _ss_sce["params"] if p["key"] != "trigger_no"]
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
 
 # 已确认存在的常见位置；找不到就在 SEARCH_ROOTS 下按 scrcpy*/scrcpy.exe 扫一层。
@@ -2682,6 +2873,10 @@ def _device_fans(dev) -> dict:
     的判据就是 `persist.sys.fans.support == "1"`。非 FANS ROM 上这条线整条不执行，
     卡片永远出不来 —— 与其跑一半才发现，不如开跑前就检测、前端把按钮置灰并写明原因。
 
+    注意：真实链路入口已经改成「root 机自动 setprop 补齐」（trip_environment.
+    ensure_fans_pipeline），这里读到的仍然是**跑之前的原始状态**，只用于给前端
+    展示，不再作为能不能跑的唯一判据。
+
     判据：`getprop persist.sys.fans.support` 为 `"1"`。这正是
     FeedbackUtils.IS_FANS_ROM 读的同一个属性，与运行时行为一致。
 
@@ -2816,7 +3011,7 @@ def _scenarios_json() -> list[dict]:
         # 频控元信息：前端据此说明「这张卡多久能再触发一次」，并在失败弹窗里
         # 说清「已经自动顺延了多久」。freq 为 None 的卡没有自动重试。
         _freq = freq_control.freq_of(s["id"])
-        if _freq is not None:
+        if _freq is not None and not (s["id"].startswith("train_") or s["id"] in ("flight_reminder", "flight_delay", "baggage_carousel")):
             item["freq"] = {"unit": _freq[0], "step": _freq[1],
                             "max": _freq[2],
                             "label": freq_control.unit_label(_freq[0], _freq[1])}
@@ -2984,7 +3179,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
     # 状态，智慧建议小部件整个消失 —— 之后每一轮都只能读到空小部件，重试必然
     # 失败（实测月度卡：第 1 轮没命中后清了一次缓存，后面 9 轮全是「小部件里
     # 没有卡片文案」，白等 90 秒）。这类场景改成「只轮询、不清缓存」。
-    no_cache_clear = bool(sce.get("no_cache_clear"))
+    no_cache_clear = bool(sce.get("no_cache_clear")) or bool(getattr(r, "preserve_frequency", False))
     FESTIVAL_QUIET_SEC = 7 * 60        # 亮屏后先安静等这么久，不许清数据
     QUIET_POLL_SEC = 60                # 安静期每隔多久看一眼（只看不清）
     # 节日卡只跑一个安静期：7 分钟没出就判「这张没出」，清完数据交给
@@ -3503,10 +3698,17 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     _wd_timer.daemon = True
     _wd_timer.start()
 
+    _preserve_trip = False
     try:
         if sce is None:
             raise ValueError(f"未知场景 {scenario_id!r}")
         kwargs = dict(params)
+        if scenario_id == "flight_delay":
+            kwargs["mode"] = "sms"
+        import trip_environment
+        _preserve_trip = trip_environment.preserves_sms_frequency(scenario_id, kwargs)
+        if _preserve_trip and scenario_id == "flight_reminder":
+            kwargs["mode"] = "sms"  # 旧前端残留 auto 也不能回退直投。
         # retry 是「重新触发」开关，只在这里消费，不往下传给场景 run()。
         # 表单给过来的是字符串，bool("0") 是 True，必须按字面值判。
         is_retry = str(kwargs.pop("retry", "") or "").strip().lower() in (
@@ -3555,6 +3757,9 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             trigger_no = 1
             auto_retry = True
         freq = freq_control.freq_of(scenario_id)
+        if _preserve_trip:
+            trigger_no, auto_retry, freq = 1, False, None
+            emit({"t": "log", "no": 0, "msg": "短信频控验证：保留缓存与展示状态，不自动重试、换日或回退直投"})
         # freq 为 None 的卡片（节日卡）没有可顺延的周期：既不支持「第 N 次」，
         # 也不自动重试 —— 它们的日期是联网拉来的节日窗口，推走就彻底不匹配了。
         max_attempts = 1 if (freq is None or not auto_retry) else max(1, int(freq[2]))
@@ -3569,6 +3774,10 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # 把「暂停/结束」闸门挂到设备句柄上：长等待/动作前实时响应，
         # 而不是等步骤边界才生效（用户点了暂停但手机还在动的那种假死感）。
         dev.control = ctrl
+        import trip_environment
+        if trip_environment.requires_test_environment(scenario_id):
+            from sms_mock import require_root
+            require_root(dev)
         if want_locale:
             _label = locale_kit.label_for_locale(want_locale)
             _norm = locale_kit.normalize_locale(want_locale)
@@ -3609,13 +3818,12 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         with _lock:
             prev_failed = (sess.prev_run["id"] == scenario_id
                            and not sess.prev_run["ok"])
-        no_cache_clear = bool(sce.get("no_cache_clear"))
+        no_cache_clear = bool(sce.get("no_cache_clear")) or _preserve_trip
         if is_retry or prev_failed:
             why = "点了重新触发" if is_retry else "上次没触发成功"
             if no_cache_clear:
                 emit({"t": "log", "no": 0,
-                      "msg": f"重新触发（{why}）：总结类卡片不清缓存，直接重跑"
-                             f"（清 launcher 会让智慧建议小部件消失）"})
+                      "msg": f"重新触发（{why}）：保留缓存与频控状态，直接执行，不重启桌面"})
             else:
                 # 这一支在「上次没触发成功」时会自动触发。以前它清 atomiccore，
                 # 后来退成清 launcher3 —— 两种都会把智慧建议小部件打坏（前者
@@ -3716,6 +3924,11 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
                 sess.confirm_state.update(ok=None, reason="", reason_text="")
             try:
+                import trip_environment
+                # 火车/航班短信模块自行检查环境，避免入口重复操作。
+                if trip_environment.requires_test_environment(scenario_id) and not _preserve_trip:
+                    trip_environment.ensure_test_environment(
+                        dev, scenario_birthday.Runner(dev, emit=emit, control=ctrl))
                 result = sce["module"].run(dev, emit=emit, **kwargs)
             except UiError as exc:
                 # Visha 的识别失败本身是“没有出卡”而不是场景崩溃；转成
@@ -3802,6 +4015,11 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # 只在「没有新运行顶上」时摘：看门狗杀掉旧线程后用户马上又点运行，
         # 旧线程的 finally 不能把新一轮的闸门也清了。
         s = _peek_session(serial)
+        if s is not None:
+            try:
+                run_history.record_run(serial, s.snapshot(), SCENARIOS)
+            except Exception:
+                traceback.print_exc()
         if s is not None and s.dev is not None and not s.run["running"]:
             s.dev.control = None
             # 停电三张卡的真实链路会把设备时区改成 Africa/Nairobi、OOBE 国家改成
@@ -3823,7 +4041,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             # 恢复的话联网 NITZ 几秒内拉回真实时间，卡当场就过期 / 错位了。
             # 没出卡、场景抛异常、被停止时照常恢复 —— 把时钟白停在假日期上
             # 只会让后面按真实日期算窗口的卡（航班/火车/节日）静默落空。
-            _keep = _keep_time_after_run(result, _run_ok)
+            _keep = _preserve_trip or _keep_time_after_run(result, _run_ok)
             if _keep:
                 # 只有「这张卡确实把 auto_time 关掉、把时钟拨到触发时刻」才谈得上
                 # 保留；大多数卡（路况、快递、闹钟提示…）压根不碰系统时间，
@@ -3834,7 +4052,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                     _pinned = False
                 if _pinned:
                     emit({"t": "log", "no": 0,
-                          "msg": "出卡成功，先不恢复系统时间："
+                          "msg": ("短信频控验证，保留当前系统时间：" if _preserve_trip else "出卡成功，先不恢复系统时间：") +
                                  f"设备时间仍停在 {fast_clock.read_clock_text(s.dev) or '触发时刻'}，"
                                  "看完卡再点设备面板的「恢复自动校时」（不点也会一直停在这里）"})
             else:
@@ -3870,6 +4088,14 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # Windows 的 SO_REUSEADDR 允许两个实例同时监听同一地址，前端可能打到旧代码。
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            import socket
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         """浏览器关标签页时的 ConnectionAborted/BrokenPipe 不是错误，别刷屏。"""
@@ -3960,6 +4186,8 @@ class Handler(BaseHTTPRequestHandler):
                                "scenario": _cur, "running": _running_serials()})
         if path == "/api/scenarios":
             return self._json({"scenarios": _scenarios_json()})
+        if path == "/api/run-history":
+            return self._json({"records": run_history.list_records()})
         if path == "/api/events":
             return self._events_after(q.get("after", ["0"])[0], serial)
         if path == "/api/screenshot":
@@ -4249,6 +4477,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route_post(self):
         path = urlparse(self.path).path
+        if path == "/api/run-history":
+            try:
+                rows = run_history.merge(self._body().get("records"))
+            except ValueError as exc:
+                return self._json({"error": str(exc)}, 400)
+            return self._json({"records": rows})
         if path == "/api/scenario/pause":
             return self._ctrl_action("pause")
         if path == "/api/scenario/resume":

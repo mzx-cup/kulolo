@@ -763,6 +763,20 @@ def _month_box(dev: Device, view: list[Node]) -> Node | None:
             or dev.find_opt(nodes=view, rid="vp_week"))
 
 
+def _calendar_detail(view: list[Node]) -> bool:
+    """详情页必须没有月/周网格和月份标题；更多按钮并非详情页独有。"""
+    ids = {n.short_id for n in view}
+    if not any(n.pkg == CALENDAR_PKG or n.rid.startswith(CALENDAR_PKG + ":") for n in view):
+        return False
+    if ids.intersection(("dateTitle", "vp_month", "vp_week", "fab_new_layout")):
+        return False
+    # 月视图也有 btn_more，不能仅据此返回；保留真正详情页的旧版标识。
+    if "btn_more" in ids and "qv_title" not in ids:
+        return True
+    return any(n.short_id == "toolbar_title" and (n.text or "").strip().lower()
+               in ("event info", "事件详情", "日程详情", "معلومات الحدث") for n in view)
+
+
 def _rtl(dev: Device) -> bool:
     """当前设备界面是不是从右往左（阿拉伯语等）。
 
@@ -847,6 +861,8 @@ def _ensure_calendar_month(dev: Device, r: Runner, target: date,
     moved = 0
     guard = 0
     no_title = 0
+    returned_from_detail = 0
+    relaunched = False
     # 网格月视图一次滑动 = 一个月；周条视图一次滑动 = 一周（约 4~5 周才跨一个月）。
     # 先用当前控件树判断是不是网格，决定「最多滑几次」的预算。
     first = nodes if nodes is not None else dev.dump()
@@ -866,16 +882,11 @@ def _ensure_calendar_month(dev: Device, r: Runner, target: date,
             return view
         # 事件详情页没有 dateTitle，一直「关弹窗」是空转，按返回键退出。
         # 两种布局：普通事件带 btn_more，重要日详情只有 toolbar_title='Event Info'。
-        if dev.find_opt(nodes=view, rid="btn_more") is not None and \
-                dev.find_opt(nodes=view, rid="qv_title") is None:
-            r.log("停在事件详情页，按返回键回到日历")
-            dev.key(KEY_BACK)
-            time.sleep(0.7)
-            continue
-        det = [n for n in view
-               if n.rid.endswith("toolbar_title") and (n.text or "").lower() == "event info"]
-        if det:
-            r.log("停在重要日详情页，按返回键回到日历")
+        if _calendar_detail(view):
+            returned_from_detail += 1
+            if returned_from_detail > 2:
+                raise UiError("日历仍停在详情页，停止连续返回，避免退出应用")
+            r.log("已确认是事件详情页，按返回键回到日历")
             dev.key(KEY_BACK)
             time.sleep(0.7)
             continue
@@ -883,6 +894,13 @@ def _ensure_calendar_month(dev: Device, r: Runner, target: date,
         title = dev.find_opt(nodes=view, rid=title_rid)
         shown = (title.text or "").strip() if title else ""
         if not shown:
+            focus = dev.focus() or ""
+            if "calendar" not in focus:
+                if relaunched or not launch_calendar(dev):
+                    raise UiError(f"当前已离开日历，停止查找月份标题：{focus}")
+                relaunched = True
+                r.log("当前窗口不在日历，重新打开日历；不在桌面连续按返回键")
+                continue
             # 独立计数：以前这个分支只 continue 不涨 moved，会把 guard 预算吃光
             # 然后空转上百次（周条设备预算 140+20），失败信息还只说「滑了 0 次」。
             no_title += 1
@@ -1217,7 +1235,8 @@ def _select_calendar_day(dev: Device, r: Runner, target: date, note: str,
     dev.shell(f"am force-stop {CALENDAR_PKG}")
     time.sleep(0.3)
     # 显式组件启动日历月视图，跳过 AI 课程表入口，也不走会被「Open With」截胡的 VIEW
-    launch_calendar(dev)
+    if not launch_calendar(dev):
+        raise UiError("未能打开日历，停止选日期，避免在桌面继续操作")
     _focus_or_close_shade(dev, "calendar")
     r.log(f"启动后当前窗口：{dev.focus()}")
     nodes = None
@@ -1227,8 +1246,15 @@ def _select_calendar_day(dev: Device, r: Runner, target: date, note: str,
             break
         except UiError:
             # 可能残留在事件详情页或别的子页，按返回键回到日历
-            r.log(f"没看到日历标题（第 {attempt + 1} 次），当前窗口 {dev.focus()}，按返回键")
-            dev.key(KEY_BACK)
+            view = dev.dump()
+            if _calendar_detail(view) or on_timetable(view):
+                r.log(f"日历停在子页（第 {attempt + 1} 次），按返回键回到日历")
+                dev.key(KEY_BACK)
+            elif "calendar" not in (dev.focus() or ""):
+                if not launch_calendar(dev):
+                    raise UiError("日历窗口已离开，重新打开失败")
+            else:
+                r.log(f"等待日历标题渲染（第 {attempt + 1} 次），不盲按返回键")
             time.sleep(0.7)
     nodes = _dismiss_popups(dev, r, nodes)
     nodes = _ensure_calendar_month(dev, r, target, nodes)

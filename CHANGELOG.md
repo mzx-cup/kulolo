@@ -1,5 +1,136 @@
 # 更新日志
 
+## 2026-12-01
+
+### 出行线（火车 / 航班 / 接驳 / 行李转盘）改走真实链路，默认不再直投
+- 新增 `trip_environment.py`：统一判定“要不要测试环境”（`train_*` / `flight_*` /
+  `airport_security` / `baggage_carousel` / `transfer_ride`），在 root 机上自动
+  `setprop persist.sys.fans.support=1`，不再要求出厂 FANS ROM；同时校验设备默认网络与
+  测试域名解析——电脑能查不代表手机能查，Wi-Fi 亮着但没连时 `TrainChinaUtils` 会立刻
+  `fetchTrainStatus:onError`。
+- 新增 `sms_mock.py`：复现 SmsMock.exe 内嵌的 `send-sms.ps1`（UTF-8 无 BOM 临时脚本
+  推到手机，按设备时间 `content insert` 写 `content://sms/inbox`，带
+  `date_sent/read/seen/type/restricted=0`）。只删本轮临时脚本，不清用户短信收件箱；
+  要求 adb 已 root，未 root 直接给可读报错，不静默降级。
+- 新增 `scenario_train_sms.py`：火车首次展示 / 改签 / 接驳 / 常态检票口统一入口，
+  `POST /api/train/status` 查真实车次，按 fans 选发件人（12306 / 10690300）。
+- 新增 `scenario_train_gate_api.py`、`scenario_flight_api.py`、`flight_state.py`：
+  检票口变更与航班值机 / 延误 / 行李转盘改由测试接口准备 PUSH 与计划态，`finally` 里
+  原样恢复服务端字段并回读；航班行程只从 MMKV 有效区读最后一条 `flight_trips`
+  （`decode_trips` 解 varint，不把过期尾部当当前状态）。
+- `scenario_flight.py` 重写（357 行）：`mode` 只保留 `sms` / `mock`，旧 `auto` 一律按
+  `sms` 执行；参数换成航班号、航线、值机柜台、出发 / 到达时刻、出发日期，
+  `lead_hours` 仅 6 / 24；延误卡改按**预计**起飞时间跨节点。
+- `scenario_baggage_carousel.py` 从“仅直投”改成短信链路：到达前 1 分钟写短信等
+  `source=PUSH`，再把服务端改成“到达”并回读，调到到达后 6 分钟等原生转盘卡。
+- `transfer_apps.py` 新增 `ensure_real()`：真实链路上两个打车 App 都没装时自动装
+  滴滴（76MB 单 APK，比 388MB 的支付宝 XAPK 快一个量级）。
+- `main.py` 从火车 / 航班相关场景的参数表里统一摘掉 `trigger_no` / `auto_retry` /
+  `day_offset`：这些卡由系统时间与短信新鲜期决定触发点，不再“顺延几天测第几次”。
+
+### 频控保护：火车 / 航班短信运行不动系统时间与缓存
+- `main.py` 新增 `_preserve_trip`：`preserves_sms_frequency()` 为真的运行强制
+  `trigger_no=1`、`auto_retry=False`、不给频控顺延，并叠加 `no_cache_clear`；
+  失败时保留原状态直接报错，**不回退直投、不清缓存、不刷新桌面、不换航班 / 车次**。
+- 前端 `actions/oobe.ts` 新增 `tripRequiresRoot()`：设备 `is_root=false` 时这些场景
+  直接置灰并提示“需要 root 手机”，不再等运行到一半才失败。
+
+### 异常天气卡片：18 种天气代码 × 白天 / 夜空两套卡面（新场景）
+- 新增 `scenario_abnormal_weather.py` 与 `main.py` 场景 `abnormal_weather`（分组
+  `路况天气`）：读测试天气 App（.035 补丁版，接口已指向本机反代）的 72 小时预报，
+  把所选天气码写进预报的前两个小时，再刷新天气、通知规则引擎、等桌面卡片
+  （规则 10008，关键词“未来 1 小时内预计有”）。
+- 前置：`python tools/local_weather_mock.py --port 8899 --tls` 加
+  `adb reverse tcp:8899 tcp:8899`；配套 `tools/patch_weather_apk.py`（改 dex 常量，
+  替换地址必须等长 40 字节且以 `/` 结尾）、`tools/make_mock_cert.py`、
+  `tools/collect_abnormal_weather.py`。
+- 卡面 36 张（18 码 × 白天 / 夜空），前端图库按 `group` 分段；日夜皮肤靠调系统时间
+  切换，`tools/collect_apifox_weather.py` 抓 18 种云图素材。实测 5/5 成功、单次约 25 秒。
+
+### 卡片数据页：运行记录落盘后端 + 六组统计图
+- 新增 `run_history.py`：`state_path("run_history.json")` 原子写 + 线程锁合并，最多留
+  800 条；后端新增 `GET/POST /api/run-history`，场景结束时在 `finally` 里
+  `record_run(serial, snapshot, SCENARIOS)` 落盘，切台或断线都不丢记录。
+- `DismissPage.vue` 改名 `CardInsightsPage`（DockBar 文字“消失”→“卡片”），引入
+  ECharts（`echarts ^6.1.0`，按需 Bar / Line / Pie + CanvasRenderer）：7 / 30 天、
+  分类 / 触发方式 / 结果 / 搜索筛选，成功率与活跃天数、使用趋势（次数 / 成功率）、
+  卡片表现 TOP8、触发方式环形图、平均耗时、失败排名、24 小时活跃度、最近记录导出与
+  分批查看更多；趋势时间轴支持缩放、日期输入与快捷范围，拖动期间延后重绘。
+- 新增 `actions/analytics.ts`：旧 localStorage 记录一次性迁移到后端（成功才删本地），
+  运行中每 5 秒节流重拉。
+
+### 前端：玻璃材质统一、四套主题换色、指针倾斜节流
+- 新增 `_glass-finish.scss` 并由 `main.scss` 引入：统一 `--radius-xl`（30px）一族的圆角，
+  以及 `--glass-edge` / `--glass-rim` / `--glass-inner` / `--glass-surface`（`color-mix` 58%）
+  / `--glass-overlay`（86%）一套玻璃材质，浅色主题单独覆盖。
+- `_tokens.scss` 把 rose / mint / violet / midnight 四个主题的 `--jade` 系改成互不撞色
+  的配色（`#7fe0c4` 薄荷绿 / `#b6a8ff` 紫 / `#a8f0b8` 浅绿）。
+- `App.vue`：指针 hover 改 `requestAnimationFrame` 节流，`prefers-reduced-motion` 下
+  关掉倾斜与涟漪，拖拽 / 回弹期间不倾斜，涟漪加 900ms 兜底移除（`.dock-btn` /
+  `.stage-icbtn` 也纳入）。
+- `_dismiss.scss` 从 570 行重写为 187 行的卡片数据页样式；`SelectMenu.vue` 用 canvas
+  量最长选项宽度，修“B · 剩余 20%~50%”被折行；`CardZoom.vue` 支持按 `group` 分段。
+
+### 稳定性：dump 熔断、礼拜模式改 logcat、Windows 端口独占
+- `phone_ctl.py`：`uiautomator dump` 连续失败 2 次进入 25 秒熔断（再调直接抛可读的
+  “控件树读取已熔断”），单次改单轮 + 2.5 秒轮询、总预算 6 秒——LK7k 上连续 3~4 次
+  dump 会把 adbd 打崩、整机从 adb 掉线，旧实现一次识别能耗掉 100 秒以上。
+- `scenario_worship_mode.py`：礼拜时刻识别主路径从控件树改成 logcat
+  （`MuslimAlarmFragment: alarmTime`，一次 0.64 秒，对一次 dump 的 4~6 秒），另用
+  `settings get global zen_mode == 0` 快速反证礼拜模式已关闭；最多 2 轮。
+- `scenario_birthday.py`：新增 `_calendar_detail()` 判详情页（`btn_more` 且无
+  `qv_title`，或标题含“事件详情”等三语），焦点离开日历时重新拉起日历而不是盲按返回，
+  修“从日程详情返回后日期越选越乱”。
+- `main.py`：Windows 上 `Server.allow_reuse_address = False` 并在 `server_bind` 设
+  `SO_EXCLUSIVEADDRUSE`，避免两个实例同时监听同一端口。
+
+### 其它
+- `scenario_life_card.py`：一键导航卡从 5 张扩到 7 张，新增腾讯地图（10062）与百度地图
+  （10059），与高德同一时间窗（工作日 07:00-10:00 / 17:00-19:00、前台满 30 分钟），
+  关键词含品牌词与阿语；新增卡面 `one_tap_navigation_{tencent,baidu}_zh.png`。
+- `scenario_train_gate.py` / `scenario_train_transfer.py` / `scenario_train_card.py`
+  补 `train_no` / `train_station` / `travel_date` 等参数并透传；`train_change_zh`、
+  `train_first_show_zh` 两张卡面重新导出，`web/` 构建产物同步轮换。
+- `.gitignore` 增加 `web-src/.vitetmp/`、`web-src/.tmp-build/`（把 TMP / TEMP 指到
+  仓库内，绕开 `%TEMP%` 被拒导致 esbuild 清理失败）。
+- 新增 7 个单测：`tools/test_flight_api.py`、`test_flight_state.py`、`test_run_history.py`、
+  `test_sms_mock.py`、`test_train_gate_api.py`、`test_trip_frequency.py`、
+  `test_calendar_navigation.py`（`python -m unittest` 直接跑）；`AGENTS.md` 场景数 29 → 37。
+- 文档：`README.md` 新增“异常天气卡片”“视频/图片省存储卡片”两章、检票口变更的接口
+  自动流程、dump 熔断与 logcat 优先的实测记录；新增
+  `docs/abnormal-weather-adb-audit.md` 与三张卡面接触表。
+
+### 视频/图片省存储卡片：PhoneMaster 低存储「图片压缩」卡（新场景）
+- 新增 `scenario_storage_saving.py`：PhoneMaster 自己发的卡（`serviceId=00211`、
+  `intentId=transsion.intent.aitips.AITIPS_STORAGE`、卡名 `Aitips_Storage`），走**真实链路**，
+  不直投。链路是「灭屏 → `ClientTaskService run task=ur.i` → `GlobalScanManager` 跑
+  `IMAGE_COMPRESS` → 结果写 sp → 解锁回桌面由 launcher 从 TACS 拉卡」。
+  实测发卡发生在解锁后 9 秒 ~ 2 分钟，和「锁屏满 2 分钟」没有必然关系。
+- 三档按**可用占比**（`n6.b()/n6.g()`，分母把 /data 总量向上取整到 2 的幂 GB，
+  本机 99.4G → 128G）分 A >50% / B 20%~50% / C <20%，三档实测均出卡。
+- 素材：PC 端 PIL 现造 **N 张互不相同**的 19MB 随机噪声 JPEG → 推到 `/data/local/tmp/ss_src/`
+  → 设备端逐张 `cp` 到自建目录 `/sdcard/DCIM/Camera/StorageSaving/` → `content call ... scan_volume` 入库。
+  **每张必须不一样**：同一张母本 cp 出 N 份会被重复文件扫描器聚成「重复文件清理 9.50 GB」卡，
+  抢在图片压缩分支之前命中（本轮踩过，businessDataLen=739）。
+  水位靠 `/data/local/tmp/ss_f*.bin` 的 1G 填充块增删。**填充块必须放 /data/local/tmp**：
+  放 /sdcard 会被 LARGE_FILE / 重复文件扫描器抢先命中，发出「大文件清理」「重复文件清理」卡。
+- 三条硬约束已写进模块注释：图片总量 < 总容量 10%（否则不发卡，本机可压缩量上限约 4.2G，
+  规格里 B 档「>5GB」物理不可达）；单张图片 <50MB（否则被大文件扫描器抢）；视频压缩卡
+  `type="24"` 产品侧写死 `return null`，本场景只做图片分支并在 `result.media` 里如实回报。
+- 找卡：智慧建议是竖向轮播，天气卡（`mPriority:690000`）优先级高于存储卡（`180000`），
+  只 dump 当前屏会一直判「没出卡」。改用 `card_probe.find_card_fast(..., flips=3)`
+  在卡位里竖滑 2~3 张（实测第 3 屏才翻到）。
+- `main.py`：新增场景 `storage_saving`（分组 `存储清理`，参数 band/hour/wait_sec/scan_sec/reset_freq）；
+  `freq_control.py` 登记 ("day", 1, 2)（同档 3 天、换档 7 天频控，顺延一天即可重试）。
+- 卡片上方那一行改成「存储档位」：新增通用的 **`inline: true` 参数标记**（`main.py` 的
+  `band` 声明它，前端 `inlineTopOf()` 先找带标记的 `select`，找不到才退回 `trigger_no`；
+  `isInlineParam()` 同时认键名和标记，`ParamsPop.vue` 据此不重复渲染）。省存储卡同时从参数表里
+  摘掉 `trigger_no`——它的频控是 PhoneMaster 自己的 sp（同档 3 天 / 换档 7 天），场景默认
+  `pm clear` 已复位，跟「顺延设备日期测第几次」无关；`auto_retry` 保留（卡慢且常被天气卡挤掉），
+  摘掉的只是前端展示，`_allowed_params` 照旧放行。
+- `README.md`：新增「视频/图片省存储卡片」整章，记三档闸门、素材与水位的造法，
+  以及 `startFinish2` 的下标不能用来推 type 这个坑。
+
 ## 2026-11-23
 
 ### 通用音乐卡：按包名选 App + 共享盘自动装包（修「选了网易云却跳 YouTube Music」）

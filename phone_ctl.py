@@ -267,6 +267,13 @@ class Device:
         # 有些 XOS 版本 `uiautomator dump /dev/tty` 会写出 XML 但不退出，
         # 一旦探到就置 True，本次运行后续都走落盘式 dump。
         self._dump_file_mode = False
+        # dump 熔断：这台机器（LK7k / Android 17）的 uiautomator 一旦坏掉就是
+        # 持续坏掉 —— 每次尝试要白等 4~6 秒，连着试还会把 adbd 打崩（实测
+        # 连续 3~4 次 dump 后整机从 adb 掉线）。所以连续失败就短路一段时间，
+        # 让上层"再试几次"变成"立刻放弃、走 logcat / 固定坐标兜底"。
+        self._dump_fail_streak = 0
+        self._dump_fail_until = 0.0
+        self._dump_cooldown = 25.0
         # 刚插上/刚换机时 transport 可能还没注册好，先确认一次再开工，
         # 否则第一步就报 `device 'xxx' not found`。
         self._call(lambda: self.d.shell("echo ok"))
@@ -386,7 +393,8 @@ class Device:
             return self.shell(cmd)
         return self.shell_timeout(cmd, timeout=timeout) or ""
 
-    def _dump_via_file(self, timeout: float = 1.2) -> list[Node]:
+    def _dump_via_file(self, timeout: float = 1.2,
+                       rounds: int = 1) -> list[Node]:
         """落盘式 dump：`uiautomator dump <file>` 写文件，再从文件读回控件树。
 
         用于 `/dev/tty` 会挂死的设备（实测 X6766 / Android 17：XML 已经写出来了，
@@ -403,16 +411,20 @@ class Device:
           开跑前先 pkill 并等 0.4 秒，拿不到内容再重试一次。
         """
         remote = "/data/local/tmp/_dsh_dump.xml"
-        for _ in range(2):
+        # ⚠ 旧实现是 `for _ in range(2)` + `deadline = time.time() + 5.0`，
+        # 一轮失败要白等 6~7 秒，两轮 13~14 秒；上层 _dump_retry 再乘 8 次
+        # = 100 多秒，日志里刷屏的正是这一句。现在改成**单轮 + 2.5 秒轮询**，
+        # 失败就交给熔断（见 dump()）立刻短路，不再原地重来。
+        for _ in range(rounds):
             # 先清掉上一轮可能还卡着的 uiautomator，否则新的那个拿不到桥接
             self.shell("pkill -9 -f uiautomator >/dev/null 2>&1")
             self.shell(f"rm -f {remote}")
-            self._ctl_sleep(0.4)
+            self._ctl_sleep(0.3)
             # 前台跑，超时是我们故意设的：文件基本已经写好了，只是进程不退
             self.shell_timeout(f"uiautomator dump {remote}", timeout=timeout)
 
-            # 轮询到 XML 收尾标签出现为止
-            deadline = time.time() + 5.0
+            # 轮询到 XML 收尾标签出现为止（实测好机器 1~1.6 秒就写完整）
+            deadline = time.time() + 2.5
             xml = ""
             while time.time() < deadline:
                 deadline += self._ctl_gate()
@@ -421,14 +433,21 @@ class Device:
                     xml = self.shell(f"cat {remote}")
                     if "</hierarchy>" in xml:
                         break
-                deadline += self._ctl_sleep(0.3)
+                deadline += self._ctl_sleep(0.25)
             self.shell(f"rm -f {remote}; pkill -9 -f uiautomator >/dev/null 2>&1")
 
             end = xml.find("</hierarchy>")
             if end != -1:
+                self._dump_fail_streak = 0
                 return [_node_from_attrs(_ATTR_RE.findall(m.group(0)))
                         for m in _NODE_RE.finditer(xml[: end + 12])]
-            self.log("[info] 落盘式 dump 没拿到完整控件树，重试一次")
+        # 失败：累计次数，够两次就把 dump 短路一段时间。
+        # 只在"刚好进入冷却"时打一行，不再每次失败都刷屏。
+        self._dump_fail_streak += 1
+        if self._dump_fail_streak >= 2 and time.time() >= self._dump_fail_until:
+            self._dump_fail_until = time.time() + self._dump_cooldown
+            self.log(f"[info] 控件树连续 {self._dump_fail_streak} 次读不到，"
+                     f"暂停 dump {self._dump_cooldown:.0f}s（改走 logcat / 固定坐标兜底）")
         return []
 
     def dump(self, retries: int = 3) -> list[Node]:
@@ -442,7 +461,18 @@ class Device:
         另外有些 XOS 版本（实测 X6766 / Android 17）上 `uiautomator dump
         /dev/tty` 会**写出 XML 但不退出**，`adb shell` 一直挂着 —— 所以
         第一次带超时探一下，超时就整体切到落盘式 dump。
+
+        **熔断（2026-11-30）**：实测 LK7k / Android 17 上 dump 一旦坏掉就是
+        持续坏掉，单次白等 4~6 秒，连续 3~4 次还会把 adbd 打崩、整机从 adb
+        掉线（复现 2 次）。所以连续失败 2 次后 `_dump_cooldown`（25s）内
+        直接抛 UiError，让调用方立刻走 logcat / 固定坐标的兜底路径，
+        而不是在 `_dump_retry` 里把 8 次重试跑满。
         """
+        # 熔断：刚失败过就立刻放弃。上层常见的写法是"再试几次"，
+        # 在这台机器上每次都要白等 4~6 秒，而且连续 dump 会把 adbd 打崩。
+        if time.time() < self._dump_fail_until:
+            raise UiError("控件树读取已熔断（连续失败，本段时间内不再尝试 dump）")
+
         if self._dump_file_mode:
             nodes = self._dump_via_file()
             if nodes:
@@ -450,7 +480,11 @@ class Device:
             raise UiError("控件树为空（落盘式 dump 也没拿到内容），请确认屏幕已亮。")
 
         last = ""
+        # 单次 dump 的总预算：重试不能把时间堆起来（3 次 × 4s = 12s 太贵）。
+        budget_end = time.time() + 6.0
         for attempt in range(1, retries + 1):
+            if attempt > 1 and time.time() >= budget_end:
+                break
             flag = "" if attempt == 1 else " --compressed"
             raw = self.shell_timeout(f"uiautomator dump{flag} /dev/tty", timeout=4.0)
             if raw is None:
@@ -463,7 +497,7 @@ class Device:
                 if nodes:
                     return nodes
                 last = "落盘式 dump 也没拿到内容"
-                self._ctl_sleep(0.6)
+                self._ctl_sleep(0.3)
                 continue
             end = raw.find("</hierarchy>")
             xml = raw[: end + len("</hierarchy>")] if end != -1 else raw
@@ -471,9 +505,11 @@ class Device:
             for m in _NODE_RE.finditer(xml):
                 nodes.append(_node_from_attrs(_ATTR_RE.findall(m.group(0))))
             if nodes:
+                self._dump_fail_streak = 0
                 return nodes
             last = raw[:200]
-            self._ctl_sleep(0.6)
+            self._ctl_sleep(0.3)
+        self._dump_fail_streak += 1
         raise UiError("控件树为空，dump 可能失败。原始输出前 200 字符：" + repr(last))
 
     def clear_atomic_services(self):
@@ -728,7 +764,14 @@ class Device:
         """
         if not self.launcher_visible():
             return False
-        nodes = self.dump() if nodes is None else nodes
+        if nodes is None:
+            try:
+                nodes = self.dump()
+            except UiError:
+                # 控件树读不到（LK7k 上 dump 常年失效）时退回焦点判定：
+                # 刚按过 HOME、焦点已经在桌面，就当它是首页，别把收口卡死。
+                # 误判的代价只是"没回到首页也要继续确认"，比抛异常好。
+                return True
         rid_tail = {(n.rid or "").split("/")[-1] for n in nodes}
         if any(t in rid_tail for t in HOME_PAGE_RIDS):
             return True

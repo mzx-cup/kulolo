@@ -52,6 +52,24 @@ export default defineComponent({
         props.modelValue,
     );
 
+    /** 最长选项的像素宽度（按浮层里 .sel-opt 的实际字体量）。
+     *  行内下拉的触发器只有 90 来像素宽（「C · 剩余 <20%」），
+     *  直接拿它当浮层宽度会把「B · 剩余 20%~50%」折成两行。 */
+    function longestOptionWidth(): number {
+      const probe = menu.value?.querySelector(".sel-opt") as HTMLElement | null;
+      const font = probe ? getComputedStyle(probe).font : "12px sans-serif";
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return 0;
+      ctx.font = font;
+      let widest = 0;
+      for (const o of props.options) {
+        widest = Math.max(widest, ctx.measureText(o.t ?? o.v).width);
+      }
+      if (widest <= 0) return 0;
+      // 选项左右 padding 9+9、勾 11 + gap 8、浮层 padding 5+5、边框 2
+      return Math.ceil(widest) + 36;
+    }
+
     /** 按触发按钮的视口矩形算出浮层位置；空间不够就向上翻 */
     function place(): void {
       const el = btn.value;
@@ -62,7 +80,7 @@ export default defineComponent({
       const wanted = Math.min(MAX_H, Math.max(props.options.length * 34 + 12, 60));
       const openUp = roomBelow < wanted && roomAbove > roomBelow;
 
-      const width = Math.min(Math.max(r.width, 120), 320);
+      const width = Math.min(Math.max(r.width, 120, longestOptionWidth()), 320);
       const next: CSSProperties = {
         minWidth: `${Math.round(r.width)}px`,
         width: `${Math.round(width)}px`,

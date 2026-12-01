@@ -73,6 +73,20 @@
 Vite 需要 esbuild 起子进程，若在某些受限环境里报 `spawn EPERM`，用
 `npm run build` 并给该命令一次完整权限即可。
 
+⚠️ 另有一种更隐蔽的失败：打包末尾报
+`[vite:esbuild-transpile] remove <TEMP>\esbuild-xxxx: Access is denied.`。
+这不是权限不够，而是 esbuild 收尾时删不掉自己在 `%TEMP%` 下的临时文件
+（本机的 `C:\dsh_tmp`、`%LOCALAPPDATA%\Temp` 都复现过）。绕法是**把
+TMP/TEMP 指到项目内的目录再构建**（该目录已进 .gitignore）：
+
+```powershell
+$env:TMP="D:\代码\phone-remote\web-src\.vitetmp"; $env:TEMP=$env:TMP
+node node_modules\vite\bin\vite.js build
+```
+
+注意 `vite.config.ts` 里是 `emptyOutDir: true`，每次构建都会清空 `web/`；
+`web/cards/*.png` 这类静态素材只在 `web-src/public/cards/` 里维护，构建时自动拷回。
+
 **adb daemon 日志目录**：内置 adb 36.0.0 起 daemon 时必定写 `<TEMP>\adb.log`。
 某些机器上这个路径对 detached daemon 不可写，会报
 `cannot open adb.log: Permission denied` 然后所有 adb 命令都连不上、设备「凭空消失」。
@@ -283,12 +297,14 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
 
 ### 生活卡片（导航 / 听歌 / 视频 / 音乐 / 听书）
 
-这五张卡在分组 **`生活`** 下，共用 `scenario_life_card.py` 一套实现，差异全在
+这七张卡在分组 **`生活`** 下，共用 `scenario_life_card.py` 一套实现，差异全在
 模块顶部的 `CARDS` 字面量里（包名、规则号、时长门槛、时间窗、是否需要耳机）。
 
 | 场景 id | 卡片 | 规则 | 前置条件 |
 | --- | --- | --- | --- |
 | `navi_amap_widget` | 高德通勤卡（查路线 / 回家 / 去公司） | 10057 | 高德已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
+| `navi_tencent_widget` | 腾讯通勤卡（回家 / 设置家 / 去公司 / 设置公司） | 10062 | 腾讯地图已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
+| `navi_baidu_widget` | 百度通勤卡（现在打车 / 回家 / 去公司） | 10059 | 百度地图已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
 | `qqmusic_played_widget` | 我喜欢（真机文案「喜欢」） | 10044 | QQ 音乐已装 + 前台满 30 分钟 + 没插耳机 + 没在放歌 |
 | `video_recent_widget` | 为你推荐 / 精彩视频 | 10102 | 白名单视频 App 之一 + 没在放视频 + 10:00~22:00 + 当天 ≤ 2 次 + 距上次出卡 ≥ 2 小时 |
 | `music_recent_widget` | 为你推荐 / 专属音乐 | 10043 | 白名单音乐 App 之一 + 没插耳机 + 没在放音频 + 当天 ≤ 2 次 + 距上次出卡 ≥ 2 小时 |
@@ -392,7 +408,7 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
    时 usage 一直是上一次结算的旧值（实测卡在 19468 二十多分钟不动），
    跳系统时间也刷不出来（`cmd alarm set-time` 之后 usage 完全不变）。
    所以 `_accumulate()` 结尾必须发一次 `KEYCODE_HOME`，这一步不能省。
-3. **国家码必须是 CN**。五张卡都带 ability 29 `CountryArea CONTAIN ["CN"]`，
+3. **国家码必须是 CN**。生活组这几张卡都带 ability 29 `CountryArea CONTAIN ["CN"]`，
    而真机出厂 OOBE 国家是 `NG`（`persist.tr_oobe.country`，**只读、setprop 会失败**）。
    厂商在 `com.example.tpk.client/.CloudActivity`「调试功能」页留了 Mock 国家码入口
    （`et_mock_country` + `btn_save_dev_options`），写进 SharedPreferences 由
@@ -497,7 +513,7 @@ apkpure 也都抓不到 `com.tencent.qqmusic` 的直链。
 | --- | --- | --- | --- |
 | `train_first_show` | `first` | G3357 / 重庆北 → 成都东 / 06:40 PM | ✅ 出卡 |
 | `train_change` | `change` | 同上（日期换成改签后的那天） | ✅ 出卡 |
-| `train_transfer_ride` | `transfer` | 火车出发提醒 + 接驳 | ❌ 需 FANS ROM |
+| `train_transfer_ride` | `transfer` | 火车出发提醒 + 接驳 | ✅ 出卡（root 机自动开 `persist.sys.fans.support`、两个接驳 App 都没装时自动装滴滴，见下文「接驳卡的开关现在会自动打开」） |
 
 **火车卡不走 `AppSuggestEvent` 规则**，规则目录（`assets/rule/*.json`，81 个文件）
 里根本没有火车规则。它是一条独立的短信管线：写 12306 短信 → `SmsDataPercept`
@@ -577,22 +593,58 @@ apkpure 也都抓不到 `com.tencent.qqmusic` 的直链。
    `Error: Not found; no service started`（新型号 release 包已把那个服务裁掉，
    本机 `query-services -a brain.intent.action.DISPATCH_EVENT` 直接 `No services found`）。
 
-**接驳卡为什么出不来**：`AITIPS_Transfer_Ride` 只由
+**接驳卡的开关现在会自动打开**：`AITIPS_Transfer_Ride` 只由
 `TrainChinaCardPublisher.sendTransferRide` 发出，它的唯一上游是
 `TrainChinaUtils.syncFansTripCards` ← `checkTrainOnWorker` ← `TrainChinaUtils.checkTrain`，
 而 `EventManager.onBusEvent(TimeTickEvent)` 用 `shouldRunChinaTrainPipeline()`
 （这个方法体就是 `return FeedbackUtils.IS_FANS_ROM`，smali 只有两条指令）
-在国内线 / 国际线之间分流。非 FANS ROM 上永远走 `TrainUtils.checkTrain`，
-China 那条线一步都不执行。`removeRefundedTrain`（退票消失）与 `cancelTrainData`
-（停运取消）同样被这个开关门控，所以这三样在本机都做不到。
-`persist.sys.fans.support` 是只读属性，`setprop` 报
-`Failed to set property ... See dmesg for error reason`；`debug.feedback.user2fans`
-虽然能 setprop 成功，但 brain 的 dex 里根本没有这个字符串，不是它认的 key。
+在国内线 / 国际线之间分流。开关为假时永远走 `TrainUtils.checkTrain`，
+China 那条线一步都不执行，接驳卡/退票/停运都出不来。
 
-模块对这三种情况的态度不一样：`first` / `change` 照常跑完整流程并盯卡；
-`transfer` 一进 `run()` 就探测 `persist.sys.fans.support`，不为 `1` 直接抛
-带原因的 `UiError`，同时在 `main.py` 里挂 `unsupported_note`，让前端提前标
-「此机型不支持」，不假装成功。
+2026-11-30 在 X6765（root）上实测推翻了以前的一条结论：
+
+```
+adb shell setprop persist.sys.fans.support 1     # 退出码 0
+adb shell getprop persist.sys.fans.support      # → 1
+adb shell cat /data/property/persistent_properties   # 落盘，重启仍在
+```
+
+也就是说 `persist.sys.fans.support` **不是只读的，root 机可以直接写**
+（以前看到的 `Failed to set property ... See dmesg` 是非 root 的 shell 用户
+被 SELinux 挡住时的报错，不是属性本身只读）。而且 `FeedbackUtils.IS_FANS_ROM`
+是每次判定现读属性、不是构造期缓存 —— 同一台机器上 atomicbrain 进程 PID 没变，
+setprop 之后当场就走 China 管线（logcat 里能看到 `TAB.TrainChinaCardPublisher:
+sendTrainIntent`），**不需要 force-stop / 重启原子服务**。
+
+所以四条真实链路（火车首次/改签/接驳、检票口变更、航班短信、行李转盘）的入口
+统一改成调用 `trip_environment.ensure_fans_pipeline(dev, r)`：已经是 `1` 直接过；
+为空但设备 root 就自动 `setprop` 并读回校验；既不为 1 又不是 root 才抛
+`UiError`，文案说明需要 root 而不是「需要 FANS ROM」这种用户改不了的事。
+`main.py` 里原来的 `unsupported_note` 分支保留（当前无调用点），文案同步改口径。
+
+发件人也跟着这个属性走：`ensure_fans_pipeline` 把属性打开之后，
+`scenario_train_sms._sender()` 读到 `1` 就会用 `12306`（而不是
+`10690300`）—— 否则自动开完属性反而踩上面第 1 条「发件人反着填」的坑。
+
+**接驳卡还有第二道门，和 fans 无关**：短信解析成功、TRAIN_SET 里也有行程，
+但 `TrainChinaUtils.maybeSendTransferRide` 一进门先查
+`PMUtils.isAppInstalled("com.sdu.didi.psnger")` / 支付宝，两个都没装就
+`logcat` 打一行 `transferRide:skip no didi/alipay` 后直接 `return`，
+`TransferRideIntent.resolvePageId()` 根本不会被调用，卡永远不出现。
+直投那条路一直有 `transfer_apps.resolve` 管装/卸，但真实链路
+（`scenario_train_sms.run`）原来完全没碰这一步 —— 2026-11-30 补上的
+`transfer_apps.ensure_real()` 就是干这个：`trigger_app` 为空且两个都没装时
+自动装滴滴（共享盘 `Didi_8.0.20_arm64.apk`，76MB 单 APK；支付宝是 388MB
+的 XAPK，装起来慢一个量级所以不做默认），装完按 `index_taxi_only.json` 出卡。
+`trigger_app` / `drop_other` 从 `main.py` 的 `train_transfer_ride` 参数
+经 `scenario_train_transfer` → `scenario_train_card` → `scenario_train_sms`
+一路透传。同车次旧短信撞 `saveTrainData:has cache` 时，
+`scenario_train_sms.write_and_parse()` 会自动删旧短信 + 把时间推到发车 400 天后
+触发 TRAIN_SET 过期清理再重发（最多 3 次），不需要手工清库。
+
+真实链路实测（X6765，2026-11-30）：两个 App 都没装的状态下跑
+`train_transfer_ride`，54.0 秒出卡，`card_text` = `火车将发车 / 可选择适合你的
+抵达方式 / 打车`，`page_used` = `index_taxi_only.json`。
 
 **车次是怎么定的**：用户给的 `G3357 重庆北 18:40 开往成都东` 已用 12306 官方接口
 核实过 —— `search.12306.cn/search/v1/train/search?keyword=G3357` 在多个日期都返回
@@ -1155,8 +1207,10 @@ TPK 标题行截断成 `Power restore…`，`RESTORE_HINTS_EN` 里的词就匹�
 
 **航班出行卡片**（flight_reminder · 出行&快递服务）
 
-> **真实短信链路在非 FANS 版 ROM 上必然不出卡 —— 这不是配置问题，是代码里的一道硬门槛。**
-> 详见下方「为什么必须 FANS ROM」。所以默认走 mock 直投，三语言都能出卡。
+> **真实短信链路要先过 `persist.sys.fans.support == "1"` 这道门。** 非 FANS 出厂机
+> 以前必然不出卡；现在 root 机由 `trip_environment.ensure_fans_pipeline()` 自动
+> setprop 补齐，补不上（没 root）才会失败。详见下方「为什么必须 FANS ROM」里的
+> 2026-11-30 更正段。没有 root 的机器仍建议用 mock 直投，三语言都能出卡。
 
 #### 直投主路（`mode=mock`，默认，不需要 FANS ROM）
 
@@ -1262,15 +1316,18 @@ am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
 > `SmsRegexExtractManager: ... scene=flight extractOk=true` 之后就没有下文。
 >
 > 装 full 包（`adb install -r -d TransAtomicBrain_full_signed(5).apk`）只解决
-> `debug.DebugService` 直投能力，**解决不了这道属性门槛**：属性是 ROM 层
+> `debug.DebugService` 直投能力，**解决不了这道属性门槛**：门槛读的是 ROM 属性
 > `persist.sys.fans.support`，非 root 下 `setprop` 会被 property_contexts 拒绝
 > （`Failed to set property 'persist.sys.fans.support' to '1'`）。
 >
-> `main.py` 已有 `_device_fans()` 检测（`main.py:1786`，10 秒缓存），场景启动时会先读它，
-> 非 fans 版就在日志里解释一句再转直投。
+> **2026-11-30 更正：root 机上这道门槛可以直接补。** `setprop persist.sys.fans.support 1`
+> 能成功并落盘 `/data/property/persistent_properties`，`IS_FANS_ROM` 每次现读属性，
+> 不重启 atomicbrain 就生效。所以 `scenario_flight` 的真实链路入口现在先调
+> `trip_environment.ensure_fans_pipeline(dev, r)` 自动补齐，补不上（没 root）才报错。
+> `main.py` 的 `_device_fans()`（10 秒缓存）读到的仍是跑之前的原始状态，只用于前端展示。
 
 `mode=auto`（默认）先走真实链路，没出卡再自动降级直投；
-`mode=sms` 只走真实链路（在非 fans 机上会失败，用于验证门槛是否存在）。
+`mode=sms` 只走真实链路（先自动补 fans 属性；没 root 补不上就报错，不会静默降级）。
 
 > **别把「日志说已派发」当成出卡**。`card_inject.wait_card()` 在桌面没滑到卡、
 > 但 logcat 里有 `handleTpkIntent` 时会返回一句
@@ -1397,7 +1454,7 @@ TPK 里 `onClickCard` 与 `onClickReserve` 是**同一个 action**：
 `TransferRideIntent`（classes4.dex）的 8 个方法里**都没有**这个引用，只有
 `rule/engine/flight/FlightManager.isEnabled()` 有。也就是说：
 
-- **只有航班出行卡的真实短信链路**被 `persist.sys.fans.support` 挡死；
+- **只有航班出行卡的真实短信链路**被 `persist.sys.fans.support` 门控（root 机可自动打开）；
 - 易安检 / 行李转盘 / 接驳建议的直投完全不受影响；
 - 但接驳建议的**规则**是 `FlightManager` 在航班抵达后发出的，所以它的真实链路
   也跟着一起被挡住（规则本身恒满足，问题在上游没人调它）。
@@ -1517,7 +1574,7 @@ TPK 文件在 `D:\代码\.dsh-tmp\apkprobe\tpks\com.transsion.atomicbrain.aitips
 
 | 项 | 值 |
 |---|---|
-| 场景 id | `train_transfer_ride`（原来是走真实链路且标不支持，现已改成直投） |
+| 场景 id | `train_transfer_ride`（默认真实链路；两个接驳 App 都没装时自动装滴滴。下文「为什么不做真实链路」是 2026-11 之前的旧口径） |
 | intentId | `transsion.intent.aitips.AITIPS_Transfer_Ride` |
 | serviceId | `40503` |
 | 渲染字段 | `tvTitle` / `tvSubtitle` / `tvTaxiLabel` / `tvTransitLabel` |
@@ -1539,7 +1596,12 @@ TPK 文件在 `D:\代码\.dsh-tmp\apkprobe\tpks\com.transsion.atomicbrain.aitips
 > `Ride-Haili…`。最终用的是 `Choose how you arrive` / `Taxi`。
 > 中文和阿拉伯语照抄原文即可，宽度够。
 
-### 为什么不做真实链路
+### 为什么当年不做真实链路（2026-11-30 已过时）
+
+> 下面这段是这台机器还没 root 时的结论，现在默认值已经改成 `mode=real`：
+> `ensure_fans_pipeline()` 会自动 setprop，`transfer_apps.ensure_real()` 会在
+> 滴滴/支付宝都没装时自动装滴滴，真实链路实测 54 秒出卡。保留这段是因为它解释了
+> 那四条 `skip` 日志的出处，排查时还用得上。
 
 火车那条真实链路（`AITIPS_Train_Reminder` / `36092`）在 `TrainManager` 里同样被
 `persist.sys.fans.support` 挡死，反编译出来的日志串有四条：
@@ -1551,7 +1613,9 @@ saveTrainData:not fans rom,but 12306 train.
 transferRide:skip later fans trip trainNo=
 ```
 
-本机该属性为空、又没有 root 写不了，所以真实短信链路必然不出卡。
+当时这台测试机该属性为空、又没有 root，所以真实短信链路必然不出卡。
+（2026-11-30 更新：X6765 上 root 可直接 setprop 打开，已有 `ensure_fans_pipeline` 自动补齐，
+这条结论对 root 机不再成立。）
 **直投不受影响** —— `TransferRideIntent` 本身不含 `IS_FANS_ROM` 引用
 （只有 `FlightManager` 与 `TrainManager` 有）。
 
@@ -1637,6 +1701,69 @@ if page_id:
 `JSONObject.put("pageId", <pageId>)`，然后 `put("updateTime", ...)`、
 `JsonDataParser.INSTANCE.addCallingPackage("com.transsion.atomicbrain")`、
 `put("options", ...)`。我们直投时手工复现的就是这四步。
+
+### 检票口变更的接口自动流程（2026-11-26）
+
+前端 `train_gate_change` 默认 `mode=real`，由 `scenario_train_gate_api.py`
+直接请求测试服务，无需 Postman。可填车次、出发站、出发日期和新检票口；
+日期留空使用手机当前测试日，不自动顺延、更换测试日。
+
+流程：`POST /api/train/status` 取得计划发车时间及原检票口 → 开启 DemoHost
+测试环境/感知服务 Flag（不重启 brain、不清理缓存） → 发车前181分钟写
+12306短信（复用 SmsMock 的 UTF-8 脚本写入） → 等手机日志确认原检票口 → 到发车前180分钟确认常态卡记录了原检票口 → `POST /internal/test-data/train`
+修改检票口并回查 → 调到发车前91分钟等待61秒 → 检查同一车次、新检票口和变更标记。
+服务器覆盖仅持续300秒，调手机时间不会延长它；超时、权限或基线失败会明确报错。
+仅限国内火车管线 `persist.sys.fans.support=1`。没有原检票口时明确报错，不自动换日期/车次。
+如服务端需要鉴权，可在启动后端前配置 `TRAIN_TEST_API_TOKEN`，不把令牌放入表单。
+`mode=mock` 仍保留原来的页面直投调试方式。
+
+火车首次展示、改签、接驳、常态检票口的 `real/sms` 入口由 `scenario_train_sms.py`
+统一处理。`sms_mock.py` 复现 SmsMock.exe 内嵌 `send-sms.ps1`：UTF-8 无 BOM 临时
+shell 脚本推到手机，按设备时间写入 `sms/inbox`，包含 `date_sent/read/seen/type/restricted=0`。
+只删除本轮临时脚本，不清空用户短信收件箱。
+如果本机安装 sms-mock skill，统一入口优先用该 skill 的 `-BodyFile` 写入（UTF-8 无 BOM），
+不传 `-Cleanup`，先确认 root 再传 `-SkipRoot`；脚本失败直接报错，防止回退重复写入。
+航班值机提醒默认 sms，旧 auto 参数也按 sms 执行，不再回退直投。默认6小时前窗口；
+24小时前窗口需明确填写次日起飞日期，使触发点仍在手机当前测试日。
+实机 17.00.00.122 排查：`Stale(source=QUERY)` 表示 `/api/flight/detail` 返回的
+`data.dataUpdateSource` 不是 PUSH，与每日频控耗尽无关；`dataSource=VARIFLIGHT`
+不能替代 PUSH。测试环境也需要订阅回调数据，仅写短信无法保证服务器返回 PUSH。
+本机固件还要求首次行程入库不晚于起飞前6小时；晚入库不会补发该窗口的值机提醒。
+默认短信改为“航班号，完整日期 时间，航线。”，避免旧格式让到达地正则吞掉年月，
+将2026年11月26日错误解析成2027年1月26日。测试业务接口可以模拟 PUSH/计划状态，
+它仍由原规则出卡，但不代表收到供应商真实推送。航班值机提醒的一键运行已接入该流程：
+自动查询真实航班（航班号留空选默认候选）或手动填写航线/时间/值机柜台；先保存原响应，
+调用测试接口准备 PUSH/计划态并回读，再经 SmsMock 写短信、同日调时跨节点、确认桌面。
+成功、失败、用户停止均在 finally 中恢复服务端原业务字段并回读；恢复文件保存在
+`%APPDATA%/phone-remote/flight-api-recovery/`，异常退出或恢复失败时保留原响应供恢复。
+手动行程是测试数据；自动查询也会临时模拟未起飞状态。已有行程/点击/频控状态不改写，
+达到设备频控或原行程不满足窗口时仍会失败，不自动换航班、换日、清缓存或回退直投。
+所有火车/航班短信运行均保留频控：不发 CLEAR_TRAIN_CHECK、不初始化或重启 brain、
+不在失败后刷新桌面/清缓存/自动换日。移除了触发次数与自动重试/日期顺延选项。
+短信测试还会检查手机的默认网络和测试域名解析：电脑查询成功不代表手机联网，
+Wi-Fi 开关打开但未连接时，TrainChinaUtils 会立即返回 fetchTrainStatus:onError。
+检票口变更遇到 saveTrainData:has cache 时不会删行程；正常进入 -180 分钟节点，
+等待原生 checkTrain 刷新 gate/shown_gate，确认原检票口后才修改服务端的新检票口。
+行李转盘已改为短信感知：查询真实航班/转盘号，测试 PUSH 计划态入库，再模拟 ARRIVED，
+同日调到到达后6分钟，跨过原生轮询节点；需要非空 BaggageID，结束后恢复服务端原响应。
+它由当前固件 FlightService 的原生领域分支发布，不依赖独立的规则 JSON，也不直投卡片。
+航班延误也已接入短信：测试 PUSH 设为延误，保留计划时间并增加预计起降时间，
+按预计起飞前6小时跨节点，要求桌面同时命中航班号与“延误”标记，结束恢复服务端。
+值机/延误写入前只读 MMKV 有效区的最后 flight_trips，不会扫描过期尾部当作当前状态；
+明确填写晚入库的航班会直接报出首次入库及节点时间，自动选择仅跳过业务时间不合格候选，
+遇到点击、关闭或规则频控仍停止，不换航班绕过。新短信不会重建旧行程的 createdAt。
+若 SmsDataPercept 明确报告本条短信 bulk-import skipped dispatch，则补写同一短信一次；
+仅处理尚未投递感知的写入，不针对规则/频控失败重写，不清理短信或服务状态。
+
+卡片数据页增加平均耗时、失败次数排名、24小时活跃度；运行记录支持搜索、结果筛选、
+分批查看更多与导出筛选结果。趋势时间轴放大手柄，提供日期输入和快捷范围，
+拖动期间延后后台数据重绘，切换趋势模式保留已选日期范围。
+成功、失败收尾均保留本轮设备时间，避免自动校时跨日；恢复校时仍可由用户手动执行。
+改签必须保留第一趟，再写入不同车次的“改签成功”短信；G12 10:00/G14 11:00
+真机验证：07:00展示G12，写G14后10:01展示G14。10:01距11:00是59分钟，
+因此按“第一班发车后、第二班临近发车”窗口处理，并非严格的第二班发车前3小时。
+火车、航班与其附属卡在前端检测到 `root.is_root=false` 时统一置灰，后端同时检查
+`adb shell id` 的 uid=0，防止绕过前端门禁。首次展示/改签中文素材已用本次真机卡面重新裁切。
 
 ### 两张卡的参数对照
 
@@ -1745,7 +1872,8 @@ transferRide:skip later fans trip trainNo=
 ```
 
 航班延误分支同理，走的是 `FlightManager.isEnabled()`，第一道门槛就是
-`persist.sys.fans.support == 1`。所以在非 FANS 版 ROM 上，**直投是唯一路径**。
+`persist.sys.fans.support == 1`。所以在既非 FANS 版、又没有 root 的机器上，
+**直投是唯一路径**；root 机由 `ensure_fans_pipeline` 自动补属性，真实链路可走。
 
 顺带说一句：`D:\Users\admin\.dsh\skills\sms-mock\SKILL.md` 里完全没有提到
 「检票口变更」或「延误」这两种场景 —— 它只讲通用的短信感知链路，
@@ -2160,6 +2288,58 @@ ability 22 每天只给 1 次额度。第一次跑满 `wait_sec` 还没看到卡
 - **装包会弹 Google Play 保护机制**（`PlayProtectDialogsActivity`），三个按钮是
   「发现未知应用时一律发送 / 本次发送 / **不发送**」，要点「不发送」，否则焦点被抢走。
 
+## 异常天气卡片（18 种 × 白天/夜空两套 UI，走本机反代）
+
+`abnormal_weather`，分组 `路况天气`，规则 **`rule_id=10008`**。App 的 `nextHourAbnormal`
+拿 `/v2/realtime` 的 `timeZ` 当「当前小时」、`hours[0]` 当「下一小时」，两者都跟 `currentWcode` 比，
+不同就出「未来 1 小时内预计有 X。」。所以只要能改接口报文，18 种天气都能稳定出卡。
+
+预装包的 host 是编译期常量（`https://weather.transsion-os.com/`），没有运行时开关；
+测试包 `.035` 的 `Lbk2;-><init>` 里 `const-string "https://m1.apifoxmock.com/"` 可以原地改成
+`https://127.0.0.1:8899/aaaaaaaaaaaaaaaa/`——**长度必须等长（40 字节）、URL 必须以 `/` 结尾**
+（Retrofit 的 `baseUrl must end in /`；dex 里缩短 string_data 会让 ART 校验整个 dex 失败）。
+
+```powershell
+python tools/make_mock_cert.py                 # 自签 127.0.0.1 证书（10 年）
+python tools/patch_weather_apk.py              # 改 dex + 重算 sha1/adler32 → tools/_tmp_weather_patched7.apk
+# 再用 uber-apk-signer 重签并 adb install -r
+adb reverse tcp:8899 tcp:8899
+python tools/local_weather_mock.py --port 8899 --tls    # 常驻：App 每次刷新都会请求
+python tools/collect_apifox_weather.py --code 36 --serial 7b34f7b8 --variant night
+python tools/collect_apifox_weather.py --code 36 --serial 7b34f7b8 --variant day
+```
+
+反代的改写规则：`/weather/hours` 前两条 `wcode/wdesc` 换成 `tools/_mock_state.json` 里的代码、
+时间从 `now+600` 起每 30 分钟排一条；`/v2/realtime` **只刷 `timeZ`、不改天气**（改成目标天气就会
+`skip reason=same_as_current`，卡片永不出）。前端「异常天气卡片」场景会自动写这个 state 文件，
+选任意代码即可直接跑。
+
+**两套卡片 UI 靠「设备时钟」切换**（不是系统深色模式，也不是主题）：天气 App 的日夜皮肤只读手机本地时间，
+`adb shell cmd alarm set-time <epoch_ms>` 是唯一可用的改时钟方式；拨到白天再 `pm clear com.rlk.weathers`
+重走隐私同意 + 定位授权，就能采到蓝天底 / 太阳图标的白天版；拨回夜间同理得到深蓝星空底 / 月亮版。
+改时钟后反代必须跟着平移，`tools/_mock_state.json` 的 `offset`（秒，= `device_epoch - host_epoch`）
+由 `scenario_abnormal_weather.py` 每次运行前 `sync_clock_offset()` 自动重测写回。
+
+36 张卡片（两套变体，各 18 个代码，512×512 裁切）：
+
+| 变体 | 前端素材 | 证据帧 |
+|---|---|---|
+| 夜空（深蓝星空底 / 月亮） | `web-src/public/cards/abnormal_weather_<code>_night_zh.png` | `screenshots/abnormal_weather_apifox_20261127/<code>_verified.png` |
+| 白天（蓝天渐变底 / 太阳） | `web-src/public/cards/abnormal_weather_<code>_day_zh.png` | `screenshots/abnormal_weather_day_20261128/<code>_verified.png` |
+
+白天采集会额外写一份 `abnormal_weather_<code>_zh.png` 供旧缩略图入口使用。
+拼版预览 `docs/abnormal-weather-contact-sheet-day.png` / `docs/abnormal-weather-contact-sheet-night.png`。
+代码：17 小雨 / 18 中雨 / 19 大雨 / 21 雷阵雨 / 22 暴雨 / 23 大暴雨 / 24 特大暴雨 / 25 暴风雨 /
+30 冻雨 / 41 雨夹雪 / 33 小雪 / 34 中雪 / 35 大雪 / 36 暴雪 / 40 暴风雪 / 31 冰雹 / 43 沙尘 / 126 龙卷风。
+
+**一键运行成功率**（前端「异常天气卡片」直接点运行）：`scenario_abnormal_weather.py` 每次运行会自动
+①`sync_clock_offset()` 同步反代时间轴、②`ensure_location_permission()` 兜底定位权限（`pm clear` 会清运行时权限，
+权限丢了城市就空、永不出卡）、③最多 8 轮点掉协议页/权限弹窗直到天气主页就绪、④小部件连续 5 轮空则重启一次
+launcher 并补投 `WeatherTipsEvent`。实测 5/5 连续成功，单张约 25 秒。
+
+完整审计（含 Dev Tools 失败记录、dex 补丁细节、复现坑）见
+`docs/abnormal-weather-adb-audit.md`。
+
 ## 个人知识库授权卡片（蓝色底图 / 隐私合规）
 
 `personal_knowledge`，分组 `隐私合规`。这是规则 **`rule_id=10061`**
@@ -2224,6 +2404,85 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 `btn_negative` 文本变成 `إيقاف التشغيل` 但 rid 不变，所以按 rid + 控件树 bounds 点即可，
 不需要为中文/阿语各写一套坐标。
 
+## 视频/图片省存储卡片（PhoneMaster 低存储 · 图片压缩）
+
+`storage_saving`，分组 `存储清理`。卡不是 TACS 规则评出来的，而是 **PhoneMaster 自己发**的：
+`serviceId=00211`、`intentId=transsion.intent.aitips.AITIPS_STORAGE`、卡名 `Aitips_Storage`
+（TPK `com.transsion.phonemaster.tpk`，2*2，entry `suggestions_launcher`）。
+PhoneMaster 侧的入口是 `u;->l(String jumpType, long size, String type)` → `q6;->i(Lyn/a;)V` →
+`AtomicCoreUtils.sendAtomicCoreData`；**外部 provider（`Network/suggest_clean`）和 FileManagerX
+banner 都只是另一条岔路，实测不需要它们**。
+
+### 三条链路事实
+
+1. **扫描只在灭屏任务里跑**。`ClientTaskService` 收到 `run task=ur.i`（SCREEN_OFF）后，
+   六个 worker 各自 `work.`，其中低存储那条会先跑 `IMAGE_COMPRESS` / `VIDEO_COMPRESS`
+   （`GlobalScanManager`），把结果写 sp：`image_compress_size` / `video_compress_size`
+   （`lowstorage/m;->g(J I)V`，日志 `LowStorageScan: startFinish2 <idx>`）。
+2. **发卡在解锁那一刻**，不在扫描结束那一刻：扫描结果先落 sp，解锁回桌面后 launcher 从 TACS
+   拉到卡片。实测解锁后 9 秒 ~ 2 分钟上屏，和「锁屏 2 分钟」没有必然关系。
+3. **频控 sp 会挡住重复发卡**（`last_card_show_time` / `card_show_type` /
+   `card_no_click_count`，同档 3 天、换档 7 天）。`pm clear com.transsion.phonemaster`
+   是最可靠的复位手段，场景 `reset_freq=1` 时默认执行。
+
+### 三档闸门（`lowstorage/j;->l()`）
+
+分母是 `n6.g()`：`/data` 总量向上取整到 2 的幂 GB —— 本机 99.4G 报成 **128G**；
+分子是 `n6.b()`（可用字节），也就是判据用**可用占比**，不是已用占比。
+
+| 档 | 可用/总 | 额外闸门 | 本机实测 |
+|---|---|---|---|
+| A | >50% | 7 天 + 图片总量<总量 10% | 图片压缩 3.15 GB |
+| B | 20%~50% | 7 天 + 容量档位（128G 档要可压缩 ≥3G）+ 10% | 图片压缩 3.15 GB |
+| C | <20% | 7 天 + 10% | 图片压缩 3.15 GB |
+
+- **10% 闸门是硬上限**：`image_all_size/total >= 0.1` 直接不发卡。以 128G 为分母约 12.8G，
+  按策略压缩比 0.67 算，图片可压缩量上限约 4.2G —— 规格里 B 档「视频/图片 >5GB」
+  在这台机器上物理不可达，先被 10% 闸门拦掉。
+- B 档的容量档位实测落 64~128G 段（阈值 2G）；A/C 档没有档位比较，只有 7 天 + 10% 两道。
+- **视频压缩卡（`type="24"`）产品侧写死 `return null`**，永远发不出来；`VIDEO_COMPRESS`
+  还要求真实可解码的视频容器（`MediaMetadataRetriever` 取首帧），fallocate / screenrecord
+  造的假 mp4 都过不了。所以场景只做「图片压缩」这条真实可达的分支，`result.media` 里如实回报。
+
+### 素材与水位怎么造（`scenario_storage_saving.py`）
+
+- **图片**：PC 端 PIL 现造 **N 张互不相同**的 2000x3000 随机噪声 JPEG（各 19MB，
+  `quality=98, subsampling=0`），推到 `/data/local/tmp/ss_src/imgNNNN.jpg`，再在设备上
+  逐张 `cp` 到 `/sdcard/DCIM/Camera/StorageSaving/`（只动这个自建目录），
+  `content call --uri content://media --method scan_volume --arg external_primary` 入库。
+  **每张必须不一样**：拿同一张母本 `cp` 出 N 份，字节完全一致，会被重复文件扫描器聚成
+  「重复文件清理 9.50 GB」卡，抢在图片压缩分支之前命中（实测 `businessDataLen=739`、
+  卡面「重复文件清理 9.50 GB」）。随机噪声本身就不可再压缩，正好喂给 IMAGE_COMPRESS。
+  **push 后一定要走 `scan_volume`**：只发 `MEDIA_SCANNER_SCAN_FILE` 广播会留下
+  `is_pending=1` + `_size=NULL` 的行，扫描器读不到；`content update ... is_pending` 会被
+  MediaProvider 以 "not part of well-defined collection" 拒绝。
+- **水位**：填充块用 `fallocate -l 1G /data/local/tmp/ss_fNNN.bin`。**必须放
+  `/data/local/tmp`**——同分区、但不在任何扫描器视野里；放 `/sdcard` 会被 LARGE_FILE /
+  重复文件扫描器抓成「大文件清理」「重复文件清理」卡，抢在压缩分支之前命中。
+- 单张图片要 **<50MB**：`ns/c;->H()J` 的大文件阈值在 64~128G 档是 50,000,000 字节，
+  超过就会被 LARGE_FILE 抢先。19MB 正好安全。
+
+### 实测（X6766，Android 17）
+
+| 档 | 可用 | 图片总量 | 可压缩量 | 扫描行 | 卡面 |
+|---|---|---|---|---|---|
+| A | 55.5%（71.0G） | 9.56G | 2.94G | `startFinish2  0` | 图片压缩 3.15 GB / 18.59 GB/128 GB |
+| B | 34.2% | 9.51G | 3.14G | `startFinish2  4` | 图片压缩 3.15 GB |
+| C | 14.5%（18.6G） | 9.59G | 3.16G | `startFinish2  23` | 图片压缩 3.15 GB / 18.59 GB/128 GB |
+
+`startFinish2` 后面的数字是 `m.i` 列表里命中的下标，**不同档位完全不同，不能拿来推 type**；
+判「到底出了哪张卡」只看 launcher 侧 `TpkServiceCard onCardExposed call Aitips_Storage` +
+`Aitips_widget_exposure`，以及截图。
+`i2.k` 那套日志（`conformSize` / `compressTips`）在本机永远打不出来（`i2.h()` 恒 false），
+别拿它当判据。
+
+### 找卡：智慧建议是竖向轮播
+
+卡位里可能堆着天气卡（`mPriority:690000`）、课程表卡、存储卡（`180000`）等多张，默认只显示
+优先级最高的那张 —— 只 dump 当前屏会一直判「没出卡」。场景用
+`card_probe.find_card_fast(..., flips=3)`，在卡位里竖滑（`input swipe 789 900 789 620 300`）
+翻 2~3 张，实测第 3 屏才翻到「图片压缩」。
+
 ## 界面
 
 界面按「场景目录 / 工作台 / 实时画面」三块重做，场景数涨到 30+ 也不会挤：
@@ -2263,14 +2522,24 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 
 | 位置 | 内容 | 哪些卡有 |
 | --- | --- | --- |
-| 收藏按钮**上方** | `第几次触发 ［第 1 次（当天，默认）］` | 只有带频控的卡（后端注入 `trigger_no`） |
+| 收藏按钮**上方** | 后端标了 `inline: true` 的那个 `select` 参数（如省存储卡的 `存储档位`）；没有就退回 `第几次触发 ［第 1 次（当天，默认）］` | 前者按场景声明；后者只有带频控的卡（后端注入 `trigger_no`） |
 | 收藏按钮**下方** | `将以「［中文］」的方式触发` | 全部卡（后端恒补 `locale`） |
 
-两行里的值都是**行内下拉**：语言名本身就是按钮，点开在 body 里 Teleport 出 listbox
-（`中文 / 英语 / 阿拉伯语`），选中即写进 `state.params`，随运行按钮一起提交。
+**上方那一行优先用「场景自己指定」的档位，而不是千篇一律的「第几次触发」。**
+卡片参数里写 `"inline": True`（目前只对 `select` 生效），后端就原样下发，
+前端 `ScenarioStage.vue` 的 `inlineTopOf(it)` 先找 `inline === true && type === "select"`
+的参数，找不到才退回 `trigger_no`。省存储卡就是这么把「存储档位」顶上去的：
+它的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 / noClickCount≥3 时 2 天），
+跟「测第几次 → 顺延设备日期」没关系，场景默认 `pm clear PhoneMaster` 已把频控复位，
+所以 `main.py` 在注入之后又把 `trigger_no` 从它的参数表里摘掉了
+（`_allowed_params` 仍放行这个键；`auto_retry` 保留 —— 这张卡跑得慢、卡位又常被天气卡
+挤掉，要不要自动重试值得让人自己勾）。
+
+两行里的值都是**行内下拉**：语言名/档位名本身就是按钮，点开在 body 里 Teleport 出 listbox
+（`中文 / 英语 / 阿拉伯语` 或 `A/B/C`），选中即写进 `state.params`，随运行按钮一起提交。
 实现集中在 `web-src/src/actions/params.ts` 的 `INLINE_PARAM_KEYS` / `isInlineParam()`、
 `ScenarioStage.vue` 的两个 `.stage-paramline`、以及 `_stage.scss` 里同名的那一段；
-`ParamsPop.vue` 按同一份名单把这两项从浮层里滤掉。
+`ParamsPop.vue` 按同一份名单（键名 + `inline` 标记）把这两项从浮层里滤掉。
 
 三个选项对应写进系统的语言 tag：
 
@@ -2369,6 +2638,9 @@ HTML / CSS / JS。除 `id / title / tag / desc / params / specs` 外，可按需
 
 首次运行每种卡片类型会走一次原 UI 建 fixture，**这一次是慢的**；登记成功后
 后续都走极速更新。`fixtures.json` 按设备串号保存，多设备互不影响。
+日历首次 UI 新建入口会优先识别 dateTitle、月/周网格与添加按钮，避免新版月视图
+同样存在 btn_more、却没有旧 qv_title 时被误判成详情页并退出桌面。只有确认是
+日历子页才按返回；离开日历时重新启动一次，不在桌面连续返回或反复关闭不存在的弹窗。
 
 想一次把全部重要日类型都预置好（每种类型首轮仍会打开一次日历），可运行：
 
@@ -2488,20 +2760,21 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_power_saving.py` | 停电建议：停电省电提醒卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 TPK 64379 的 `pages/index_v2.json`（`cardData.pageId` 换页），不需要 root / KPLC 公告 / 改时区 / mock 电量；`mode=real` 才是原来的 root 链路（mock 电量 30% + KPLC 查公告 → 时间 12:30 → 息屏 10s → 解锁出卡） |
 | `scenario_power_restore.py` | 停电建议：停电恢复卡片。**主路 `mode=mock`（默认）** 直投 TPK 64379 的 `pages/index_v3.json`，不需要 root；`mode=real` 才是原链路（先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡）。**英文标题必须 `Power restoration`**，`Power restored` 会被 TPK 截断成 `Power restore…` 导致识别不上 |
 | `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain（直投 `direct` 与调试页 `mock` 触发方式已删除） |
+| `scenario_abnormal_weather.py` | 路况天气：异常天气卡片 18 种（规则 10008）。**走本机反代**：天气 App `.035` 补丁包把 Retrofit Base URL 指向 `https://127.0.0.1:8899/aaaaaaaaaaaaaaaa/`，`tools/local_weather_mock.py --tls` 改写 `/weather/hours` 前两条与 `/v2/realtime` 的 `timeZ`，再刷新天气 → 发 `WeatherTipsEvent` → 识别桌面「未来 1 小时内预计有 X。」卡片。采集脚本 `tools/collect_apifox_weather.py --variant {day,night}`；产物 `web-src/public/cards/abnormal_weather_<code>_{day,night}_zh.png`（白天/夜空两套，靠设备时钟切换皮肤；每次运行自动同步时钟偏移与定位权限）。详见 `docs/abnormal-weather-adb-audit.md` |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
 | `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 MOCK 入口（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。入口组件**运行时探测**：`resolve_channel()` 先看 atomicbrain 的 `.debug.DebugService`（老固件），没有就改走 DemoHost `com.example.tpk.client/.RuleMockService`，缺包时 `ensure_demo_host()` 自动从共享盘装 `DemoHost-16.02.00.000-3cff59d-0721-release_signed.apk`，两个入口都没有才报错。含 `device_lang` / `inject` / `dispatch_ok` / `dispatch_error` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`；所有走直投的场景共用这套通道 |
 | `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 MOCK 入口（组件由 `card_inject.resolve_channel` 挑，`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |
-| `scenario_flight.py` | 出行&快递服务：航班出行卡片（`serviceId=65376`）。**主路** mock 直投，三语言各实测出卡；**备路**保留用户口径的「发航班短信 → 起飞前 24h/6h 前 1 分钟 → 息屏 1 分钟 → 解锁」，但真实链路在 `rule/engine/flight/FlightManager.isEnabled()` 里被 `IS_FANS_ROM`（ROM 属性 `persist.sys.fans.support=1`）挡死，非 FANS 版 ROM 上必然不出卡且无日志。`mode=auto` 先真实后直投 |
+| `scenario_flight.py` | 出行&快递服务：航班出行卡片（`serviceId=65376`）。**主路** mock 直投，三语言各实测出卡；**备路**保留用户口径的「发航班短信 → 起飞前 24h/6h 前 1 分钟 → 息屏 1 分钟 → 解锁」，真实链路在 `rule/engine/flight/FlightManager.isEnabled()` 里被 `IS_FANS_ROM`（属性 `persist.sys.fans.support=1`）门控，现在由 `trip_environment.ensure_fans_pipeline()` 在 root 机上自动 setprop 打开（不要求出厂 FANS 版），补不上才报错。`mode=auto` 先真实后直投 |
 | `scenario_aviation_common.py` | 航空三张附属卡（易安检 / 行李转盘 / 接驳建议）的公共直投骨架：`run_card`（投卡 + 滑轮播找卡）、`run_generic`（统一 `run()`）、`reset_tpk_registry`（`pm clear com.transsion.atomiccore` 重建 TPK 注册表）。某张卡直投后报 `filter by service not found` 时，用 `reset_tpk_registry` 即可 —— 设备 Room 库只登记 133 条 TPK，APK `assets/prebuild_tpk` 有 156 条，clear 之后 `prebuildTpkToDownloadInfo` 会重新导入 |
 | `scenario_airport_security.py` | 出行&快递服务：易安检预约卡片（`serviceId=01468`）。mock 直投 `AITIPS_Airport_Security`。真实规则 `rule_id=10099` 里带 `app installed check ability`（`values=["com.eg.android.AlipayGphone"]`），所以真实链路**必须装了支付宝**才出卡 —— 这就是「下了支付宝才出易安检」的代码级出处；直投不经过规则引擎，没装支付宝也能出。卡片 `onClickCard` / `onClickReserve` 都是 `alipays://` deeplink，没装支付宝点了没反应。`trigger_app` 参数（`resolve_alipay`）可自动装/卸支付宝 |
 | `scenario_transfer_variant.py` | 出行&快递服务：接驳建议卡的 UI 变体（`transfer_ride_taxi_only` / `transfer_ride_transit_only`，也含 `index` 那一页）。**只换 `cardData.pageId`、不动设备**，用来复现「只装滴滴 → 底部只剩打车」「只装支付宝 → 底部只剩公交地铁」。共用 `scenario_transfer_ride` 的 intentId / 文案 / 关键词，只是 `variant_keywords()` 按页收窄 |
 | `transfer_apps.py` | 接驳 / 易安检两条链路的 App 前置：`resolve()`（接驳，装/卸滴滴+支付宝并返回 pageId）、`resolve_alipay()`（易安检，只管支付宝）、`ensure_alipay()`（共享盘 XAPK 自动装）、`ensure_didi()`（共享盘 `Didi_8.0.20_arm64.apk` 自动装）、`_uninstall()`。全部只用 `pm path` 查、`adb install/uninstall` 动手，**不碰下载** |
-| `scenario_baggage_carousel.py` | 出行&快递服务：行李转盘卡片（`serviceId=22568`）。mock 直投 `AITIPS_Baggage_Carousel`，渲染字段 `tvFlightNo / tvBaggageNo / tvBaggageLabel / tvFromCode / tvToCode / tvDepartsTime / tvArrivesTime`。这张卡在 atomicbrain 的 81 个预置规则 json 里**没有对应规则**，真实链路只能靠云端 regular 配置，所以只走直投 |
+| `scenario_baggage_carousel.py` | 行李转盘（`serviceId=22568`）：SmsMock 短信 → 原生 FlightService → 到达状态/转盘卡。测试接口提供 PUSH、已到达及真实 BaggageID；同日调到到达后，完成后恢复服务端数据，保留设备频控，无直投兜底 |
 | `scenario_transfer_ride.py` | 出行&快递服务：接驳建议卡片（`serviceId=40503`）。mock 直投 `AITIPS_Transfer_Ride`，渲染字段 `tvTitle / tvSubtitle / tvTaxiLabel / tvTransitLabel`。规则 `rule_id=10100` 只有一条恒满足的空条件，但它只在航班抵达后由 `FlightManager` 发出，所以真实链路同样被 fans 门槛挡住 |
 | `scenario_train_transfer.py` | 出行&快递服务：火车待出行接驳卡片。**就是 `scenario_transfer_ride.py` 那张卡的火车变体**（同一个 TPK 40503、同一个 intentId），只是把 `tvTitle` 换成 TPK i18n 里现成的 `train_arrived`「火车将发车」。复用 `scenario_aviation_common.run_generic`，实测三语各 3 轮全中 |
 | `scenario_train_gate.py` | 出行&快递服务：火车检票口变更卡片（`serviceId=49171`，`AITIPS_Train_Reminder_China`）。**不是新卡**，是 TPK `trainreminder_China` 换 page 到 `index_ticket_gate_change.json`；切页靠载荷顶层 `cardData.pageId`。黄方块控件 `tvGateChangeChip` 贴在 `tvGateNo` 右边。`change=False` 出无黄方块的常态页。火车四条真实入口全被 fans 挡，只有直投。实测 5/5 = 100%，约 26 秒 |
 | `scenario_flight.py` 的 `variant="delay"` | 出行&快递服务 / `flight_delay` 场景：航班延误卡片。同样是 TPK `65376` 换 page 到 `index_depart_delay.json`，黄方块控件 `tvStatus` 贴在 `tvDepartsTime` 右边，同时 `checkInVisibility`/`separatorVisibility` 变 `gone`。延误分支被 `IS_FANS_ROM` 挡，`run()` 里强制 `mode="mock"`。实测 5/5 = 100%，约 31 秒 |
-| `scenario_life_card.py` | 生活：导航 / 听歌 / 视频 / 音乐 / 听书五张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（21 时钟推过「上次出卡+间隔」/ 22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
+| `scenario_life_card.py` | 生活：导航（高德 / 腾讯 / 百度）/ 听歌 / 视频 / 音乐 / 听书七张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（21 时钟推过「上次出卡+间隔」/ 22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
 | `locale_kit.py` | 三语词表与解析：月份/星期/阿拉伯-印度数字归一化、日期格候选、UI 标签表、RTL 方向判定 |
 | `locale_switch.py` | 触发语言切换：`cmd locale set-device-locale` 即时生效（不重启），并还原语言列表；老系统退回重启路径 |
 | `seed_important_days.py` | 一次性预置生日/纪念日/考试/观演日/重要日五类 fixture |
@@ -2514,6 +2787,7 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `tools/gms_guard.py` | **LK7k 防自动重置守护**：GMS 被重新启用就再次 `pm disable-user`，同时盯前台窗口，命中 ZTP `FactoryResetActivity` 就按 BACK。`--once` 单次排查，默认常驻；日志 `_gms_guard/guard.log` |
 | `tools/install_gms_guard.ps1` | 把 `gms_guard.py` 挂到当前用户「启动」文件夹并立刻拉起；`-Status` 看状态，`-Uninstall` 移除。不需要管理员 |
 | `tools/check_train_deadlock.py` | **火车卡 has cache 死局自愈的回归**：打桩 `_fans_rom=False` + 让 `CLEAR_TRAIN_CHECK` 空操作，造出「残留行程发车在未来」的死局，跑 `scenario_train_card.run()`，断言走了自愈（删短信 → `TRAIN_SET size=0` → 重发）且卡片出得来。`python tools/check_train_deadlock.py --wait 40`，跑完自动恢复设备时间与收件箱 |
+| `scenario_storage_saving.py` | 存储清理：PhoneMaster 低存储「图片压缩」卡片（`AITIPS_STORAGE` / `00211`）。按可用空间分 A/B/C 三档（>50% / 20%~50% / <20%），自造可压缩图片素材 + `/data/local/tmp` 填充块调水位，再「改时间 → 进 Phone Master → 灭屏等扫描 → 解锁」出卡。视频压缩卡产品侧不下发，实际只走图片分支 |
 | `fixtures.json` | 设备 fixture 登记（首次 seed 后自动生成；可删除重置） |
 
 ## 性能
@@ -2555,6 +2829,48 @@ dump 慢是因为每次都要在设备侧起一个 JVM，换 `--compressed` 或�
 6. 解锁轮询把锁屏与焦点查询合并成一次 `dumpsys`（`window_info`），每次省 ~0.17s；
 7. 砍掉几十处固定 `sleep`（2.5s/2s/1.5s），改成"短沉降 + 命中即走"；
 8. `wm size`、设备型号缓存一次，避免整条流程反复往返。
+
+### dump 熔断 + logcat 优先（LK7k / Android 17 实测）
+
+上面那套"少 dump"的思路建立在「dump 虽然慢但拿得到」这个前提上。LK7k
+（`1647125633004405`）不满足这个前提：单次 dump **4~6s**、而且常常只写出半个
+XML（文件 1916 字节、没有 `</hierarchy>`），`--compressed` 直接报
+`null root node`；连续 dump 3~4 次还会把设备侧 adbd 打崩（`device not found`，
+只能 `adb kill-server; adb start-server` 救回来，手机侧 USB 接口一度整个消失）。
+
+所以 `phone_ctl.Device` 加了**熔断**，场景层改成**其它信号优先**：
+
+| 层 | 机制 |
+|---|---|
+| `Device._dump_via_file` | 默认只跑 **1 轮**、轮询窗口 2.5s（原来 2 轮 × 5s）；失败不刷日志 |
+| `Device.dump` | 连续 2 次读不到 → `_dump_fail_until = now + 25s`，期间**直接抛 `UiError`**（`[info] 控件树连续 N 次读不到，暂停 dump 25s`）；`/dev/tty` 分支再加 6s 总预算，到点就放弃 |
+| `scenario_worship_mode._dump_retry` | 默认次数 **8 → 2**，去掉每轮 0.8s 的 sleep。**任何调用方都必须把 `[]` 当"读不到"、立刻走 logcat / 固定坐标兜底** |
+| `at_launcher_home` | dump 抛 `UiError` 时 `return True`（刚按过 HOME、焦点在桌面就当它是首页）——否则回首页会反复重试 |
+
+礼拜模式场景因此换掉了三处"靠 dump 判断"：
+
+1. **读礼拜时刻**：`_read_clock_home` 不再 `sleep 4.0` + dump，改成
+   `_wait_clock_logcat()` 轮询 `logcat -d -b all`（0.64s/次），等
+   `MuslimAlarmFragment: alarmTime: HH:MM` 满 6 条立刻走人。只有不足 5 个时刻时
+   才补一次 `_dump_retry(tries=2)` 兜底。
+2. **判断穆斯林时钟开关**：`checkMuslimClock:state=1` 出现在 logcat 里就说明总开关
+   是开的，直接跳过「更多 → 穆斯林时钟设置页」那两次 dump。
+3. **判断卡片是否派发**：`_trigger_once` 里原来的 `sleep(wait_sec)`（10s）死等，
+   改成 `_wait_card_logcat()` 轮询 `sendTrackingBundle:intentId=... action=show` /
+   `onCardExposed CardConfig[...]`，一出现就往下走（卡片多在解锁后 2~4s 派发）；
+   超时才继续认卡。认卡本身先走 `find_card_fast`（不翻页、~2.5s），只有 logcat
+   确认派发时才多翻 2 屏。
+
+另外两处廉价判定也顺手加上了：
+
+- `_worship_mode_on` 先读 `settings get global zen_mode`（0.07s）：`0` ⇒ 礼拜模式
+  必关（只用它证否；`1` 也可能是别的勿扰，不作正证）。命中就完全跳过
+  `am start` + 两次 dump 的设置页往返。
+- `_ensure_tacs_ready` 在意图定义与 TPK 服务 `18808` 都在时**跳过重建**
+  （`pm clear` + 3s 静置 + 查询轮询是这里最大的固定开销，而重建是幂等的）。
+
+场景里的固定 `sleep` 也压了一轮：断网/恢复 `settle` 5s → 2s、`_ensure_tacs_ready`
+的查询间隔 2.0s → 1.2s 且改成"先查再睡"。
 
 ## 注意
 

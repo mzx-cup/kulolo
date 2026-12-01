@@ -220,6 +220,44 @@ def resolve(dev: Device, r, trigger_app: str, drop_other: str = "1") -> str:
     return card_inject.PAGE_TRANSFER_BOTH
 
 
+def ensure_real(dev: Device, r, trigger_app: str = "", drop_other: str = "1") -> str:
+    """真实链路（短信/感知管线）出卡前的接驳 App 前置。
+
+    和 resolve() 只差在 key="" 这一档：
+      * 直投模式下「照设备现状」是忠实复现（两个都没装也能把卡画出来）；
+      * 真实链路不行 —— TrainChinaUtils.maybeSendTransferRide 一进来就查
+        ``PMUtils.isAppInstalled``，两个都没装直接打
+        ``transferRide:skip no didi/alipay`` 然后 return，卡**永远不会**出现。
+        用户看到的现象就是「接驳卡怎么都不出」，跟 fans 一点关系都没有。
+
+    所以真实链路的自动档改成「两个都没有就装滴滴」：滴滴是 76MB 单 APK，
+    支付宝是 388MB 的 XAPK 要拆包 install-multiple，慢一个量级。
+    """
+    key = trigger_app if trigger_app in TRIGGER_APPS else ""
+    if key == "":
+        didi = installed(dev, DIDI_PACKAGE)
+        alipay = installed(dev, ALIPAY_PACKAGE)
+        if didi or alipay:
+            page = _page_for_installed(didi, alipay)
+            r.ok(f"真实链路按设备现状选页：{page}（滴滴 {'有' if didi else '无'}、"
+                 f"支付宝 {'有' if alipay else '无'}）")
+            return page
+        r.step("真实链路要求至少装一个接驳 App（两个都没装时 TransferRideIntent "
+               "resolvePageId() 返回 null、根本不出卡），先自动装滴滴")
+        ensure_didi(dev, r)
+        r.ok(f"滴滴已就位，本次真实链路走 {card_inject.PAGE_TRANSFER_TAXI_ONLY}")
+        return card_inject.PAGE_TRANSFER_TAXI_ONLY
+
+    if key == "none":
+        resolve(dev, r, key, drop_other)
+        raise UiError(
+            "真实链路选了「都不装」：TransferRideIntent.resolvePageId() 会返回 null，"
+            "卡片本来就不会出现（日志串 transferRide:skip no didi/alipay）。"
+            "想验证这张卡请选「自动」或「只要滴滴 / 只要支付宝」。")
+
+    return resolve(dev, r, key, drop_other)
+
+
 def resolve_alipay(dev: Device, r, trigger_app: str, drop_other: str = "1") -> None:
     """易安检卡（TPK 01468）的同类开关：只装/卸支付宝。
 

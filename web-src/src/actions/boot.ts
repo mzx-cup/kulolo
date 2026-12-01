@@ -6,6 +6,7 @@ import { buildGroups, currentVisible, loadPrefs, selectScenario, applyInitialCol
 import { loadDockPage, loadDismissObs } from "./dock";
 import { syncMetaColor } from "./theme";
 import { toast } from "./toast";
+import { loadRunHistory } from "./analytics";
 
 /** 首次加载：拉场景 → 建分组 → 恢复上次选中的那个。 */
 
@@ -14,6 +15,7 @@ export function initTheme(): void {
   /* dock 页码（触发/消失）与消失检测记录一并恢复 */
   loadDockPage();
   loadDismissObs();
+  loadRunHistory();
   const saved = readText(STORAGE_KEYS.theme) ?? "dark";
   const valid = ["dark", "light", "rose", "mint", "violet", "midnight"];
   const t = (valid.includes(saved) ? saved : "dark") as "dark" | "light" | "rose" | "mint" | "violet" | "midnight";
