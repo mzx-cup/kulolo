@@ -104,7 +104,9 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
     // 沉浸图库优先：跨国/跨城那批「同一次触发可能出哪几张」，一组摆开。
     // 火车卡六个 UI 变体不走沉浸图库了（同一张卡的六个 page 摆一起分不清，
     // 现在各显示各的），改由 variant 报出「这一页叫什么」。
-    sub: id === "abnormal_weather"
+    sub: SHOT_ONLY.has(id) && shot
+      ? `真机实拍 · ${shot.where === "lock" ? "锁屏" : "桌面"}识别`
+      : id === "abnormal_weather"
       ? `${gallery.length / 2} 种异常天气 × 白天/夜空两套卡面 · 真机实拍 · 按天气代码归档`
       : gallery.length > 1
       ? `同一次触发可能出的 ${gallery.length} 张卡 · ${gallery.map((a) => a.label).join(" / ")}`
@@ -122,6 +124,9 @@ export function zoomLabel(): { title: string; sub: string; src: string } {
     src: artFor(id),
   };
 }
+
+/** 沉浸页只放真机实拍的场景（不垫示意素材图）。 */
+const SHOT_ONLY = new Set(["storage_saving_img", "storage_saving_video"]);
 
 /** 灯箱要陈列的整组图。
  *
@@ -144,6 +149,9 @@ export function zoomGallery(): CardLangArt[] {
      语言就多一张那种语言的真机照片，不顶掉任何一张。单图卡同理：有素材图
      又有实拍时两张都摆出来（素材在前、实拍在后），不再用实拍顶掉素材。 */
   const shot = shotOf(state.cardZoomId);
+  // 省存储这两张卡只有一版卡面，素材库那张是设计稿示意；用户要求沉浸页
+  // 一律看真机实拍 —— 有实拍就只摆实拍，不再把示意素材图垫在前面。
+  if (shot && SHOT_ONLY.has(state.cardZoomId)) return [shotSlot(state.cardZoomId, shot)];
   if (langs.length) {
     if (shot) langs.push(shotSlot(state.cardZoomId, shot));
     return langs;

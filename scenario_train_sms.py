@@ -3,6 +3,7 @@ import datetime as dt
 import time
 
 import card_probe
+import train_routes
 import transfer_apps
 from phone_ctl import Device, KEY_HOME, UiError
 from scenario_birthday import Runner, _prepare, set_system_datetime, device_date
@@ -122,9 +123,42 @@ def watch(dev, r, number, wait_sec, transfer=False):
     raise UiError(f"短信已写入并调时，未在智慧建议中识别到 {number} {'接驳' if transfer else '出行'}卡")
 
 
+def _pick_trip(rows, day, r, after=None, window=None):
+    """从 12306 候选里挑一班测试接口认的、且写短信窗口不跨日的车次。
+
+    12306 是公开余票库，测试服务只覆盖其中一部分车次（/api/train/status
+    查不到会抛错），所以必须逐个用测试接口验一遍，再按发车时刻挑第一条
+    满足窗口的。after 给改签用：必须晚于原车次；window 是最大间隔。
+    """
+    usable = []
+    for row in rows:
+        try:
+            depart = query_trip(row["no"], row["from_station"], day.isoformat())
+        except UiError as exc:
+            r.log(row['no'] + ' 测试接口没有当天计划，跳过：' + str(exc))
+            continue
+        if (depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES)).date() != day:
+            r.log(row['no'] + ' 发车 %02d:%02d 太早，写短信窗口会跨日，跳过' % (depart.hour, depart.minute))
+            continue
+        if after is not None:
+            if not depart > after:
+                continue
+            if window is not None and depart > after + window:
+                continue
+        usable.append((row, depart))
+    if not usable:
+        return None, None
+    # 12306 的第一条常是 05:53 的早班，写短信要退到凌晨 02:52、出卡也在凌晨，
+    # 观测和频控都容易踩坑。优先挑 08:00~21:00 发车的，找不到再退回最早那条。
+    for row, depart in usable:
+        if 8 <= depart.hour <= 21:
+            return row, depart
+    return usable[0]
+
+
 def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="G14",
         train_station="上海虹桥", travel_date="", day_offset=0, wait_sec=60,
-        trigger_app="", drop_other="1",
+        dep_city="", arr_city="", trigger_app="", drop_other="1",
         control=None, confirm_fn=None, ask_fn=None):
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
@@ -146,13 +180,47 @@ def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="
     if day != device_date(dev):
         raise UiError("短信频控验证要求行程与手机当前测试日一致，不自动换日")
     number, other = train_no.strip().upper(), changed_train_no.strip().upper()
-    r.step(f"查询真实车次：{day} {number}")
-    depart = query_trip(number, train_station, day.isoformat())
+    dep_city, arr_city = (dep_city or "").strip(), (arr_city or "").strip()
+    searched = []
+    if dep_city and arr_city:
+        # 用户填了「始发站/终点站」：按站对去 12306 查当天真实车次，逐个用测试
+        # 接口验一遍再挑。填了车次号就只在搜索结果里优先它，不会拿别条线路的
+        # 车次顶替（以前只认 train_no + train_station，换个城市就是查不到）。
+        r.step(f"按站对查 12306 真实车次：{day} {dep_city} → {arr_city}")
+        # 多取一些：测试接口只覆盖其中一部分车次，且第 1 条常是 05:53 的早班，
+        # 取 8 条的话经常凑不出一个白天发车的可用班次。
+        searched = train_routes.search(day, dep_city, arr_city, limit=40)
+        if not searched:
+            raise UiError(f"12306 没有查到 {dep_city} → {arr_city} 当天（{day}）的车次，请换一对车站或日期")
+        r.log("12306 候选：" + train_routes.describe(searched, limit=12))
+        if number and any(row["no"].upper() == number for row in searched):
+            searched.sort(key=lambda row: row["no"].upper() != number)
+        number = ""
+    if not number:
+        if searched:
+            row, depart = _pick_trip(searched, day, r)
+            if row is None:
+                raise UiError(f"12306 查到 {dep_city} → {arr_city} 当天车次，但测试接口没有可用班次或写短信窗口跨日："
+                              + train_routes.describe(searched, limit=8))
+            number, train_station = row["no"], row["from_station"]
+            r.ok(f"自动选中 {number} {train_station} {depart:%H:%M} 发车")
+        else:
+            r.step(f"查询真实车次：{day} {number}")
+            depart = query_trip(number, train_station, day.isoformat())
+    else:
+        r.step(f"查询真实车次：{day} {number}")
+        depart = query_trip(number, train_station, day.isoformat())
     new_depart = None
     if kind == "change":
-        if number == other:
-            raise UiError("改签必须使用不同车次，以新增第二趟行程")
-        new_depart = query_trip(other, train_station, day.isoformat())
+        if searched:
+            row2, new_depart = _pick_trip(searched, day, r, after=depart, window=dt.timedelta(hours=3))
+            if row2 is None:
+                raise UiError(f"12306 候选里没有晚于 {number}（{depart:%H:%M}）且 3 小时内的改签车次，请换一对车站或手填改签车次")
+            other = row2["no"]
+        else:
+            if number == other:
+                raise UiError("改签必须使用不同车次，以新增第二趟行程")
+            new_depart = query_trip(other, train_station, day.isoformat())
         if not depart < new_depart <= depart + dt.timedelta(hours=3):
             raise UiError("请选择晚于第一班、且在第一班发车后3小时内的改签班次")
     ensure_test_environment(dev, r)
@@ -164,8 +232,14 @@ def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="
     write_and_parse(dev, r, number, train_station, depart)
     set_clock(dev, r, depart - dt.timedelta(minutes=180))
     dispatch(dev, r, "TIME_TICK")
-    r.step(f"确认第一趟 {number} 出行卡")
-    hit = watch(dev, r, number, wait_sec)
+    if kind == "transfer":
+        r.step(f"等待 {number} 出发接驳卡")
+        set_clock(dev, r, depart - dt.timedelta(minutes=90))
+        dispatch(dev, r, "TIME_TICK")
+        hit = watch(dev, r, number, wait_sec, transfer=True)
+    else:
+        r.step(f"确认第一趟 {number} 出行卡")
+        hit = watch(dev, r, number, wait_sec)
     if kind == "change":
         r.step(f"保留第一趟，使用 SmsMock 方法写入 {other} 改签短信")
         insert_sms(dev, r, sender=_sender(dev), body=booking_body(other, train_station, new_depart, True))
@@ -176,10 +250,6 @@ def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="
         set_clock(dev, r, switch_at)
         dispatch(dev, r, "TIME_TICK")
         hit = watch(dev, r, other, wait_sec)
-    elif kind == "transfer":
-        set_clock(dev, r, depart - dt.timedelta(minutes=90))
-        dispatch(dev, r, "TIME_TICK")
-        hit = watch(dev, r, number, wait_sec, transfer=True)
     r.pre_hit = hit
     r.shot("火车改签" if kind == "change" else "火车出行")
     if not r.confirm():

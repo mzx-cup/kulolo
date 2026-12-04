@@ -21,6 +21,73 @@ class FlightApiTest(unittest.TestCase):
     def args(self):
         return dict(day=dt.date(2026, 11, 26), number="FM9101", source="query", lead_hours=6, manual={})
 
+    def test_cancelled_flight_is_skipped_for_next_candidate(self):
+        cancelled = {"code": 0, "data": {"status": "SUCCESS", "dataUpdateSource": "QUERY", "flights": [
+            {"FlightNo": "FM9101", "FlightDeptimePlanDate": "2026-11-26 18:15:00",
+             "FlightArrtimePlanDate": "2026-11-26 20:30:00", "FlightState": "提前取消",
+             "FlightCancelTime": None}]}}
+        flying = {"code": 0, "data": {"status": "SUCCESS", "dataUpdateSource": "QUERY", "flights": [
+            {"FlightNo": "MU5137", "FlightDeptimePlanDate": "2026-11-26 09:25:00",
+             "FlightArrtimePlanDate": "2026-11-26 11:50:00", "FlightState": "到达",
+             "BaggageID": "34"}]}}
+        def post(path, body):
+            return cancelled if body.get("flightNo") == "FM9101" else flying
+        with patch.object(api, "post", side_effect=post) as poster:
+            plan = api.prepare(**dict(self.args(), number=""))
+        self.assertEqual(plan["query"]["flightNo"], "MU5137")
+        self.assertTrue(any("已取消" in item for item in plan["skipped"]))
+        self.assertTrue(len(poster.call_args_list) >= 2)
+
+    def test_city_pair_without_flights_is_refused_not_silently_defaulted(self):
+        # 用户填了「重庆→成都」这种没有航班的城市对时，绝不能偷偷飞回上海→北京，
+        # 否则卡面城市对跟他填的完全不符。应直接给出可操作错误。
+        with patch.object(api, "post", return_value=original()) as poster:
+            with self.assertRaisesRegex(UiError, "没有真实航班"):
+                api.prepare(**dict(self.args(), number="", dep_city="重庆", arr_city="成都"))
+        self.assertEqual(poster.call_args_list, [])
+
+    def test_city_pair_prefers_candidates_from_offline_table(self):
+        rows = [{"no": "CZ2003", "dep_t": "14:20", "arr_t": "16:50"}]
+        with patch.object(api.flight_routes, "candidates", return_value=rows), \
+                patch.object(api, "last_flight", return_value=""), \
+                patch.object(api, "post", return_value={
+                    "code": 0, "data": {"status": "SUCCESS", "dataUpdateSource": "QUERY", "flights": [
+                        {"FlightNo": "CZ2003", "FlightDeptimePlanDate": "2026-11-26 14:20:00",
+                         "FlightArrtimePlanDate": "2026-11-26 16:50:00", "FlightState": "计划"}]}}) as poster:
+            plan = api.prepare(**dict(self.args(), number="", dep_city="重庆", arr_city="北京"))
+        self.assertEqual(plan["query"]["flightNo"], "CZ2003")
+        self.assertEqual(poster.call_args_list[0].args[1]["flightNo"], "CZ2003")
+
+    def test_remembered_flight_is_tried_first_then_cancelled_switches(self):
+        rows = [{"no": "CA1532", "dep_t": "14:00", "arr_t": "16:25"},
+                {"no": "MU5137", "dep_t": "09:25", "arr_t": "11:50"}]
+        cancelled = {"code": 0, "data": {"status": "SUCCESS", "flights": [
+            {"FlightNo": "CA1532", "FlightDeptimePlanDate": "2026-11-26 14:00:00",
+             "FlightArrtimePlanDate": "2026-11-26 16:25:00", "FlightState": "提前取消"}]}}
+        flying = {"code": 0, "data": {"status": "SUCCESS", "flights": [
+            {"FlightNo": "MU5137", "FlightDeptimePlanDate": "2026-11-26 09:25:00",
+             "FlightArrtimePlanDate": "2026-11-26 11:50:00", "FlightState": "计划"}]}}
+        def post(path, body):
+            return cancelled if body.get("flightNo") == "CA1532" else flying
+        with patch.object(api.flight_routes, "candidates", return_value=rows), \
+                patch.object(api, "last_flight", return_value="CA1532"), \
+                patch.object(api, "post", side_effect=post) as poster:
+            plan = api.prepare(**dict(self.args(), number="", dep_city="上海", arr_city="北京"))
+        self.assertEqual(plan["query"]["flightNo"], "MU5137")
+        self.assertEqual(poster.call_args_list[0].args[1]["flightNo"], "CA1532")
+
+    def test_all_candidates_cancelled_reports_actionable_error(self):
+        empty = {"code": 0, "data": {"status": "SUCCESS", "dataUpdateSource": "QUERY",
+                                     "flights": [{"FlightNo": "X", "FlightState": "提前取消",
+                                                  "FlightDeptimePlanDate": "2026-11-26 00:00:00"}]}}
+        def post(path, body):
+            item = copy.deepcopy(empty)
+            item["data"]["flights"][0]["FlightNo"] = body.get("flightNo", "X")
+            return item
+        with patch.object(api, "post", side_effect=post):
+            with self.assertRaisesRegex(UiError, "手动填写测试行程"):
+                api.prepare(**dict(self.args(), number=""))
+
     def test_query_uses_real_plan_and_does_not_mutate_snapshot(self):
         response = original()
         with patch.object(api, "post", return_value=response):
@@ -35,7 +102,7 @@ class FlightApiTest(unittest.TestCase):
         with patch.object(api, "post", return_value=original()) as post:
             with self.assertRaises(UiError):
                 api.prepare(**dict(self.args(), lead_hours=24))
-            self.assertEqual([c.args[0] for c in post.call_args_list], ["/api/flight/detail"])
+            self.assertEqual({c.args[0] for c in post.call_args_list}, {"/api/flight/detail"})
 
     def test_manual_fields_override_query_fields(self):
         manual = dict(depart_hour=17, depart_minute=0, arrive_hour=19, arrive_minute=0,
@@ -71,7 +138,7 @@ class FlightApiTest(unittest.TestCase):
         with patch.object(api, "post", return_value=original()) as post:
             with self.assertRaisesRegex(UiError, "首次入库"):
                 api.prepare(**self.args(), records=records)
-            self.assertEqual([c.args[0] for c in post.call_args_list], ["/api/flight/detail"])
+            self.assertEqual({c.args[0] for c in post.call_args_list}, {"/api/flight/detail"})
 
     def run_transaction(self, fail_body=False, fail_prepare=False, fail_restore=False):
         current = original()
@@ -120,6 +187,59 @@ class FlightApiTest(unittest.TestCase):
 
     def test_restore_failure_retains_recovery_snapshot(self):
         self.run_transaction(fail_restore=True)
+
+    @staticmethod
+    def stateful(detail_map):
+        """模拟服务端的 flight 业务存储：写进去的数据再读就是刚写的。"""
+        current = {}
+        def post(path, body):
+            number = body.get("flightNo")
+            if path == "/api/flight/detail":
+                return copy.deepcopy(current.get(number) or detail_map.get(number)
+                                       or {"code": 0, "data": {"status": "SUCCESS", "flights": []}})
+            current[number] = copy.deepcopy(body)
+            return {"code": 0}
+        return post
+
+    def test_remembered_flight_survives_cancel_and_records_auto_pick(self):
+        """上次那班被取消 → 这次自动换班并记下新班次；下次优先试新班次。"""
+        rows = [{"no": "CA1532", "dep_t": "14:00", "arr_t": "16:25"},
+                {"no": "MU5137", "dep_t": "09:25", "arr_t": "11:50"}]
+        cancelled = {"code": 0, "data": {"status": "SUCCESS", "flights": [
+            {"FlightNo": "CA1532", "FlightDeptimePlanDate": "2026-11-26 14:00:00",
+             "FlightArrtimePlanDate": "2026-11-26 16:25:00", "FlightState": "提前取消"}]}}
+        flying = {"code": 0, "data": {"status": "SUCCESS", "flights": [
+            {"FlightNo": "MU5137", "FlightDeptimePlanDate": "2026-11-26 09:25:00",
+             "FlightArrtimePlanDate": "2026-11-26 11:50:00", "FlightState": "计划"}]}}
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = "cloud_environment_type=1"
+        args = dict(self.args(), number="", dep_city="上海", arr_city="北京")
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(api, "state_dir", return_value=Path(tmp)), \
+                patch.object(api.flight_routes, "candidates", return_value=rows), \
+                patch.object(api, "post", side_effect=self.stateful(
+                    {"CA1532": cancelled, "MU5137": flying})):
+            api.remember_flight("上海", "北京", "CA1532")
+            self.assertEqual(api.last_flight("上海", "北京"), "CA1532")
+            with api.prepared_data(dev, runner, **args) as plan:
+                self.assertEqual(plan["query"]["flightNo"], "MU5137")
+            # yield 之后才记：只有真出卡才把新班次写成下次首选。
+            self.assertEqual(api.last_flight("上海", "北京"), "MU5137")
+
+    def test_manual_flight_is_not_remembered(self):
+        """手填行程的航班号未必属于该城市对，不能写进下次首选。"""
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = "cloud_environment_type=1"
+        args = dict(self.args(), source="manual", number="MU5137", manual=dict(
+            depart_hour=18, depart_minute=15, arrive_hour=20, arrive_minute=30,
+            from_city="上海虹桥", from_code="SHA", from_terminal="T2",
+            to_city="北京大兴", to_code="PKX", to_terminal="", checkin_table="C03-D07"))
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(api, "state_dir", return_value=Path(tmp)), \
+                patch.object(api, "post", side_effect=self.stateful({})):
+            with api.prepared_data(dev, runner, **args):
+                pass
+            self.assertEqual(api.last_flight("上海", "北京"), "")
 
     def test_production_environment_never_writes(self):
         dev = Mock(); dev.shell.return_value = "cloud_environment_type=0"

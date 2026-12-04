@@ -68,16 +68,27 @@
   align-items: center;
   gap: 12px;
   flex: none;
+  max-width: 48%;
   padding-bottom: 4px;
 }
 .stage-pos-num {
+  flex: none;
+  white-space: nowrap;
   font: 11px/1 var(--mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: .08em;
   color: var(--ink-3);
 }
-.stage-dots { display: inline-flex; gap: 5px; }
+.stage-dots {
+  display: inline-flex;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 3px;
+  scrollbar-width: none;
+}
 .stage-dots .dot {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -583,7 +594,7 @@
 }
 .stage-unsupported svg { width: 14px; height: 14px; flex: none; }
 
-/* 「未完成」：功能还没做出来（如视频省存储卡，产品侧写死不发卡），
+/* 「未完成」：功能还没做出来（目前没有这样的场景，视频卡已实现），
    和「此机型不支持」是两回事 —— 那个是这台机器跑不了（红棕、实线、带警告三角），
    这个是功能本身缺（灰、虚线、带时钟），一眼能分开，也不容易被当成报错。 */
 .stage-wip {

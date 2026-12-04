@@ -12,7 +12,10 @@ def requires_test_environment(scenario_id):
 
 
 def preserves_sms_frequency(scenario_id, params):
-    return ((scenario_id.startswith("train_") or scenario_id in ("flight_reminder", "flight_delay", "baggage_carousel"))
+    # transfer_ride 也接了短信+测试 PUSH：一旦据此重试，会重复写短信、重复消耗
+    # 行程频控，所以同样按「保留频控、不自动重试」处理。
+    return ((scenario_id.startswith("train_")
+             or scenario_id in ("flight_reminder", "flight_delay", "baggage_carousel", "transfer_ride"))
             and params.get("mode", "sms" if scenario_id == "flight_reminder" else "real") != "mock")
 
 

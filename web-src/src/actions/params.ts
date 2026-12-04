@@ -16,6 +16,12 @@ import type { ScenarioParam } from "@/types/api";
  *  提交体不受影响：collectParams 遍历的是完整 params，这两个 key 照样进 body。 */
 export const INLINE_PARAM_KEYS = ["trigger_no", "locale"] as const;
 
+export function usesTrainQuota(id: string | undefined, mode?: string | number): boolean {
+  const defaultMode = id === "train_first_show" ? "real" : "mock";
+  return ["train_first_show", "train_gate", "train_gate_change"].includes(id ?? "")
+    && ["real", "sms"].includes(String(mode || defaultMode).trim().toLowerCase());
+}
+
 /** 这个参数是否已经被搬到卡片上、不该再出现在浮层里。
  *
  *  两个来源：① 上面那份固定名单（触发语言 / 第几次触发）；
@@ -28,12 +34,22 @@ export function isInlineParam(p: { key: string; inline?: boolean } | string): bo
   return (INLINE_PARAM_KEYS as readonly string[]).includes(key);
 }
 
+/** 手填航班专属字段：自动查询用不到，手填模式才露出来。
+ *  导出给参数浮层，把它收进「手填行程」分组（默认收起，不然一屏全是三字码）。 */
+export const MANUAL_FLIGHT_KEYS = ["depart_hour", "depart_minute", "arrive_hour", "arrive_minute",
+  "from_city", "from_code", "from_terminal", "to_city", "to_code", "to_terminal",
+  "checkin_table", "baggage_no"];
+/** 自动查询时隐藏的字段。转盘号例外：自动查询也可能要手工指定。 */
+const HIDE_WHEN_AUTO = MANUAL_FLIGHT_KEYS.filter((k) => k !== "baggage_no");
+
 /** 自动查询采用接口字段，只在手填模式展示航线和时刻。 */
 export function isVisibleParam(key: string): boolean {
-  if (!["flight_reminder", "flight_delay"].includes(state.selected?.id ?? "")) return true;
-  const manual = ["depart_hour", "depart_minute", "arrive_hour", "arrive_minute",
-    "from_city", "from_code", "from_terminal", "to_city", "to_code", "to_terminal", "checkin_table"];
-  return !manual.includes(key) || state.params.flight_source === "manual";
+  const id = state.selected?.id ?? "";
+  if (id === "train_gate_change" && key === "new_gate") return false;
+  if (!["flight_reminder", "flight_delay", "transfer_ride", "airport_security",
+        "baggage_carousel"].includes(id)) return true;
+  if (state.params.flight_source === "manual" && ["dep_city", "arr_city"].includes(key)) return false;
+  return !HIDE_WHEN_AUTO.includes(key) || state.params.flight_source === "manual";
 }
 
 /** 场景切换时把参数重置成默认值 */

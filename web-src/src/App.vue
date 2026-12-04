@@ -1,6 +1,7 @@
 <script lang="ts">
 import { defineComponent, nextTick, onMounted, onUnmounted, ref } from "vue";
 import TheTopbar from "@/components/TheTopbar.vue";
+import GlassOptics from "@/components/GlassOptics.vue";
 import TriggerPage from "@/components/TriggerPage.vue";
 import DismissPage from "@/components/DismissPage.vue";
 import DockBar from "@/components/DockBar.vue";
@@ -31,6 +32,7 @@ export default defineComponent({
   name: "App",
   components: {
     TheTopbar,
+    GlassOptics,
     TriggerPage,
     DismissPage,
     DockBar,
@@ -181,6 +183,9 @@ export default defineComponent({
      *  强度分级一一对应。命中即写变量，没命中就什么都不做。 */
     const GLOW_SEL = [
       ".glow-target",
+      ".metric-card",
+      ".range-switch button",
+      ".sel-btn",
       ".panel",
       ".device-panel",
       ".catnav",
@@ -269,7 +274,7 @@ export default defineComponent({
     function onPointerDown(e: PointerEvent): void {
       if (e.button !== 0 || motionPreference.matches) return;
       const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(
-        ".commit,.vbtn,.btn,.filter,.icon-btn,.dock-btn,.stage-icbtn",
+        ".commit,.vbtn,.btn,.filter,.icon-btn,.dock-btn,.stage-icbtn,.range-switch button,.sel-btn",
       );
       if (!el || (el as HTMLButtonElement).disabled) return;
       const r = document.createElement("span");
@@ -394,6 +399,7 @@ export default defineComponent({
 </script>
 
 <template>
+  <GlassOptics />
   <!-- 背景层：柔光晕 + 简笔画散落底纹（太阳/云/树/房子/动物…随机排布） -->
   <div class="ambient" aria-hidden="true"><span class="doodles"></span></div>
   <a class="skip-link" href="#sc-title">跳到场景内容</a>

@@ -36,15 +36,13 @@ const CN_EXEMPT_IDS = new Set(["festival_shengdan", "festival_shengdanye"]);
 /** 依赖 root 的场景 id：停电建议三张卡要向 TceService 发 action，
  *  该服务受 signature|privileged 的 START_TCE_SERVICE 保护。
  *
- *  ⚠️ 但这三张卡**只有「只走真实链路」（mode=real）才需要 root**。
- *  它们的默认档是直投（mode=mock）：把 TPK intent 连同渲染字段交给
- *  atomicbrain 的调试服务，绕开规则引擎，几秒出卡、不碰 TceService、
- *  不需要 root（见 main.py 里三张卡 desc 的原文，以及
- *  scenario_power_outage.run() 里 `if mode == "mock"` 直接走 _run_mock 的分支）。
+ *  ⚠️ 这三张卡**现在默认就是真实链路（mode=real）**，所以默认档就需要 root。
+ *  只有显式把「触发方式」改成「直投（仅调试渲染）」才不需要 root —— 那条路
+ *  绕开规则引擎，只验证卡片渲染，不能代表链路通。
  *
- *  以前这里是按卡片 id 无条件拦的，结果是**任何非 root 机型上这三张卡整体
- *  置灰、连直投都跑不了** —— 后端明明有能跑的路径，前端却调不出来。
- *  现在改成按「当前选中的触发方式」判（realModeChosen），默认档放行。 */
+ *  历史上默认档是直投，非 root 机型上「一键运行」跑出的是直投卡；用户后来的
+ *  要求是「预选就是真实触发、不要自动切直投」，所以默认值改成 real，这里跟着
+ *  按「当前选中的触发方式」判（realModeChosen）。 */
 const ROOT_REQUIRED_IDS = new Set([
   "power_outage_warning",
   "power_outage_saving",
@@ -145,10 +143,10 @@ export function oobeBlockReason(
   if (ROOT_REQUIRED_IDS.has(sc.id) && realModeChosen(sc)) {
     const rt = root;
     if (rt && rt.is_root === false) {
-      return "设备未 root：停电建议卡片选「只走真实链路」时需要向 TceService 注入事件"
+      return "设备未 root：停电建议卡片默认走真实链路，需要向 TceService 注入常住区"
         + "（START_TCE_SERVICE 受 signature|privileged 保护，普通 shell 会被拒）。"
-        + "把「触发方式」改回「直投卡片（快，推荐）」就能跑，"
-        + "或者换 userdebug/eng 版机型 / 先执行 adb root。";
+        + "换 userdebug/eng 版机型 / 先执行 adb root；"
+        + "只验证卡片渲染时可把「触发方式」临时改成「直投」。";
     }
   }
 
@@ -185,7 +183,7 @@ export function oobeBlockLabel(
   if (!why) return "";
   if (tripRequiresRoot(sc!.id)) return "需要 root 手机";
   if (NON_NOTE_REQUIRED_IDS.has(sc!.id)) return "NOTE 系列不支持";
-  if (ROOT_REQUIRED_IDS.has(sc!.id)) return "只走真实链路需要 root";
+  if (ROOT_REQUIRED_IDS.has(sc!.id)) return "真实触发需要 root";
   if (BD_REQUIRED_IDS.has(sc!.id)) return "需要孟加拉国家";
   if (FANS_REQUIRED_IDS.has(sc!.id)) return "需要 FANS 版";
   // 以前这里的兜底是「OOBE 未选择中国」，任何新加的集合忘了写分支都会被误标成

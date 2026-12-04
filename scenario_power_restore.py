@@ -53,13 +53,12 @@ from scenario_power_saving import (
     PAGE_RESTORE,
     SETUP_HOUR,
     SETUP_MIN,
-    check_kplc_fields,
-    open_debug_page,
-    query_kplc,
+    _set_network,
+    diagnose_rule_support,
     reset_battery,
     screen_off_and_unlock,
-    scroll_to_kplc,
     wait_card,
+    write_outage_cache,
 )
 
 # 恢复卡默认 16:30（= 公告 05:30~14:00 UTC 即 08:30~17:00 EAT 结束前 2 小时）
@@ -154,16 +153,19 @@ def run(dev: Device | None = None, emit=None, *,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
-        unlock_retries: int = 3, mode: str = "auto",
+        unlock_retries: int = 3, mode: str = "real",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
 
-    mode = (mode or "auto").strip().lower()
+    mode = (mode or "real").strip().lower()
     if mode not in ("auto", "mock", "real"):
-        raise UiError(f"mode 只能是 auto / mock / real，收到 {mode!r}")
+        raise UiError(f"mode 只能是 real / mock，收到 {mode!r}")
+    if mode == "auto":
+        r.log("mode=auto 已废弃：不再先直投，按 real（只走真实链路）处理")
+        mode = "real"
 
     if not (10 <= off_sec <= 300):
         raise UiError("off_sec（息屏等待）必须在 10~300 秒之间")
@@ -188,34 +190,28 @@ def run(dev: Device | None = None, emit=None, *,
         "country": COUNTRY,
     }
 
-    # ── 主路：直投（不用 root / 不用 KPLC / 不用改时区 / 不用息屏解锁）──
-    if mode in ("auto", "mock"):
+    # ── 直投（只有显式选 mock 才走；真实链路不会再降级到这里）──
+    if mode == "mock":
         lang = card_inject.device_lang(dev)
-        try:
-            mock = _run_mock(dev, r, lang=lang, wait_sec=int(wait_sec))
-        except UiError as exc:
-            if mode == "mock":
-                raise
-            r.log(f"直投没成功（{exc}），退回真实链路")
-        else:
-            result.update({
-                "path": "mock",
-                "lang": lang,
-                "card_text": mock["card_text"],
-                "card_box": mock["card_box"],
-                "steps": r._no,
-                "ok": True,
-            })
-            dev.stayon(False)
-            result["device_time_after"] = dev.shell(
-                "date '+%Y-%m-%d %H:%M:%S %Z'").strip()
-            result["summary"] = (
-                f"完成（直投）。把 TPK 64379 的 index_v3 页直接投给 TACS，"
-                f"绕开 KPLC 公告 / root / 时区 / 息屏解锁四重依赖，"
-                f"桌面出现电力恢复时间卡片：{mock['card_text']}。")
-            return result
+        mock = _run_mock(dev, r, lang=lang, wait_sec=int(wait_sec))
+        result.update({
+            "path": "mock",
+            "lang": lang,
+            "card_text": mock["card_text"],
+            "card_box": mock["card_box"],
+            "steps": r._no,
+            "ok": True,
+        })
+        dev.stayon(False)
+        result["device_time_after"] = dev.shell(
+            "date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+        result["summary"] = (
+            f"完成（直投）。把 TPK 64379 的 index_v3 页直接投给 TACS，"
+            f"绕开 KPLC 公告 / root / 时区 / 息屏解锁四重依赖，"
+            f"桌面出现电力恢复时间卡片：{mock['card_text']}。")
+        return result
 
-    # ── 备路：真实链路 ──
+    # ── 真实链路（不再有直投兜底）──
     ensure_installed(dev, r)
     _ensure_network(dev, r)
     # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
@@ -246,16 +242,26 @@ def run(dev: Device | None = None, emit=None, *,
     _clear_atomic(dev, r)
 
     hit = None
+    network_off = False
     try:
-        open_debug_page(dev, r)
-        scroll_to_kplc(dev, r)
-        check_kplc_fields(dev, r, target)
-        result["kplc_result"] = query_kplc(dev, r, target)[:400]
+        # 与省电卡同理：clear 之后写缓存，且必须断网，否则会被后台刷新覆盖。
+        _set_network(dev, r, False)
+        network_off = True
+
+        r.step(f"写入 KPLC 缓存（{target.isoformat()} 一条 KE-30 公告，"
+               "时间窗覆盖 16:30）")
+        write_outage_cache(dev, r, target,
+                           start_local=(9, 0), end_local=(21, 0),
+                           notice_id=99002)
+        result["cache_notice"] = "KE-30 / 09:00-21:00 EAT"
 
         r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}"
-               "（停电结束前 2 小时）")
+               "（停电开始 2 小时后、结束前）")
         set_system_datetime(dev, r, target, int(hour), int(minute))
         r.ok(f"设备时间 {dev.shell('date').strip()}")
+
+        time.sleep(2.0)
+        result["rule_diag"] = diagnose_rule_support(dev, r)
 
         off_at, wake_at = screen_off_and_unlock(dev, r, int(off_sec), unlock_retries)
         result["screen_off_at"] = off_at
@@ -266,6 +272,8 @@ def run(dev: Device | None = None, emit=None, *,
                         "停电恢复卡片")
         result["card_text"] = hit
     finally:
+        if network_off:
+            _set_network(dev, r, True)
         reset_battery(dev, r)
         # 时区/国家不还原会残留成 KE/Africa/Nairobi，之后 8 张 festival_* 在
         # 前端被置灰且看不出原因。restore 内部自带 try/except，绝不抛。
@@ -286,9 +294,11 @@ def run(dev: Device | None = None, emit=None, *,
         raise UiError(
             f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到电力恢复卡片，"
             "日志里也没有 tvTitle=电力恢复时间 的渲染记录。"
-            "常见原因：①电量 mock 没清掉，省电卡抢了同一个 conflict_group；"
-            f"②{KPLC_AREA} / {target.isoformat()} 当天没有停电公告；"
-            "③恢复卡需要落在公告结束前 2 小时内，时间点不对就不会触发。")
+            "常见原因：①电量没清掉，省电卡抢了同一个 conflict_group（规则 51/31）；"
+            f"②注入的公告没被规则引擎读到（{target.isoformat()} 09:00-21:00 EAT，"
+            "county=KE-30）；"
+            "③恢复卡要求落在「停电开始 2 小时后、结束之前」，时间点不对不会触发；"
+            "④当前 atomicbrain 版本把 64381 判成 isRuleSkip（见上面「规则跳过证据」）。")
     r.ok(f"已确认停电恢复卡片：{hit or '自动识别确认'}")
 
     dev.stayon(False)
@@ -296,11 +306,12 @@ def run(dev: Device | None = None, emit=None, *,
     result["steps"] = r._no
     result["ok"] = True
     result["summary"] = (
-        f"完成。时区 {TIMEZONE}、国家 {COUNTRY}，KPLC 区域 {KPLC_AREA}；"
-        f"清掉电池 mock 后查过 KPLC 接口确认当天有停电公告，"
-        f"把时间设到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}"
-        f"（结束前 2 小时），息屏 {int(off_sec)} 秒再亮屏上滑解锁，"
-        "桌面出现电力恢复时间的卡片。")
+        f"完成。时区 {TIMEZONE}、国家 {COUNTRY}；"
+        f"断网后往 atomicbrain 的 brain_SP 写了一条 county=KE-30 的停电公告"
+        f"（{target.isoformat()} 09:00-21:00 EAT），把时间设到 "
+        f"{target.isoformat()} {int(hour):02d}:{int(minute):02d}"
+        f"（停电开始 2 小时后、结束前），息屏 {int(off_sec)} 秒再亮屏上滑解锁，"
+        "桌面出现电力恢复时间的卡片。（未走 MockIntentEvent 直投）")
     return result
 
 
@@ -311,8 +322,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="停电恢复卡片")
     ap.add_argument("off_sec", nargs="?", type=int, default=OFF_SECONDS)
     ap.add_argument("wait_sec", nargs="?", type=int, default=WAIT_CARD_SEC)
-    ap.add_argument("--mode", default="auto", choices=("auto", "mock", "real"),
-                    help="auto=先直投、失败后退真实链路（默认）；mock=只直投；real=只走真实链路")
+    ap.add_argument("--mode", default="real", choices=("auto", "mock", "real"),
+                    help="real=只走真实链路（默认）；mock=只直投（渲染验证用）")
     ap.add_argument("--serial", default="", help="接了两台机器时必填")
     ns = ap.parse_args()
     try:

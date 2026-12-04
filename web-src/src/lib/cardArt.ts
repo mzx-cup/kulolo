@@ -150,8 +150,17 @@ const ART: Record<string, CardArt> = {
      卡片本体按近白像素紧框量得 (639,576)-(1125,1062) 也就是 486×486，
      再走 tools/make_card_art.py 的 cutout_png 做成 512×512 透明圆角，
      和节日 / 个人知识库那批同一套流程，随仓库走。
-     视频那张（storage_saving_video）产品侧发不出来，所以没有素材。 */
+     cutout_png 收到裁切框后还会用 _trim_to_card（四角背景色 + 行列占比）
+     把框收敛到卡片真实边缘，所以给宽松的小部件框也不会把壁纸裁进去。
+     视频那张见下面 ART 里单独那条。 */
   storage_saving_img: { src: "./cards/storage_saving_img.png", alt: "图片压缩真机卡片：淡蓝底 + 扫帚插画「图片压缩 / 3.13 GB / 18.26 GB/128 GB」" },
+
+  /* 视频省存储卡片：和上面同一张 TPK、同一个卡位，只把标题换成「视频压缩」、
+     数字换成视频可压缩量。素材来自 2026-12-02 在 TECNO LK7k 上跑 A 档
+     （剩余>50%）时自动识别截下的整屏，卡片本体紧框 (562,168)-(1013,619)
+     即 451×451，同样走 cutout_png 做成 512×512 透明圆角；
+     自动收敛后实际量得 (563,169)-(1014,620)，差 1px。 */
+  storage_saving_video: { src: "./cards/storage_saving_video.png", alt: "视频压缩真机卡片：淡蓝底 + 扫帚插画「视频压缩 / 8.41 GB / 90.25 GB/256 GB」" },
 };
 
 /** 多语言卡片：一个场景 → 真机各语言下的同一张卡。
@@ -760,6 +769,16 @@ const ABNORMAL_WEATHER_VARIANTS: { key: string; group: string; suffix: string }[
 
 export function immersiveGallery(scenarioId: string | undefined, lang?: CardLang): CardLangArt[] {
   if (!scenarioId) return [];
+  if (scenarioId === "ximalaya_audiobook_widget") {
+    return [
+      { lang: "zh", group: "账号状态", label: "未登录 / 暂无订阅",
+        src: "./cards/ximalaya_audiobook_zh.png",
+        alt: "喜马拉雅听书卡：暂无已订阅的专辑，发现专辑" },
+      { lang: "zh", group: "账号状态", label: "已登录并订阅 · 真机实拍",
+        src: "./cards/ximalaya_audiobook_subscribed_zh.png",
+        alt: "喜马拉雅听书卡真机实拍：最近订阅，显示都市狂枭听书封面与专辑名" },
+    ];
+  }
   if (scenarioId === "abnormal_weather") {
     return ABNORMAL_WEATHER_VARIANTS.flatMap((v) =>
       ABNORMAL_WEATHER.map(([code, name]) => ({

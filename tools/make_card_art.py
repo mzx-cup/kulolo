@@ -314,6 +314,57 @@ def cutout_rgb(rgb: np.ndarray, out_size: int = OUT_SIZE) -> Image.Image:
     return render(box, radius, thickness)
 
 
+def _trim_to_card(rgb: np.ndarray, tol: float = 48.0,
+                  max_shrink: float = 0.18,
+                  frac: float = 0.5) -> tuple[int, int, int, int] | None:
+    """把控件树框里多带的那圈壁纸/桌面削掉，收敛到卡片本体。
+
+    控件树给的框是小部件框，常比卡片本体大一圈（小部件内边距）。直接按框
+    裁，那圈壁纸会被烤进 alpha 内侧 —— defringe 只改 RGB 不动 alpha，救不了
+    不透明的壁纸。这里用「四角中位色 = 背景」做颜色键，然后**逐行 / 逐列**
+    统计背景占比：卡片本体压着的行几乎全非背景，纯壁纸的行接近全背景，
+    从四条边往里收到第一行「过半不是背景」为止。
+
+    为什么按行列比例而不是逐像素洪泛：卡片顶上常探出个吉祥物 / 装饰
+    （白色机器人头），逐像素连通域会把外接框撑回原样；按比例统计时它只占
+    那一行的一小截，过不了 50% 的线，不影响收敛。
+
+    返回 None 表示不可信（框本来就紧 / 背景与卡片同色 / 削得太多），
+    调用方沿用原框。
+    """
+    h, w, _ = rgb.shape
+    if h < 32 or w < 32:
+        return None
+    k = max(2, min(8, min(h, w) // 20))
+    corners = np.concatenate([
+        rgb[:k, :k].reshape(-1, 3), rgb[:k, -k:].reshape(-1, 3),
+        rgb[-k:, :k].reshape(-1, 3), rgb[-k:, -k:].reshape(-1, 3)])
+    ref = np.median(corners, axis=0)
+    bg = np.abs(rgb - ref).max(axis=2) <= tol
+    if bg.mean() > 0.9:                    # 整块都是背景色，别乱削
+        return None
+
+    def first_inside(profile: np.ndarray) -> int | None:
+        idx = np.nonzero(profile < frac)[0]
+        return int(idx[0]) if len(idx) else None
+
+    def last_inside(profile: np.ndarray) -> int | None:
+        idx = np.nonzero(profile < frac)[0]
+        return int(idx[-1]) + 1 if len(idx) else None
+
+    rows, cols = bg.mean(axis=1), bg.mean(axis=0)
+    y0, y1 = first_inside(rows), last_inside(rows)
+    x0, x1 = first_inside(cols), last_inside(cols)
+    if None in (x0, y0, x1, y1):
+        return None
+    if x1 - x0 < w * 0.5 or y1 - y0 < h * 0.5:
+        return None
+    shrink = max(x0, y0, w - x1, h - y1) / float(min(w, h))
+    if shrink > max_shrink:                # 削掉太多，多半是背景判断错了
+        return None
+    return (int(x0), int(y0), int(x1), int(y1))
+
+
 def cutout_png(png: bytes, box: tuple[int, int, int, int] | None = None,
                out_size: int = OUT_SIZE) -> bytes:
     """后端入口：整屏 PNG → 裁出卡片区 → 抠成透明圆角 PNG（返回 bytes）。
@@ -333,6 +384,12 @@ def cutout_png(png: bytes, box: tuple[int, int, int, int] | None = None,
         im = im.crop((max(0, x1), max(0, y1),
                       min(im.width, x2), min(im.height, y2)))
         rgb = np.asarray(im).astype(np.float32)
+        # 控件树的框是小部件框，常比卡片本体大一圈（小部件内边距）。再按四角
+        # 背景色收敛一次，否则那圈壁纸会被当成卡片内容画进 alpha 内侧。
+        tight = _trim_to_card(rgb)
+        if tight is not None:
+            tx0, ty0, tx1, ty1 = tight
+            rgb = rgb[ty0:ty1, tx0:tx1]
         h, w, _ = rgb.shape
         art = _render_boxed(rgb, (0, 0, w, h), min(w, h) * 0.14, 0, out_size)
     else:

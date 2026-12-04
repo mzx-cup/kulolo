@@ -62,6 +62,7 @@ from phone_ctl import (
 )
 
 import card_inject
+import tce_county
 
 from scenario_birthday import (
     Runner,
@@ -89,12 +90,14 @@ NAIROBI_LNG = 36.817223
 NIGHT_HOUR = 23
 NIGHT_COUNT = 5
 
-# 默认触发日：2026-10-15，次日 2026-10-16 有一条
-# region="NAIROBI REGION" / area="PART OF PANGANI" / 06:00~14:00 UTC(=09:00~17:00 EAT)
-# 的历史公告，正好能匹配上，卡片会显示「明天 / 09:00-17:00」。
+# 默认触发日：2026-12-01，次日 2026-12-02 有一条
+# region="NAIROBI REGION" / area="SYOKIMAU" / county="PARTS OF MACHAKOS COUNTY"
+# / 06:00~14:00 UTC(=09:00~17:00 EAT) 的公告，南京区关键词能匹配（WEAK 即够），
+# 卡片会显示「明天 / 09:00-17:00」。KPLC 只发布未来约 5 天的公告，
+# 默认日不要写死太远，换日子前先跑一遍 kplc_api.fetch 确认次日有公告。
 DEFAULT_YEAR = 2026
-DEFAULT_MONTH = 10
-DEFAULT_DAY = 15
+DEFAULT_MONTH = 12
+DEFAULT_DAY = 1
 TRIGGER_HOUR = 11
 TRIGGER_MIN = 49
 OFF_SECONDS = 60
@@ -484,6 +487,13 @@ def _inject_county(dev: Device, r: Runner, target: _dt.date) -> None:
     **前提：设备时间已经设到 target 当天**。`TceCountyResidentMgr` 只把「相对设备
     当前日期最近几夜」算进 resident 投票，设备日期离 target 太远时证据会被
     `cleanupExpiredGeoCache` 清掉，永远拿不到 resident。
+
+    **为什么不能只靠 INJECT_COUNTY_LOC**：它只喂坐标，国家/县仍由 `resolveCounty`
+    调 `android.location.Geocoder` 反查。X6765 的 GMS 没有登录账号，Geocoder 恒抛
+    `UNAUTHENTICATED: Could not retrieve spatula header`，证据全被丢弃、QUERY 永远
+    `NO_RECENT_LOCATION`。所以先用 tce_county.write_geo_cache() 把该坐标的
+    `county_geo_*` 正缓存写进 MMKV —— resolveCounty 第一步就命中缓存、根本不调
+    Geocoder，后面的夜间证据和当前点位再由管理器自己按正常流程落盘。
     """
     r.step("注入内罗毕常住区证据（等价于 设置常住区-0727.bat）")
 
@@ -498,7 +508,15 @@ def _inject_county(dev: Device, r: Runner, target: _dt.date) -> None:
     time.sleep(1.5)
     _tce(dev, "RESET_COUNTY", "--es", "scope", "all")
     time.sleep(1.5)
-    r.log(f"已清空历史证据，开始注入 {NIGHT_COUNT} 个夜间点位")
+    r.log("已清空历史证据与负缓存")
+
+    # 正缓存必须在 RESET_COUNTY 之后写（scope=all 会连 county_geo_* 一起删）。
+    tce_county.write_geo_cache(dev, r, lat=NAIROBI_LAT, lng=NAIROBI_LNG,
+                               code="KE-30", name="Nairobi")
+    # 写缓存时进程被 kill 过，RegionProfile 的 debug override 是进程内存态，得重设。
+    _tce(dev, "SET_COUNTRY_OVERRIDE", "--es", "country", COUNTRY.lower())
+    time.sleep(1.5)
+    r.log(f"开始注入 {NIGHT_COUNT} 个夜间点位")
 
     # 目标日之前 1~5 天的 23:00 EAT（已完成的夜晚，不用未来时间）
     injected = 0
@@ -591,12 +609,12 @@ def _inject_county(dev: Device, r: Runner, target: _dt.date) -> None:
         raise UiError(
             "常住区没有变成肯尼亚，停电卡会拿重庆去查 KPLC 公告、永远匹配不到。"
             "检查：①adb 是否有 root；②目标日是否已设到设备（证据日期必须相对设备当前日期）；"
-            f"③mock 定位是否已到内罗毕。查询结果：{line.strip()[:300]}")
+            f"③常住区正缓存是否写成功（tce_county.write_geo_cache）。查询结果：{line.strip()[:300]}")
     raise UiError(
         f"常住区查询 {QUERY_RETRIES} 次仍不是 RESIDENT/KE-30。常见原因："
         "①设备时间没先设到目标日就注入证据（证据会被当成过期清掉）；"
-        "②`dumpsys location` 的 last location 还是别的地方，resolveCounty 反查国家不一致后"
-        "直接判 COUNTY_RESOLVE_FAILED 并写进 negative cache。"
+        "②MMKV 正缓存没写进去或被 TceService 回写覆盖（看日志里的 TCE_MMKV_OK 和 MMKV 头）；"
+        "③进程重启太慢，内罗毕坐标的夜间证据还没落盘。"
         f"查询结果：{line.strip()[:300]}")
 
 
@@ -757,7 +775,7 @@ def run(dev: Device | None = None, emit=None, *,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
-        unlock_retries: int = 3, mode: str = "auto",
+        unlock_retries: int = 3, mode: str = "real",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
@@ -765,7 +783,12 @@ def run(dev: Device | None = None, emit=None, *,
     dev.log = r.log
 
     if mode not in ("auto", "mock", "real"):
-        raise UiError(f"未知触发方式 {mode!r}，只能是 auto / mock / real")
+        raise UiError(f"未知触发方式 {mode!r}，只能是 real / mock")
+    if mode == "auto":
+        # 旧版的 auto 会在没有 root、或真实链路没出卡时静默改走 MockIntentEvent 直投，
+        # 出来的卡看着一模一样但没有走规则引擎，排查时极难分辨。现在一律按 real 处理。
+        r.log("mode=auto 已废弃：不再自动转直投，按 real（只走真实链路）处理")
+        mode = "real"
     if not (10 <= off_sec <= 300):
         raise UiError("off_sec（息屏等待）必须在 10~300 秒之间")
     if not (20 <= wait_sec <= 240):
@@ -788,85 +811,80 @@ def run(dev: Device | None = None, emit=None, *,
         "mode": mode,
     }
 
-    # ── 主路：mock 直投 ────────────────────────────────────────────
+    # ── mock 直投（只有显式选 mock 才走，真实链路绝不降级到这里）──
     if mode == "mock":
         mock = _run_mock(dev, r, target=target, hour=int(hour),
                          minute=int(minute), wait_sec=int(wait_sec))
     else:
-        # ── 备路：真实链路（需要 root，且要常住区 / KPLC 公告都对得上）──
-        has_root = True
+        # ── 真实链路（需要 root，且要常住区 / KPLC 公告都对得上）──
+        # 这里不再有「没 root 就直投」的兜底：直投出来的卡和真实链路长得一样，
+        # 一旦静默降级，用户看到 ok 却根本没验证规则引擎。
+        _check_root(dev, r)
+        mock = None
+        _ensure_network(dev, r)
+        # 跑之前先记下「时区 / OOBE 国家 / 自动设置时区」，跑完（含中途抛错）
+        # 原样写回。这三样是**设备级**开关，改了不还原会连累后面所有按国家
+        # 判能力的卡：8 张 festival_* 靠 persist.tr_oobe.country=CN 才放行，
+        # 跑一张停电卡就全被前端置灰，而界面上看不出这是上一张卡留下的。
+        region_before = ensure_region_snapshot(dev)
+        r.log(f"设备原时区 {region_before.get('persist.sys.timezone') or '未知'}、"
+              f"原 OOBE 国家 {region_before.get('persist.tr_oobe.country') or '（空）'}；"
+              "跑完会原样写回")
+        hit = None
         try:
-            _check_root(dev, r)
-        except UiError as exc:
-            has_root = False
-            r.log(f"没有 root：{exc}")
-            if mode == "real":
-                raise
-            r.log("自动模式：没有 root 就跳过真实链路，直接走直投")
+            _set_timezone(dev, r)
 
-        if not has_root:
-            mock = _run_mock(dev, r, target=target, hour=int(hour),
-                             minute=int(minute), wait_sec=int(wait_sec))
+            # 先把自己解锁回桌面，否则 pm clear 后的第一次解锁会被这次用掉
+            r.step("先解锁回桌面（把「首次解锁」留给真正的触发）")
+            dev.stayon(True)
+            dev.key(KEY_WAKEUP)
+            time.sleep(1.0)
+            if dev.locked():
+                _unlock_with_retries(dev, r, unlock_retries)
+            dev.key(KEY_HOME)
+            time.sleep(1.0)
+            r.ok("已在桌面")
+
+            # 顺序很关键：TceCountyResidentMgr 只把「相对设备当前日期最近几夜」
+            # 算进 resident 投票，所以必须先把时间拨到目标日，再注入那 5 个夜晚。
+            r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
+            set_system_datetime(dev, r, target, int(hour), int(minute))
+            now = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+            r.ok(f"设备时间 {now}")
+
+            _mock_locate_nairobi(dev, r)
+            _inject_county(dev, r, target)
+            _clear_atomic(dev, r)
+
+            off_at, wake_at = _screen_off_wait(dev, r, int(off_sec))
+            result["screen_off_at"] = off_at
+            result["screen_on_at"] = wake_at
+
+            _wake_and_unlock(dev, r, unlock_retries)
+            hit = _wait_card(dev, r, int(wait_sec))
+            result["card_text"] = hit
+        finally:
+            # mock 定位不能留在设备上（会污染后续所有定位相关的卡片）
+            _clear_mock_location(dev, r)
+            # 时区/国家同理，而且它们影响的是「这张设备能不能跑节日卡」，
+            # 比定位更隐蔽。放在 finally 里：中途 raise（没网、没权限、
+            # 用户点结束）也要把设备搬回原来的国家。
+            restore_region_after_run(dev, r, result)
+
+        if hit:
+            mock = {"card_texts": (hit,), "card_box": None,
+                    "lang": card_inject.device_lang(dev),
+                    "path": "real", "_texts": {}}
         else:
-            mock = None
-            _ensure_network(dev, r)
-            # 跑之前先记下「时区 / OOBE 国家 / 自动设置时区」，跑完（含中途抛错）
-            # 原样写回。这三样是**设备级**开关，改了不还原会连累后面所有按国家
-            # 判能力的卡：8 张 festival_* 靠 persist.tr_oobe.country=CN 才放行，
-            # 跑一张停电卡就全被前端置灰，而界面上看不出这是上一张卡留下的。
-            region_before = ensure_region_snapshot(dev)
-            r.log(f"设备原时区 {region_before.get('persist.sys.timezone') or '未知'}、"
-                  f"原 OOBE 国家 {region_before.get('persist.tr_oobe.country') or '（空）'}；"
-                  "跑完会原样写回")
-            hit = None
-            try:
-                _set_timezone(dev, r)
-
-                # 先把自己解锁回桌面，否则 pm clear 后的第一次解锁会被这次用掉
-                r.step("先解锁回桌面（把「首次解锁」留给真正的触发）")
-                dev.stayon(True)
-                dev.key(KEY_WAKEUP)
-                time.sleep(1.0)
-                if dev.locked():
-                    _unlock_with_retries(dev, r, unlock_retries)
-                dev.key(KEY_HOME)
-                time.sleep(1.0)
-                r.ok("已在桌面")
-
-                # 顺序很关键：TceCountyResidentMgr 只把「相对设备当前日期最近几夜」
-                # 算进 resident 投票，所以必须先把时间拨到目标日，再注入那 5 个夜晚。
-                r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
-                set_system_datetime(dev, r, target, int(hour), int(minute))
-                now = dev.shell("date '+%Y-%m-%d %H:%M:%S %Z'").strip()
-                r.ok(f"设备时间 {now}")
-
-                _mock_locate_nairobi(dev, r)
-                _inject_county(dev, r, target)
-                _clear_atomic(dev, r)
-
-                off_at, wake_at = _screen_off_wait(dev, r, int(off_sec))
-                result["screen_off_at"] = off_at
-                result["screen_on_at"] = wake_at
-
-                _wake_and_unlock(dev, r, unlock_retries)
-                hit = _wait_card(dev, r, int(wait_sec))
-                result["card_text"] = hit
-            finally:
-                # mock 定位不能留在设备上（会污染后续所有定位相关的卡片）
-                _clear_mock_location(dev, r)
-                # 时区/国家同理，而且它们影响的是「这张设备能不能跑节日卡」，
-                # 比定位更隐蔽。放在 finally 里：中途 raise（没网、没权限、
-                # 用户点结束）也要把设备搬回原来的国家。
-                restore_region_after_run(dev, r, result)
-
-            if hit:
-                mock = {"card_texts": (hit,), "card_box": None,
-                        "lang": card_inject.device_lang(dev),
-                        "path": "real", "_texts": {}}
-            else:
-                r.log("真实链路没等到卡（KPLC 公告 / 常住区 / 当日额度任一不满足就会这样），转直投兜底")
-                mock = _run_mock(dev, r, target=target, hour=int(hour),
-                                 minute=int(minute), wait_sec=int(wait_sec))
+            # 不再转直投。直投只能证明「卡片渲染没问题」，证明不了规则链路，
+            # 混在一起会让「真实触发到底通没通」永远说不清。
+            raise UiError(
+                f"真实链路等了 {int(wait_sec)} 秒没看到卡片。"
+                "直投兜底已关闭（mode=mock 才能直投）。逐项检查："
+                "①常住区是否 RESIDENT/KE-30（看上面 QUERY_COUNTY 的结果）；"
+                f"②{target.isoformat()} 次日 KPLC 是否有该地区公告；"
+                "③当天是否已经出过这张卡（规则 22 每天最多 1 次，需 pm clear 重置）；"
+                "④原子化是否被 clear 后正常拉起。")
 
     result["path"] = mock.get("path", "mock")
     result["lang"] = mock.get("lang", "")
@@ -921,7 +939,7 @@ if __name__ == "__main__":
     ap.add_argument("--minute", type=int, default=TRIGGER_MIN)
     args = ap.parse_args()
 
-    want = args.mode or args.mode_pos or "auto"
+    want = args.mode or args.mode_pos or "real"
     y, m, d = (int(x) for x in args.date.split("-"))
     try:
         out = run(emit=_cli_emit, mode=want, off_sec=args.off_sec,

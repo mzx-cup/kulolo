@@ -57,7 +57,7 @@ export interface Scenario {
   icon?: string;
   /** 后端标注「这个机型不支持」的说明；有值时前端打标并禁用运行 */
   unsupported_note?: string;
-  /** 后端标注「这个功能还没做完」的说明（如视频省存储卡，产品侧写死不发卡）。
+  /** 后端标注「这个功能还没做完」的说明（如某条链路还没打通）。
    *  和 unsupported_note 分开：前者是功能缺、与机型无关，后者是这台机器跑不了。 */
   wip_note?: string;
   params?: ScenarioParam[];
@@ -110,6 +110,8 @@ export interface StepEvent extends EventBase {
 export interface LogEvent extends EventBase {
   t: "log";
   msg?: string;
+  train_rollover_date?: string;
+  requested_travel_date?: string;
 }
 
 export interface ShotEvent extends EventBase {

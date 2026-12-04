@@ -320,8 +320,17 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
               depart_hour: int, depart_minute: int, lead_hours: int,
               flight_no: str, from_city: str, from_terminal: str,
               to_city: str, to_terminal: str, sender: str, body: str | None,
-              off_sec: int, wait_sec: int, sms_writer: str = "auto", delay: bool = False, delay_minutes: int = 60) -> dict:
-    """备路：用户口径 —— 起飞前 N 小时前 1 分钟息屏 → 跨点 → 亮屏解锁 → 出卡。"""
+              off_sec: int, wait_sec: int, sms_writer: str = "auto", delay: bool = False, delay_minutes: int = 60,
+              probe_keywords=None, probe_words=None, probe_tag: str = "航班出行卡片",
+              probe_step: str = "") -> dict:
+    """备路：用户口径 —— 起飞前 N 小时前 1 分钟息屏 → 跨点 → 亮屏解锁 → 出卡。
+
+    「短信 → 出卡」这一段是通用的，所以易安检（AITIPS_Airport_Security）这类
+    同样由航班短信触发的附属卡也复用它。但盯卡的**关键词**必须由调用方给：
+    默认按航班号 + 「值机 / 延误」认卡，对易安检这类卡面既没有航班号、
+    也没有「值机」字样的卡会一直判「不是目标卡」，刷满观察窗口后误报失败。
+    probe_keywords / probe_words 传 None 时保持原行为（航班值机 / 延误卡）。
+    """
     depart = _depart_at(target_day, depart_hour, depart_minute)
     point = _lead_point(depart + dt.timedelta(minutes=delay_minutes if delay else 0), lead_hours)
     start = point - dt.timedelta(minutes=1)
@@ -372,16 +381,24 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
     ensure_home_before_confirm(dev, r)
     r.ok("已解锁到桌面")
 
-    r.step(f"等短信链路出卡（{max(60, wait_sec)} 秒，保留频控）")
+    r.step(probe_step or f"等短信链路出卡（{max(60, wait_sec)} 秒，保留频控）")
+    # 盯卡判据：调用方给了 probe_keywords 就用它，且以「关键词命中」为准；
+    # 否则沿用航班号 + 「值机 / 延误」文案的旧判据。
+    probe_kw = probe_keywords or (flight_no,)
+    if probe_words is None:
+        words = ("延误", "delayed", "مؤجل") if delay else ("值机", "check in", "check-in", "تسجيل")
+        keyword_enough = bool(not delay and lead_hours == 24)
+    else:
+        words = tuple(probe_words)
+        keyword_enough = True
     deadline = time.monotonic() + max(60, wait_sec)
     hit = None
     while time.monotonic() < deadline:
         r.check()
-        candidate = card_probe.find_card_fast(dev, (flight_no,), log=r.log)
+        candidate = card_probe.find_card_fast(dev, probe_kw, log=r.log)
         if candidate:
             texts = " / ".join(candidate.texts)
-            words = ("延误", "delayed", "مؤجل") if delay else ("值机", "check in", "check-in", "تسجيل")
-            if (not delay and lead_hours == 24) or any(word in texts.lower() for word in words):
+            if keyword_enough or any(word in texts.lower() for word in words):
                 hit = candidate
                 break
         time.sleep(1)
@@ -395,13 +412,14 @@ def _run_real(dev: Device, r: Runner, *, lang: str, target_day: dt.date,
     on_screen = found is not None and box is not None
     if on_screen:
         r.ok(f"命中「{found}」")
-        r.shot("航班出行卡片")
+        r.shot(probe_tag)
     elif found is not None:
         r.log(f"日志显示卡已下发到轮播，但桌面上没滑出来：{found}")
     else:
         r.log("观察窗口内未识别到值机卡；保留现有行程和频控，检查 FlightService 日志")
     return {"card_texts": (found,) if on_screen else (),
             "card_keyword": (kw or "") if on_screen else "",
+            "card_hit": hit if on_screen else None,
             "card_box": box, "lang": lang,
             "path": "sms" if on_screen else "none",
             "sms_body": text, "sms_writer": sms_writer,
@@ -431,6 +449,7 @@ def run(dev: Device | None = None, emit=None, *,
         day_offset: int = 0, travel_date: str = "", sms_writer: str = "auto",
         flight_source: str = "query", from_code: str = "SHA", to_code: str = "PKX",
         checkin_table: str = "C03-D07", delay_minutes: int = 60,
+        dep_city: str = "", arr_city: str = "",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     """跑完整场景。
@@ -517,7 +536,8 @@ def run(dev: Device | None = None, emit=None, *,
         r.log("已只读检查原行程的首次入库、点击及关闭状态，不改写频控")
         with prepared_data(dev, r, day=target_day, number=flight_no, source=flight_source,
                            lead_hours=lead_hours, manual=manual, window_day=device_date(dev), records=records,
-                           phase="delay" if delay else "checkin", delay_minutes=delay_minutes) as plan:
+                           phase="delay" if delay else "checkin", delay_minutes=delay_minutes,
+                           dep_city=dep_city, arr_city=arr_city) as plan:
             depart = plan["depart"]
             row = plan["row"]
             flight_no = plan["query"]["flightNo"]

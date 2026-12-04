@@ -156,8 +156,9 @@ def card_texts(lang: str, change: bool = True) -> dict[str, str]:
 def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         mode: str = "mock",
         change: bool = True,
-        train_no: str = "G796", train_station: str = "上海虹桥",
+        train_no: str | None = None, train_station: str | None = None,
         travel_date: str = "", new_gate: str = "",
+        dep_city: str = "", arr_city: str = "",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     """按真实短信或直投触发火车检票口卡。
@@ -171,13 +172,16 @@ def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         if change:
             import scenario_train_gate_api
             return scenario_train_gate_api.run(
-                dev=dev, emit=emit, train_no=train_no, train_station=train_station,
+                dev=dev, emit=emit, train_no=train_no or "", train_station=train_station or "",
                 travel_date=travel_date, new_gate=new_gate, wait_sec=wait_sec,
+                dep_city=dep_city, arr_city=arr_city,
                 control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         import scenario_train_card
         result = scenario_train_card.run(
             dev=dev, emit=emit, kind="gate", mode="real",
-            train_no=train_no, train_station=train_station, travel_date=travel_date,
+            train_no="G796" if train_no is None else train_no,
+            train_station="上海虹桥" if train_station is None else train_station, travel_date=travel_date,
+            dep_city=dep_city, arr_city=arr_city,
             wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         result["mode"] = "real"
         return result

@@ -94,9 +94,27 @@ def card_texts(lang: str) -> dict[str, str]:
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
-        flight_no: str = "FM9103", travel_date: str = "", sms_writer: str = "auto", mode: str = "sms",
+        flight_no: str = "", travel_date: str = "", sms_writer: str = "auto", mode: str = "sms",
+        dep_city: str = "", arr_city: str = "", flight_source: str = "query",
+        depart_hour: int = flight.DEFAULT_DEPART_HOUR,
+        depart_minute: int = flight.DEFAULT_DEPART_MINUTE,
+        arrive_hour: int = flight.DEFAULT_ARRIVE_HOUR,
+        arrive_minute: int = flight.DEFAULT_ARRIVE_MINUTE,
+        from_city: str = flight.DEFAULT_FROM_CITY,
+        from_code: str = "SHA",
+        from_terminal: str = flight.DEFAULT_FROM_TERMINAL,
+        to_city: str = flight.DEFAULT_TO_CITY,
+        to_code: str = "PKX",
+        to_terminal: str = flight.DEFAULT_TO_TERMINAL,
+        checkin_table: str = "C03-D07",
+        baggage_no: str = "",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
-    """短信 → 航班感知 → 同日到达 → 原生转盘分支；不清缓存/直投。"""
+    """短信 → 航班感知 → 同日到达 → 原生转盘分支；不清缓存/直投。
+
+    flight_source="query"（默认）按 dep_city → arr_city 自动挑真实班次，遇到
+    已取消或没公布转盘号的班次自动顺延下一班；"manual" 用用户手填的航班号 +
+    航线/起降时刻（接口查不到那趟也能造计划），转盘号仍要真实接口给出。
+    """
     if mode not in ("sms", "auto", "real"):
         raise UiError("行李转盘已改为短信触发，不支持回退直投")
     dev = dev or Device()
@@ -110,8 +128,21 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
     if travel_date and dt.date.fromisoformat(travel_date) != day:
         raise UiError("不自动换日，请使用手机当前测试日期")
     ensure_test_environment(dev, r)
-    with flight_api.prepared_data(dev, r, day=day, number=flight_no, source="query",
-                                 lead_hours=0, manual={}, window_day=day, phase="baggage") as plan:
+    flight_source = (flight_source or "query").strip().lower()
+    if flight_source not in ("query", "manual"):
+        raise UiError("航班信息来源只能是自动查询（query）或手动填写（manual）")
+    if flight_source == "manual" and not (flight_no or "").strip():
+        raise UiError("手动填写航班信息时必须填航班号（例如 MU9191）；"
+                      "只有「自动查询真实航班」才能留空由候选池挑选")
+    manual = dict(from_city=from_city, from_terminal=from_terminal,
+                  to_city=to_city, to_terminal=to_terminal,
+                  from_code=from_code, to_code=to_code,
+                  depart_hour=depart_hour, depart_minute=depart_minute,
+                  arrive_hour=arrive_hour, arrive_minute=arrive_minute,
+                  checkin_table=checkin_table, baggage_no=baggage_no)
+    with flight_api.prepared_data(dev, r, day=day, number=flight_no, source=flight_source,
+                                 lead_hours=0, manual=manual, window_day=day, phase="baggage",
+                                 dep_city=dep_city, arr_city=arr_city) as plan:
         depart, arrive, row = plan["depart"], plan["arrive"], plan["row"]
         # 该固件计划态临近/过起飞节点约5分钟轮询一次；跨到到达后6分钟，
         # 让原生轮询自然拉取到达状态，不手工调用提取或发布接口。
@@ -167,9 +198,15 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
         r.shot(CARD_TITLE)
         if not r.confirm():
             raise UiError("行李转盘卡入库确认失败")
+    if flight_source == "manual":
+        source_text = f"手填行程 {from_city} → {to_city}"
+    else:
+        source_text = f"按 {dep_city or '上海'} → {arr_city or '北京'} 自动搜到真实航班"
     return dict(ok=True, mode="sms", path="sms", flight_no=number, baggage_no=baggage,
+                flight_source=flight_source,
                 business_simulation=True, server_restored=True, card_text=" / ".join(hit.texts),
-                summary=f"短信感知触发 {number} 行李转盘 {baggage}；服务端原数据已恢复，保留设备频控")
+                summary=f"{source_text} {number}，短信感知触发转盘 {baggage}；"
+                        f"服务端原数据已恢复，保留设备频控")
 
 
 if __name__ == "__main__":

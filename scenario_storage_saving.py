@@ -1,4 +1,7 @@
-"""视频/图片省存储卡片（PhoneMaster 低存储「图片压缩」建议卡）。
+"""图片省存储卡片（PhoneMaster 低存储「图片压缩」建议卡）。
+
+视频那条已单独拆成 scenario_storage_saving_video.py（2026-12-02 在 LK7k 上实测能出
+「视频压缩」卡）。本模块只负责图片分支，两个模块共用这里的素材 / 填水 / 灭屏 / 找卡骨架。
 
 触发链路（已实测钉死）
 ======================
@@ -18,10 +21,13 @@
 - 图片可压缩量约为图片总量的 33%（策略压缩比 0.67），只统计 >=500KB、<50MP、未压缩 /
   非 MotionPhoto 的 jpg / png / bmp。
 - 图片总量必须小于总容量的 10%（以 128G 为分母约 12.8G），因此本机可压缩量上限约 4.2G；
-  B 档规格里写的「视频 / 图片 >5GB」在这台机器上物理不可达（10% 闸门先拦）。
-- 视频压缩卡（type=24）产品侧不发；VIDEO_COMPRESS 还要求真实可解码的视频容器
-  （MediaMetadataRetriever 取首帧），fallocate / screenrecord 造的素材都过不了。
-  所以本场景只做「图片压缩」这一条真实可达的分支，result 里如实回报实际用的是图片。
+  B 档规格里写的「视频 / 图片 >5GB」在 128G 机型上物理不可达（10% 闸门先拦）。
+- 目标可压缩量按容量档位算（TARGET_MARGIN × 档位阈值）：128G 机 3G 档 -> 目标 3.6G，
+  256G 机 5G 档 -> 目标 6G（实测 LK7k 只堆 3.15G 时 j.l 打 showType release 不发卡，
+  因为 5G 档要求 >=5G；按阈值自适应后才够）。
+- 本场景只做「图片压缩」（type=23）这一条。视频卡是同一段代码的 "24" 分支，见
+  scenario_storage_saving_video.py（需要真实可解码的视频容器，fallocate / screenrecord
+  造的假素材过不了 VIDEO_COMPRESS 的 MediaMetadataRetriever 校验）。
 - 素材必须**每张都不一样**（各推一张随机噪声 JPEG）。若只推一张母本再 cp 出 N 份，
   字节全一致，重复文件扫描器会抢先命中，卡面变成「重复文件清理 9.50 GB」。
 - 频控 sp（last_card_show_time / card_show_type / card_no_click_count）会拦住重复发卡，
@@ -68,11 +74,12 @@ FILLER_PREFIX = "ss_f"
 TEMPLATE_DIR = FILLER_DIR + "/ss_src"
 GEN_SCRIPT = FILLER_DIR + "/ss_gen.sh"
 
-CARD_KEYWORDS = (
-    "图片压缩", "视频压缩",
-    "Compress Images", "Video Compression",
-    "ضغط الصور", "ضغط الفيديو",
-)
+# 只认图片卡。视频压缩卡和它走同一条链路（type=`24`），上一轮视频场景留下的卡
+# 会一直挂在「智慧建议」轮播里；两套关键词混在一起时，图片场景会把那张旧视频卡
+# 认成自己成功（实测踩过：card_text 报「视频压缩」，入库截图也是视频卡）。
+CARD_KEYWORDS = ("图片压缩", "Compress Images", "ضغط الصور")
+# 同时留着视频关键词，只用于「出不来图片卡时报告实际看到的是哪张」
+ANY_KEYWORDS = CARD_KEYWORDS + ("视频压缩", "Video Compression", "ضغط الفيديو")
 
 # 三档目标：目标可用空间占比（可用 / 标称总容量）
 BANDS = {
@@ -83,8 +90,9 @@ BANDS = {
 
 # 图片「可压缩量」与图片总量的比值（compressSize = size * 0.67）
 COMPRESS_RATIO = 0.33
-# 目标可压缩量 3.15GB —— 覆盖 C 档「>3GB」，同时留在 10% 闸门以内
-TARGET_COMPRESS_BYTES = 3150000000
+# 目标可压缩量 = 容量档位阈值 × 该系数（留 30% 余量，估算波动时不至于刚好卡线）。
+# 阈值必须按机型算：128G 档要 3G，256G 档要 5G，写死 3.15G 在 256G 机上永远不够。
+TARGET_MARGIN = 1.2
 # 图片总量占标称总容量的上限（闸门 10%，留 0.5% 余量）
 IMAGE_SHARE_LIMIT = 0.095
 
@@ -110,6 +118,23 @@ def _nominal_total(total_bytes):
         return 128 * 10 ** 9
     gb = total_bytes / 1e9
     return int(2 ** math.ceil(math.log(gb, 2))) * 10 ** 9
+
+
+def _tier_threshold(nominal_total):
+    """复刻 l1.c = 1e9 的档位阈值：<64G→1G，<128G→2G，<256G→3G，else 5G。
+
+    入参是 _nominal_total() 的标称容量（n6.g()，2 的幂 GB），不是 df 的原始字节数 ——
+    j.l 里比的就是 n6.g()，卡面分母也用它。实测：X6766 99.4G 报 128G 走 3G 档，
+    LK7k 223G 报 256G 走 5G 档（compressTips 反推 n6.g() 精确等于 256e9）。
+    """
+    g = nominal_total / 1e9
+    if g < 64:
+        return int(1 * 1e9)
+    if g < 128:
+        return int(2 * 1e9)
+    if g < 256:
+        return int(3 * 1e9)
+    return int(5 * 1e9)
 
 
 def _size_tokens(text):
@@ -432,6 +457,54 @@ def _match_card(nodes):
     return None
 
 
+def _set_log_tags(dev, r):
+    """打开 PhoneMaster 低存储链路的 verbose 日志。
+
+    为什么要设：`i2.k()` 的输出 tag 不是 pm.debug，而是**各模块自己的 tag**
+    （实测 `V/LowStorageScan` / `V/LowRemindManager`）。不设这几个属性时 logcat 里只有
+    `E/phonemaster_log: LowStorageScan: startFinish2` 这一行结果，
+    看不到 startScanImp / scanFinish / conformSize 这些过程量，
+    出不来卡时根本判不出是「没扫」还是「扫了不算量」。
+
+    `LowRemindManager` 是 `lowstorage/j;->l()` 自己传的 tag（_tmp_j_all.txt:6），
+    compressTips / startShowCardWith 这些**发卡判定**的细节全挂在它下面 ——
+    少了它就只能看到「扫出多少 G」，看不到「为什么没发」。
+    """
+    for tag in ("LowStorageScan", "LowRemindManager", "ClientTaskService",
+                "AbstractTask", "phonemaster_log"):
+        dev.shell("setprop log.tag.%s VERBOSE" % tag)
+    r.log("已打开低存储链路的 verbose 日志（LowStorageScan / LowRemindManager / ClientTaskService）")
+
+
+def _scan_detail(dev, args="-s LowStorageScan:*"):
+    """抓 LowStorageScan 的过程行（startScanImp / scanFinish / conformSize）。"""
+    out = []
+    for line in _logcat(dev, args).splitlines():
+        if "adbd" in line:
+            continue
+        if any(k in line for k in ("remindSize", "startScanImp", "scanFinish",
+                                   "conformSize", "showType")):
+            out.append(line.strip()[:160])
+    return out[-8:]
+
+
+def _remind_detail(dev):
+    """抓 j.l() 的发卡判定过程（tag=LowRemindManager）。
+
+    判定链都在这里：`compressTips storagePercent=… imgCompressSize=…` 说明够不够格，
+    `startShowCardWith …` 说明最终选中的 type / size（type 为空 = 不发卡）。
+    实测：不设 `log.tag.LowRemindManager VERBOSE` 时这里一行都没有。
+    """
+    out = []
+    for line in _logcat(dev, "-s LowRemindManager:*").splitlines():
+        if "adbd" in line:
+            continue
+        if any(k in line for k in ("compressTips", "startShowCardWith", "startLowAndRisk",
+                                   "scanType", "result=")):
+            out.append(line.strip()[:220])
+    return out[-10:]
+
+
 def _logcat(dev, args):
     return dev.shell_timeout("logcat -d " + args, timeout=30) or ""
 
@@ -500,7 +573,7 @@ def _wake_unlock_home(dev, r, unlock_retries=3):
     r.ok("已回到桌面")
 
 
-def _wait_card(dev, r, timeout):
+def _wait_card(dev, r, timeout, keywords=CARD_KEYWORDS, tag="图片压缩卡"):
     """轮询桌面卡面；命中返回 (卡面文本, None)，只派发未上屏返回 (None, 派发行)。
 
     「智慧建议」是一个**竖向轮播**：同一个 2x2 卡位里可能堆着天气卡（优先级
@@ -508,15 +581,15 @@ def _wait_card(dev, r, timeout):
     所以不能只 dump 当前屏 —— 每轮先看当前屏，没命中就在小部件区域里竖滑翻
     下一张（card_probe.find_card_fast 的翻页逻辑），翻完再看一眼。
     """
-    r.step("等「智慧建议」轮播出图片压缩卡")
+    r.step("等「智慧建议」轮播出" + (tag[:-1] if tag.endswith("卡") else tag))
     t0 = time.time()
     dispatched = None
     nxt = 15
     while time.time() - t0 < timeout:
         r.check()
-        hit = card_probe.find_card_fast(dev, CARD_KEYWORDS, log=r.log, flips=3)
+        hit = card_probe.find_card_fast(dev, keywords, log=r.log, flips=3)
         if hit is not None:
-            r.shot("图片压缩卡")
+            r.shot(tag)
             r.ok("卡面：" + hit.text)
             r.pre_hit = hit
             return hit.text, None
@@ -592,7 +665,7 @@ def run(dev=None, emit=None, *, band="C", wait_sec=90, scan_sec=300,
         "wait_sec": wait_sec,
         "scan_sec": scan_sec,
         "target_time": "%02d:%02d" % (hour, minute),
-        "media": "图片压缩（视频卡产品侧不发，见模块注释）",
+        "media": "图片压缩（type=23）",
     }
     card_text = None
     dispatched = None
@@ -602,11 +675,18 @@ def run(dev=None, emit=None, *, band="C", wait_sec=90, scan_sec=300,
         _prepare(dev, r)
         total, free = _df(dev)
         nominal = _nominal_total(total)
-        r.log("/data 总 %.2f GB，可用 %.2f GB，卡片分母按 %.0f GB 算"
-              % (total / GIB, free / GIB, nominal / 1e9))
+        threshold = _tier_threshold(nominal)
+        r.log("/data 总 %.2f GB，可用 %.2f GB，卡片分母按 %.0f GB 算，档位阈值 %.1f GB"
+              % (total / GIB, free / GIB, nominal / 1e9, threshold / 1e9))
+        result["nominal_total_bytes"] = nominal
+        result["tier_threshold_bytes"] = threshold
 
+        # 卡发不发的硬条件是 image_compress_size >= 档位阈值；阈值随标称容量变
+        # （128G 机 3G、256G 机 5G），所以目标量必须按机型算，不能写死 3.15G。
+        target_compress = int(threshold * TARGET_MARGIN)
+        result["target_compress_bytes"] = target_compress
         img_bytes = _top_up_images(
-            dev, r, int(TARGET_COMPRESS_BYTES / COMPRESS_RATIO),
+            dev, r, int(target_compress / COMPRESS_RATIO),
             int(nominal * IMAGE_SHARE_LIMIT),
         )
         result["image_total_bytes"] = img_bytes
@@ -637,18 +717,34 @@ def run(dev=None, emit=None, *, band="C", wait_sec=90, scan_sec=300,
         result["device_time_before"] = (dev.shell("date '+%Y-%m-%d %H:%M:%S'") or "").strip()
 
         _launch_pm(dev, r, bool(reset_freq))
+        _set_log_tags(dev, r)
 
         dev.shell("logcat -c")
         _screen_off(dev, r)
         scan_line = _wait_scan(dev, r, scan_sec)
         result["scan_line"] = scan_line
+        result["scan_detail"] = _scan_detail(dev)
         if not scan_line:
             r.log("等扫描超时（%ds），仍继续解锁看卡" % scan_sec)
+        else:
+            r.log("扫描过程：" + " | ".join(result["scan_detail"][-4:]))
 
         _wake_unlock_home(dev, r, unlock_retries)
         card_text, dispatched = _wait_card(dev, r, wait_sec)
         result["card_text"] = card_text
         result["dispatched"] = dispatched
+
+        if not card_text:
+            # j.l() 的发卡判定过程（compressTips / startShowCardWith）：type 为空就是
+            # 「扫出量了但不该发这张卡」，和「压根没扫」是两回事，必须记进 result
+            result["remind_detail"] = _remind_detail(dev)
+            if result["remind_detail"]:
+                r.log("发卡判定：" + " | ".join(result["remind_detail"][-3:]))
+            # 没出图片卡时看一眼同屏是不是视频压缩卡：两者同链路，认错了会误报成功
+            other = card_probe.find_card_fast(dev, ANY_KEYWORDS, log=r.log, flips=2)
+            if other is not None:
+                r.log("同屏看到的是「%s」，不是图片卡" % other.text)
+                result["other_card"] = other.text
 
         if card_text:
             if getattr(r, "pre_hit", None) is None:

@@ -21,6 +21,7 @@ XAPK（zip 里是 manifest.json + 一堆分包）没有 AndroidManifest.xml，
 from __future__ import annotations
 
 import json
+import io
 import os
 import struct
 import time
@@ -195,14 +196,21 @@ def xapk_modules(path: str | Path) -> list[str]:
 
 
 def abi_of(path: str | Path) -> dict[str, int]:
-    """数 APK 里 lib/<abi>/*.so 的条数，用来提前挡掉 32/64 位不匹配的包。"""
+    """统计 APK / XAPK 全部分包的 native ABI，不能把 XAPK 误判成无 native 库。"""
     out: dict[str, int] = {}
+    def count_names(names):
+        for name in names:
+            parts = name.split("/")
+            if len(parts) == 3 and parts[0] == "lib" and parts[2].endswith(".so"):
+                out[parts[1]] = out.get(parts[1], 0) + 1
     try:
         with zipfile.ZipFile(path) as zf:
-            for name in zf.namelist():
-                parts = name.split("/")
-                if len(parts) == 3 and parts[0] == "lib" and parts[2].endswith(".so"):
-                    out[parts[1]] = out.get(parts[1], 0) + 1
+            count_names(zf.namelist())
+            if "manifest.json" in zf.namelist():
+                for name in zf.namelist():
+                    if name.lower().endswith(".apk"):
+                        with zipfile.ZipFile(io.BytesIO(zf.read(name))) as split:
+                            count_names(split.namelist())
     except Exception:                            # noqa: BLE001
         return {}
     return out

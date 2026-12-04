@@ -75,7 +75,7 @@ TENCENT_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "�
 BAIDU_KEYWORDS = ("查路线", "查地点", "附近充电桩", "去公司", "回家",
                   "百度地图", "Baidu Maps", "Baidu Map", "Navigate",
                   "الاتجاهات", "موقع", "محطات الشحن", "الذهاب إلى العمل", "المنزل")
-QQMUSIC_KEYWORDS = ("已播歌曲", "最近播放", "我喜欢",
+QQMUSIC_KEYWORDS = ("已播歌曲", "最近播放", "我喜欢", "喜欢",
                     "Played songs", "Recently played", "I like",
                     "الأغاني المُشغَّلة", "تشغيل حديث", "المفضلة")
 # 英文视频卡的标题实测是「Videos for / You」（dump 里 &#10; 折行，
@@ -146,7 +146,7 @@ CARDS: dict[str, dict] = {
         "rule_id": "10102",
         "need_usage_min": 0,
         "need_headset": False,
-        "window": None,
+        "window": ((10, 0), (22, 0)),
         "weekday_only": False,
         "apk": None,
         # 规则里 ability 9 的白名单（app_rank=2，只看推荐列表前 2 个）。
@@ -166,7 +166,7 @@ CARDS: dict[str, dict] = {
         "rule_id": "10043",
         "need_usage_min": 0,
         "need_headset": False,
-        "window": None,
+        "window": ((10, 0), (22, 0)),
         "weekday_only": False,
         # apk 留空：这张卡不再写死某个安装包路径，用户选了谁就按包名去
         # 共享盘找（apk_share.find），见 _ensure_installed。
@@ -176,10 +176,8 @@ CARDS: dict[str, dict] = {
         # 中文用户手机上装的是网易云/酷狗/酷我，YouTube Music 只是兜底 ——
         # 以前写死 youtube 优先，结果国内机器上永远用它，白名单里那些
         # 真正会用的 App 一次都没被选过。
-        "prefer": ("com.netease.cloudmusic", "com.kugou.android",
-                   "com.kuwo.kwmusic"),
-        "alt_apps": ("com.netease.cloudmusic", "com.kugou.android",
-                     "com.kuwo.kwmusic"),
+        "prefer": ("com.netease.cloudmusic", "com.kugou.android"),
+        "alt_apps": ("com.netease.cloudmusic", "com.kugou.android"),
     },
     "audiobook": {
         "app": "com.ximalaya.ting.android",
@@ -217,6 +215,75 @@ CARDS: dict[str, dict] = {
         "alt_apps": (),
     },
 }
+
+COMMUTE_CARDS = frozenset(("navi", "tencent_navi", "baidu_navi"))
+MEDIA_CARDS = frozenset(("qqmusic", "music", "video"))
+RULE_CONTROLLED_CARDS = COMMUTE_CARDS | MEDIA_CARDS | {"audiobook"}
+
+
+def next_available_time(info, target):
+    """规则窗口内最早的未来时刻；不回拨，不修改展示记录。"""
+    import datetime as dt
+    if info.get("weekday_only"):
+        return next_commute_time(target)
+    window = info.get("window")
+    if not window:
+        return target
+    for _ in range(2):
+        for i in range(0, len(window), 2):
+            left = target.replace(hour=window[i][0], minute=window[i][1], second=0, microsecond=0)
+            right = target.replace(hour=window[i+1][0], minute=window[i+1][1], second=0, microsecond=0)
+            if target < left:
+                return left
+            if target < right:
+                return target
+        target = (target + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    raise UiError("未找到下一个可触发时段")
+
+
+def ensure_rule_window(dev, info):
+    import datetime as dt
+    now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+    target = next_available_time(info, now)
+    if target != now:
+        dev.log(f"进入规则有效时段：{now} → {target}")
+        if not fast_clock.set_datetime(dev, target.date(), target.hour, target.minute, log=dev.log):
+            raise UiError("无法切换到有效时段，停止投递事件")
+        actual = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+        if actual < target or next_available_time(info, actual) != actual:
+            raise UiError("设备尚未进入有效时段，停止投递事件")
+    return target
+
+
+def next_commute_time(target):
+    """PD 通勤窗口：只向前查找周一至周五 [07,10)、[17,19)。"""
+    import datetime as dt
+    for _ in range(8):
+        if target.weekday() < 5:
+            for start, end in ((7, 10), (17, 19)):
+                left = target.replace(hour=start, minute=0, second=0, microsecond=0)
+                right = target.replace(hour=end, minute=0, second=0, microsecond=0)
+                if target < left:
+                    return left
+                if target < right:
+                    return target
+        target = (target + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    raise UiError("未找到下一个工作日通勤时段")
+
+
+def ensure_commute_window(dev, info):
+    """每次通勤事件前复核真实设备时间，覆盖攒时长或跳时后跨窗。"""
+    import datetime as dt
+    now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+    target = next_commute_time(now)
+    if target != now:
+        dev.log(f"按 PD 跳过非工作日/非通勤时段：{now} → {target}")
+        if not fast_clock.set_datetime(dev, target.date(), target.hour, target.minute, log=dev.log):
+            raise UiError("无法进入工作日通勤窗口，停止投递地图事件")
+        actual = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+        if next_commute_time(actual) != actual or actual < target:
+            raise UiError("设备时间未进入目标通勤窗口，停止投递地图事件")
+    return target
 
 CARD_KEYWORDS: dict[str, tuple[str, ...]] = {
     "navi": NAVI_KEYWORDS,
@@ -302,7 +369,15 @@ def _adb(dev: Device, *args: str) -> tuple[int, str]:
 
 
 def _pkg_installed(dev: Device, package: str) -> bool:
-    return "package:" in dev.shell(f"pm path {package}")
+    if "package:" not in dev.shell(f"pm path {package}"):
+        return False
+    if package == "com.instagram.android":
+        version = dev.shell("dumpsys package com.instagram.android | grep versionName")
+        current_version = re.search(r"versionName=([^\r\n]+)", version)
+        if current_version and "stub" in current_version[1].lower():
+            dev.log("Instagram 当前为预装占位包，需要安装完整客户端")
+            return False
+    return True
 
 
 # 数 APK 里 lib/<abi>/ 下有几条 .so、读设备 abilist —— 用来在装之前判断
@@ -338,6 +413,17 @@ def _dispatch(dev: Device, data_type: str, payload: dict | None) -> str:
     """
     data = json.dumps(payload or {}, separators=(",", ":"))
     def send(component: str, action: str) -> str:
+        if data_type == "AppSuggestEvent":
+            for key in COMMUTE_CARDS:
+                if CARDS[key]["app"] in (payload or {}).get("app_list", []):
+                    ensure_commute_window(dev, CARDS[key])
+            for key in ("music", "video"):
+                info = CARDS[key]
+                supported = set(info.get("prefer", ())) | set(info.get("alt_apps", ())) | {info["app"]}
+                if key == "music":
+                    supported.add("cn.kuwo.player")
+                if supported.intersection((payload or {}).get("app_list", [])):
+                    ensure_rule_window(dev, info)
         cmd = (
             f'am start-service --user 0 -n {component} '
             f'-a "{action}" '
@@ -483,21 +569,12 @@ def _bump_clock_for_interval(dev: Device, r: Runner, info: dict, probe: dict):
         return None  # 已经过了还要再拦，就不是 21 的问题了
 
     target = ready + dt.timedelta(minutes=2)  # 留 2 分钟余量，别卡在边界
+    if info.get("window"):
+        target = next_available_time(info, target)
     r.step(f"能力 21：上次出卡是 {shown:%Y-%m-%d %H:%M:%S}，要隔 "
            f"{need // 60} 分钟才算达标 —— 把时钟推到 {target:%Y-%m-%d %H:%M}")
     r.log(f"注意：这是 brain 记下的未来时刻，只能靠往前拨时钟越过它，"
           f"等待或调回真实日期都不会放行。")
-
-    want = (target.hour, target.minute)
-    if info.get("window") and not _in_window(info, want[0], want[1]):
-        # 越过间隔后必须还落在规则时间窗内，否则换个能力接着卡。
-        win = info["window"]
-        start_h, start_m = win[0][0], win[0][1] + 30
-        if start_m >= 60:
-            start_h, start_m = start_h + 1, start_m - 60
-        target = target.replace(hour=start_h, minute=start_m)
-        r.log(f"{want[0]:02d}:{want[1]:02d} 不在规则时间窗内，改用 "
-              f"{target:%H:%M}")
 
     new_day = target.date()
     set_system_datetime(dev, r, new_day, target.hour, target.minute)
@@ -519,6 +596,12 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
       blocked  没通过时 sb= 列表里最后一个能力编号（就是失败的那个）
       logs     只含本规则那几段日志（别人的规则行已剔除，看日志不会串味）
     """
+    commute = next((CARDS[k] for k in COMMUTE_CARDS if CARDS[k]["rule_id"] == rule_id), None)
+    if commute:
+        ensure_commute_window(dev, commute)
+    media = next((CARDS[k] for k in ("music", "video") if CARDS[k]["rule_id"] == rule_id), None)
+    if media:
+        ensure_rule_window(dev, media)
     dev.shell("logcat -c")
     if trigger == "headset":
         out = _dispatch(dev, "HEADSET_PLUG", {"state": 1, "type": 1})
@@ -529,10 +612,11 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     # 只认本规则自己的那几段：brain 重启会把几十条规则一起重评，同窗口里
     # 别人的能力日志会串进来（matched/blocked 本身按 rule_id 过滤过，
     # 但能力 21 的时刻行里不带 rule_id，只能靠分段）。
-    scope = _segments_for_rule(logs, rule_id) or [logs]
+    segments = _segments_for_rule(logs, rule_id)
+    scope = segments or ["\n".join(ln for ln in logs.splitlines() if rule_id in ln)]
 
     usage = None
-    for m in _RE_USAGE.finditer(logs):
+    for m in _RE_USAGE.finditer("\n".join(scope)):
         val = int(m.group(1))
         usage = val if usage is None else max(usage, val)
 
@@ -543,7 +627,7 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     blocked = None
     blocked_all = []
     best_len = -1
-    for m in _RE_NOT.finditer(logs):
+    for m in _RE_NOT.finditer("\n".join(scope)):
         if m.group(2) != rule_id:
             continue
         ids = [x for x in m.group(1).split(",") if x]
@@ -605,6 +689,7 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
         "country": country,
         "min_interval": last_shown,
         "min_interval_need": need_sec,
+        "day_counts": re.findall(r"DayCountAbility: isAbilityMatch:value=(\d+) count=(\d+)", "\n".join(scope)),
         "dispatch_ok": _dispatch_ok(out),
         "dispatch_error": out if not _dispatch_ok(out) else "",
         # 规则到底有没有进评估集合。brain 只加载它 assets/rule/ 里有的规则，
@@ -680,8 +765,8 @@ def _install_from_share(dev: Device, r: Runner, package: str,
     libs = apk_share.abi_of(path)
     dev_abis = apk_share.device_abis(dev)
     if libs and dev_abis and not (set(libs) & set(dev_abis)):
-        r.log(f"{path.name} 的 native 库只有 {sorted(libs)}，设备 ABI 是 "
-              f"{list(dev_abis)} —— 大概率 INSTALL_FAILED_NO_MATCHING_ABIS")
+        raise UiError(f"{path.name} 只有 {sorted(libs)}，设备只支持 {list(dev_abis)}；"
+                      "请补充匹配架构的完整安装包，未安装或清理任何应用数据。")
 
     size = path.stat().st_size
     mods = apk_share.xapk_modules(path) if apk_share.is_xapk(path) else []
@@ -698,7 +783,20 @@ def _install_from_share(dev: Device, r: Runner, package: str,
             shutil.rmtree(tmp, ignore_errors=True)
     else:
         r.step(f"安装 {path.name}（{size} 字节）")
-        rc, out = _adb(dev, "install", "-r", "-t", "-d", str(path))
+        # 先完整下载到本机再交给 adb，避免直接从 UNC 流式安装卡住；不改手机缓存。
+        with tempfile.TemporaryDirectory(prefix="card_apk_") as download_dir:
+            local = Path(download_dir) / path.name
+            r.log(f"下载指定应用安装包：{path.name}")
+            shutil.copyfile(path, local)
+            if apk_share.package_of(local) != package:
+                raise UiError(f"安装包包名不匹配，停止安装：需要 {package}")
+            with zipfile.ZipFile(local) as zf:
+                if zf.testzip() is not None:
+                    raise UiError("安装包下载不完整，停止安装")
+                strings, _ = apk_share._string_pool(zf.read("AndroidManifest.xml"), 8)
+                if "preloaded-stub" in (strings or []):
+                    raise UiError("该安装包是预装占位包，不能作为完整客户端安装")
+            rc, out = _adb(dev, "install", "-r", "-t", "-d", str(local))
 
     if not _pkg_installed(dev, package):
         raise UiError(
@@ -836,7 +934,7 @@ def _in_window(info: dict, hour: int, minute: int) -> bool:
     for i in range(0, len(win), 2):
         start = win[i][0] * 60 + win[i][1]
         end = win[i + 1][0] * 60 + win[i + 1][1]
-        if start <= cur <= end:
+        if start <= cur < end or (not info.get("weekday_only") and cur == end):
             return True
     return False
 
@@ -946,6 +1044,9 @@ def _jump_next_day(dev: Device, r: Runner, info: dict, day, hh: int,
             if nxt.weekday() < 5:
                 break
             nxt += dt.timedelta(days=1)
+    if info["rule_id"] in ("10043", "10102", "10044"):
+        target = next_available_time(info, dt.datetime.combine(nxt, dt.time()))
+        nxt, hh, mm = target.date(), target.hour, target.minute
     r.step(f"当天出卡次数已满，系统日期推到 {nxt}")
     set_system_datetime(dev, r, nxt, hh, mm)
     return nxt
@@ -999,6 +1100,8 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
         return day, True
 
     if blocked == "29":
+        if info.get("preserve_frequency"):
+            return day, False  # 国家设置生效需重启 brain，保留频控时不能自动执行。
         ensure_country_cn(dev, r)
         return day, True
 
@@ -1007,6 +1110,8 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
         return day, True
 
     if blocked == "21":
+        if info["rule_id"] == "10044":
+            return day, False  # QQ 习惯规则没有能力 21，不能套用其它卡的冷却。
         # 距上次出卡的最小间隔不够。判断依据是 brain 记的绝对时刻，
         # 只能往前拨时钟越过它（详见 _bump_clock_for_interval 顶部的注释）。
         new_day = _bump_clock_for_interval(dev, r, info, probe)
@@ -1020,8 +1125,29 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
 # --------------------------------------------------------------- 盯卡 --
 
 def _card_visible(dev: Device, card: str, info: dict, r: Runner):
+    if card in COMMUTE_CARDS:
+        import datetime as dt
+        now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+        if next_commute_time(now) != now:
+            r.log("当前不在 PD 工作日通勤窗口，不将残留卡片判为触发成功")
+            return None
     keywords = CARD_KEYWORDS.get(card) or (info["app"],)
-    hit = card_probe.find_card_fast(dev, keywords, log=r.log)
+    hit = card_probe.find_card_fast(dev, keywords, log=r.log,
+                                    flips=8 if card == "audiobook" or card in COMMUTE_CARDS else card_probe.FAST_FLIPS)
+    if hit is not None and card in COMMUTE_CARDS:
+        a, b, c, d = hit.box
+        now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+        if next_commute_time(now) != now:
+            return None
+        try:
+            nodes = dev.dump()
+        except UiError:
+            r.log("地图卡宿主仍在切换，暂不判定成功，继续等待")
+            return None
+        if not any((n.pkg == info["app"] or n.rid.startswith(info["app"] + ":"))
+                   and a <= n.center[0] <= c and b <= n.center[1] <= d for n in nodes):
+            r.log("通勤卡文案相同但未确认目标地图包名，不把其它地图的卡算作成功")
+            return None
     if hit is not None:
         r.log(f"桌面已出现卡片：「{hit.text}」（关键词 {hit.keyword}）")
     return hit
@@ -1041,19 +1167,6 @@ def _watch_card(dev: Device, r: Runner, card: str, info: dict,
         r.tick(max(1, int(round(left))))
         if left > 1.2:
             time.sleep(min(0.4, left - 1.0))
-
-
-def _refresh_audiobook_widget(dev: Device, r: Runner) -> None:
-    """刷新桌面宿主，给异步 TPK 更新一次落地机会。
-
-    规则引擎发出 intent 后，桌面有时仍停留在上一轮的 service snapshot。
-    只重启 launcher 不会改规则状态，也不会清理用户数据；它比重复投递事件
-    安全，且能覆盖“规则已通过但卡片晚一轮才进轮播”的情况。
-    """
-    r.step("刷新桌面智慧建议宿主，再检查一次听书卡片")
-    dev.shell("am force-stop com.transsion.launcher3")
-    dev.key(KEY_HOME)
-    time.sleep(2.0)
 
 
 def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
@@ -1087,7 +1200,8 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
               "越过「上次出卡 + 间隔」。",
         "22": "今天已经出过这张卡了（DayCount，每天有次数上限）。",
         "26": "前台时长不够（AppUsageTime，要最近 7 天累计满 30 分钟）。",
-        "29": "国家不是 CN（CountryArea）—— 需要 mock 国家码为 CN 并重启 brain。",
+        "29": ("国家不是 CN（CountryArea）；请先准备对应测试环境，本轮不重启原子服务以保留频控。"
+               if info.get("preserve_frequency") else "国家不是 CN（CountryArea）—— 需要 mock 国家码为 CN 并重启 brain。"),
         "57": "当前正在播放音视频（MediaPlaying），要停下才出卡。",
         "63": "系统语言不是中文（Language）。",
     }
@@ -1104,6 +1218,8 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     if card not in CARDS:
         raise UiError(f"未知的卡片：{card}（可选：{', '.join(sorted(CARDS))}）")
     info = CARDS[card]
+    if card == "music" and pkg in ("com.kuwo.kwmusic", "cn.kuwo.player"):
+        raise UiError("酷我音乐选项已取消，请刷新页面并选择网易云音乐、酷狗音乐或 YouTube Music")
 
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
@@ -1116,15 +1232,53 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         "wait_sec": wait_sec,
         "app": info["app"],
     }
+    if card in RULE_CONTROLLED_CARDS:
+        result["frequency"] = {"daily_limit": 2, "minimum_interval_seconds": 0 if card == "qqmusic" else 7200}
+
+    if card == "audiobook":
+        _prepare(dev, r)
+        r.step("先检查已有听书卡，避免调时间使已出卡过期")
+        hit = _card_visible(dev, card, info, r)
+        if hit is not None:
+            r.pre_hit = hit
+            if not r.confirm():
+                raise UiError("已发现听书卡，但截图入库失败；保留当前时间")
+            r.ok("已有听书卡，保留时间和原有频控，不重复触发")
+            return {**result, "ok": True, "existing_card": True,
+                    "summary": "已识别现有听书卡，未调时间或重复投递"}
+    if card in COMMUTE_CARDS:
+        import datetime as dt
+        _prepare(dev, r)
+        now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+        if next_commute_time(now) == now:
+            hit = _card_visible(dev, card, info, r)
+            if hit is not None:
+                r.pre_hit = hit
+                if not r.confirm():
+                    raise UiError("已发现目标通勤卡，但截图入库失败；保留当前时间")
+                return {**result, "ok": True, "existing_card": True,
+                        "summary": "已在工作日通勤窗口识别目标地图卡，未调时间或重投"}
 
     app = _ensure_installed(dev, r, info, pkg or None)
     result["app"] = app
     result["app_installed"] = True
+    info = {**info, "app": app, "preserve_frequency": card in RULE_CONTROLLED_CARDS}
 
-    result["mock_country"] = ensure_country_cn(dev, r)
+    if info["preserve_frequency"]:
+        result["mock_country"] = False
+        r.log("保留原子服务及原有频控，国家条件交由本轮规则判定，不自动重启 brain")
+    else:
+        result["mock_country"] = ensure_country_cn(dev, r)
 
-    day, hh, mm = _target_time(info, hour, minute, dev, r)
-    set_system_datetime(dev, r, day, hh, mm)
+    if card == "audiobook" or card in MEDIA_CARDS:
+        import datetime as dt
+        now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+        target = ensure_rule_window(dev, info) if info.get("window") else now
+        day, hh, mm = target.date(), target.hour, target.minute
+        r.log("保留当前时间或进入下一个有效窗口；仅明确频控拦截时顺延")
+    else:
+        day, hh, mm = _target_time(info, hour, minute, dev, r)
+        set_system_datetime(dev, r, day, hh, mm)
     result["time"] = f"{day} {hh:02d}:{mm:02d}"
 
     r.step("回桌面并保持亮屏")
@@ -1140,6 +1294,12 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         probe = {"matched": False, "blocked": None, "usage": None,
                  "country": None, "dispatch_ok": True, "logs": ""}
         for rnd in range(1, 5):
+            if (card == "audiobook" or card in COMMUTE_CARDS) and rnd > 1:
+                hit = _card_visible(dev, card, info, r)
+                if hit is not None:
+                    probe["matched"] = True
+                    result["rule_matched"] = True
+                    break
             r.step(f"发送 {_TRIGGER_LABEL[info.get('trigger', 'app')]}"
                    f"（规则 {info['rule_id']}）")
             probe = _fire_probe(dev, app, info["rule_id"],
@@ -1153,6 +1313,24 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                 break
 
             r.log(_brief_blocked(info, probe["blocked"], probe))
+            if card in COMMUTE_CARDS or card in MEDIA_CARDS:
+                import datetime as dt
+                current = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
+                day, hh, mm = current.date(), current.hour, current.minute
+            if card in RULE_CONTROLLED_CARDS:
+                result["frequency"].update(interval_seconds=probe.get("min_interval_need"),
+                                           day_counts=probe.get("day_counts", []))
+                # 出卡与规则日志异步：日志可能已经是下一轮的频控拒绝。
+                # 每次补救前重新看桌面，有卡立即结束，不再跳时或重发。
+                hit = _card_visible(dev, card, info, r) if card not in MEDIA_CARDS else None
+                if hit is not None:
+                    probe["matched"] = True
+                    result["rule_matched"] = True
+                    break
+                if probe["blocked"] == "22" and not any(
+                        int(limit) > 0 and int(count) >= int(limit)
+                        for limit, count in probe.get("day_counts", [])):
+                    raise UiError("规则报告能力 22 拦截，但缺少本轮满额计数证据；保留时间，不盲目换日")
             day, did = _handle_blocker(dev, r, info, probe, day, hh, mm, accum_min)
             if not did:
                 break
@@ -1176,13 +1354,13 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             )
 
         r.step(f"回桌面智慧建议小部件实时检查（{wait_sec} 秒）")
-        hit = _watch_card(dev, r, card, info, wait_sec)
+        hit = hit or _watch_card(dev, r, card, info, wait_sec)
         if hit is None and card == "audiobook":
-            # 喜马拉雅卡片的 intent 由 brain 异步交给 TCS，首轮桌面轮播
-            # 可能仍持有旧的 service snapshot。刷新宿主后只重新观察，绝不
-            # 重复发事件，避免误增当天次数。
-            _refresh_audiobook_widget(dev, r)
-            hit = _watch_card(dev, r, card, info, max(wait_sec, 20))
+            raise UiError("听书规则已通过但暂未识别到卡面；保留时间、缓存和频控，不重启桌面或重复投递")
+        if hit is None and card in COMMUTE_CARDS:
+            raise UiError("通勤规则已通过但尚未确认目标地图卡；保留时间、缓存和频控，不把其它地图卡判作成功")
+        if hit is None and card in MEDIA_CARDS:
+            raise UiError("规则已通过但尚未识别到目标媒体卡；保留时间、缓存和频控，不重复投递")
         if hit is not None:
             r.pre_hit = hit
             r.shot(info["label"])

@@ -184,7 +184,7 @@ _ACCUM_PARAM = {"key": "accum_min", "type": "number",
                 "label": "补前台时长（0 = 按差额自动算）",
                 "value": 0, "min": 0, "max": 60, "unit": "分钟"}
 
-# 音乐卡用哪个 App 发推荐事件。留空 = 自动，按「网易云 → 酷狗 → 酷我 →
+# 音乐卡用哪个 App 发推荐事件。留空 = 自动，按「网易云 → 酷狗 →
 # YouTube Music」挑第一个已装的；一个都没装就按同样顺序去共享盘找包安装。
 # 为什么要让用户选：规则 10043 的白名单是「任一个都行」，原来写死 YouTube
 # Music 且已装就直接用，国内机器上它经常装着但打不开（没网/没登录），
@@ -195,7 +195,7 @@ _ACCUM_PARAM = {"key": "accum_min", "type": "number",
 # 写的 packageName 无关）。所以这里选网易云就必须真的装上网易云。
 #
 # 10043 白名单（95 条）里有 com.netease.cloudmusic / com.kugou.android /
-# com.kuwo.kwmusic / com.google.android.apps.youtube.music，四个都在。
+# com.google.android.apps.youtube.music。酷我因官方包名与固件白名单不一致已取消。
 # 注意 com.tencent.qqmusic 不在这条白名单里（它走 10044），别加进来。
 _MUSIC_PKG_PARAM = {
     "key": "pkg", "type": "select", "label": "用哪个 App",
@@ -204,7 +204,6 @@ _MUSIC_PKG_PARAM = {
         {"v": "", "t": "自动（优先网易云音乐）"},
         {"v": "com.netease.cloudmusic", "t": "网易云音乐"},
         {"v": "com.kugou.android", "t": "酷狗音乐"},
-        {"v": "com.kuwo.kwmusic", "t": "酷我音乐"},
         {"v": "com.google.android.apps.youtube.music", "t": "YouTube Music"},
     ],
 }
@@ -721,7 +720,9 @@ SCENARIOS = [
         "params": [
             {"key": "flight_source", "type": "select", "label": "航班信息", "value": "query",
              "options": [{"v": "query", "t": "自动查询真实航班"}, {"v": "manual", "t": "手动填写测试行程"}]},
-            {"key": "flight_no", "type": "text", "label": "航班号（留空自动选择）", "value": ""},
+            {"key": "flight_no", "type": "text", "label": "航班号（留空自动搜索）", "value": ""},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动查询按此搜真实航班）", "value": "上海"},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
             {"key": "mode", "type": "select", "label": "触发方式", "value": "sms",
              "options": [{"v": "sms", "t": "真实短信（推荐，不回退直投）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
@@ -794,10 +795,14 @@ SCENARIOS = [
         "title": "航班易安检预约",
         "tag": "airport_security · express security · flight",
         "desc": "让桌面智慧建议出现「易安检预约 / 查询到待出行航班，预约易安检，"
-                "过检更快速 / 立即预约」那张卡。走 mock 直投：把一条 MockIntentEvent "
+                "过检更快速 / 立即预约」那张卡。默认走真实链路：写入航班短信、"
+                "等手机自己把卡推出来（需装支付宝）；调试时可切换 mock 直投，把一条 MockIntentEvent "
                 "投给宿主的 MOCK 入口（atomicbrain 的 DebugService，新固件自动改走"
                 " DemoHost 的 RuleMockService），TACS 按 serviceId=01468 从 APK "
                 "预置目录加载 TPK 渲染成卡。"
+                "航班号留空时按「出发城市 → 到达城市」从离线班次表自动搜当天真实航班，"
+                "已取消的班次自动顺延下一班，不再钉死某一趟；也可以切成"
+                "「手动填写测试行程」自己指定航班号、航线、起降时刻和航站楼。"
                 "这张卡的真实规则 rule_id=10099 里带一条 "
                 "`app installed check ability`（values=[com.eg.android.AlipayGphone]），"
                 "所以真实链路**必须装了支付宝**才出——这就是「下了支付宝才出易安检」的"
@@ -817,13 +822,32 @@ SCENARIOS = [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
              "options": [{"v": "real", "t": "真实短信链路（需支付宝）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
+            {"key": "flight_source", "type": "select", "label": "航班信息", "value": "query",
+             "options": [{"v": "query", "t": "自动查询真实航班（跳过已取消班次）"},
+                         {"v": "manual", "t": "手动填写测试行程"}]},
+            {"key": "flight_no", "type": "text", "label": "航班号（自动可留空 / 手填必填）", "value": ""},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动查询按此搜真实航班）", "value": "上海"},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            {"key": "depart_hour", "type": "number", "label": "起飞时（手填）",
+             "value": 18, "min": 0, "max": 23, "unit": "点"},
+            {"key": "depart_minute", "type": "number", "label": "起飞分（手填）", "value": 15, "min": 0, "max": 59},
+            {"key": "arrive_hour", "type": "number", "label": "到达时（手填）", "value": 20, "min": 0, "max": 23},
+            {"key": "arrive_minute", "type": "number", "label": "到达分（手填）", "value": 30, "min": 0, "max": 59},
+            {"key": "from_city", "type": "text", "label": "出发机场（手填）", "value": "上海虹桥"},
+            {"key": "from_code", "type": "text", "label": "出发三字码（手填）", "value": "SHA"},
+            {"key": "from_terminal", "type": "text", "label": "出发航站楼（手填）", "value": "T2"},
+            {"key": "to_city", "type": "text", "label": "到达机场（手填）", "value": "北京大兴"},
+            {"key": "to_code", "type": "text", "label": "到达三字码（手填）", "value": "PKX"},
+            {"key": "to_terminal", "type": "text", "label": "到达航站楼（手填）", "value": ""},
+            {"key": "checkin_table", "type": "text", "label": "值机柜台（手填）", "value": "C03-D07"},
             ALIPAY_APP_PARAM,
         ],
         "specs": [
             {"k": "规则", "v": "10099 · 需装支付宝（真链路）"},
-            {"k": "主路", "v": "MockIntentEvent 直投 01468"},
+            {"k": "主路", "v": "真实短信链路（默认）/ Mock 直投 01468"},
+            {"k": "航线", "from": "dep_city"},
             {"k": "App", "from": "trigger_app"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
@@ -832,20 +856,43 @@ SCENARIOS = [
         "id": "baggage_carousel",
         "title": "航班行李转盘",
         "tag": "baggage · carousel · flight",
-        "desc": "查询航班并写入短信，准备测试到达状态，调到到达后由原生规则出卡。结束后恢复服务端数据，保留设备频控。",
+        "desc": "查询航班并写入短信，准备测试到达状态，调到到达后由原生规则出卡。"
+                "默认按「出发城市 → 到达城市」自动搜真实航班：航班号留空时从离线班次表里"
+                "挑当天有转盘号、未被取消的班次，挑不到就顺延下一班；也可以切成"
+                "「手动填写测试行程」自己指定航班号、航线、起降时刻和转盘号，"
+                "接口查不到那趟也能出计划（转盘号仍要自己给）。"
+                "结束后恢复服务端数据，保留设备频控。",
         "module": scenario_baggage_carousel,
         "group": "出行&快递服务",
         "icon": "suitcase",
         "retryable": False,
         "card_keywords": scenario_baggage_carousel.CARD_KEYWORDS,
         "params": [
-            {"key": "flight_no", "type": "text", "label": "航班号", "value": "FM9103"},
+            {"key": "flight_source", "type": "select", "label": "航班信息", "value": "query",
+             "options": [{"v": "query", "t": "自动查询真实航班（跳过已取消/无转盘号班次）"},
+                         {"v": "manual", "t": "手动填写测试行程"}]},
+            {"key": "flight_no", "type": "text", "label": "航班号（自动可留空 / 手填必填）", "value": ""},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动按城市搜）", "value": "上海"},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
             {"key": "travel_date", "type": "text", "label": "起飞日期（留空手机当天）", "value": ""},
             {"key": "sms_writer", "type": "select", "label": "短信写入", "value": "auto",
              "options": [{"v": "auto", "t": "优先 sms-mock skill"}, {"v": "skill", "t": "只用 sms-mock skill"},
                          {"v": "builtin", "t": "SmsMock 同源写入"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 120, "min": 60, "max": 180, "unit": "秒"},
+            {"key": "depart_hour", "type": "number", "label": "起飞时（手填）",
+             "value": 15, "min": 0, "max": 23, "unit": "点"},
+            {"key": "depart_minute", "type": "number", "label": "起飞分（手填）", "value": 0, "min": 0, "max": 59},
+            {"key": "arrive_hour", "type": "number", "label": "到达时（手填）", "value": 17, "min": 0, "max": 23},
+            {"key": "arrive_minute", "type": "number", "label": "到达分（手填）", "value": 25, "min": 0, "max": 59},
+            {"key": "from_city", "type": "text", "label": "出发机场（手填）", "value": "上海虹桥"},
+            {"key": "from_code", "type": "text", "label": "出发三字码（手填）", "value": "SHA"},
+            {"key": "from_terminal", "type": "text", "label": "出发航站楼（手填）", "value": "T2"},
+            {"key": "to_city", "type": "text", "label": "到达机场（手填）", "value": "北京大兴"},
+            {"key": "to_code", "type": "text", "label": "到达三字码（手填）", "value": "PKX"},
+            {"key": "to_terminal", "type": "text", "label": "到达航站楼（手填）", "value": ""},
+            {"key": "checkin_table", "type": "text", "label": "值机柜台（手填）", "value": "C03-D07"},
+            {"key": "baggage_no", "type": "text", "label": "转盘号（手填行程必填）", "value": ""},
         ],
         "specs": [
             {"k": "触发", "v": "短信感知 + 到达后"},
@@ -858,19 +905,17 @@ SCENARIOS = [
         "title": "航班抵达接驳",
         "tag": "transfer · shuttle · flight",
         "desc": "让桌面智慧建议出现「接驳建议 / 航班已抵达，可选择适合你的接驳方式 / "
-                "打车 · 公交地铁」那张卡。走 mock 直投：TACS 按 serviceId=40503 加载 "
-                "TPK 渲染成卡，渲染字段是 tvTitle / tvSubtitle / tvTaxiLabel / "
-                "tvTransitLabel。TPK 里其实有三套 page（两个按钮都显示 / 只显示打车 / "
-                "只显示公交）。反编译 classes4.dex 的 TransferRideIntent."
-                "resolvePageId() 证实：它只调 PMUtils.isAppInstalled 查这两个包名，"
-                "按结果挑页面，**从不下载/安装 App** —— 两个都没装时它返回 null、"
-                "getCardData 直接不出卡，只装一个就只剩一个按钮。这也解释了"
-                "「点击没反应」：onClickTaxi 是显式 componentName 拉起滴滴 "
-                "SplashActivity、onClickTransit 是 alipays:// deeplink，没装就无从跳转。"
-                "这里可以用「用哪个 App 承接」手动装/卸滴滴和支付宝，并指定投哪一页。"
+                "打车 · 公交地铁」那张卡。真实链路：航班号留空会自动按候选池逐班查询，"
+                "遇到已取消的班次自动跳到下一班；也可以切成「手动填写测试行程」自己"
+                "指定航班号、航线、起降时间和航站楼。短信只负责把行程写进手机，计划态与"
+                "到达态由测试接口准备，跑完恢复服务端原数据、保留设备频控。"
                 "规则 rule_id=10100 只有一条恒满足的空条件，但它只在航班抵达状态由 "
                 "FlightManager 确认后发出；单纯把系统时间拨到抵达时间不能伪造这个状态。"
-                "采图时中文第 7 屏、英文第 7 屏、阿语第 6 屏露出。",
+                "调试用的直投会按「用哪个 App 承接」装/卸滴滴和支付宝并指定页:"
+                "两个都没装时 TransferRideIntent 返回 null、直接不出卡，只装一个就只剩"
+                "一个按钮（onClickTaxi/onClickTransit 分别是滴滴 SplashActivity 与 "
+                "alipays:// deeplink，没装就无从跳转）。采图时中文第 7 屏、英文第 7 屏、"
+                "阿语第 6 屏露出。",
         "module": scenario_transfer_ride,
         "group": "出行&快递服务",
         "icon": "transit",
@@ -880,14 +925,37 @@ SCENARIOS = [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
              "options": [{"v": "real", "t": "真实短信链路（推荐）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
+            {"key": "flight_source", "type": "select", "label": "航班信息", "value": "query",
+             "options": [{"v": "query", "t": "自动查询真实航班（跳过已取消班次）"},
+                         {"v": "manual", "t": "手动填写测试行程"}]},
+            {"key": "flight_no", "type": "text", "label": "航班号（自动可留空 / 手填必填）", "value": ""},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动按城市搜）", "value": "上海"},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
+            {"key": "travel_date", "type": "text", "label": "起飞日期（留空手机当天）", "value": ""},
+            {"key": "sms_writer", "type": "select", "label": "短信写入", "value": "auto",
+             "options": [{"v": "auto", "t": "优先 sms-mock skill"},
+                         {"v": "skill", "t": "只用 sms-mock skill"},
+                         {"v": "builtin", "t": "SmsMock 内置同源写入"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
+             "value": 120, "min": 60, "max": 180, "unit": "秒"},
+            {"key": "depart_hour", "type": "number", "label": "起飞时（手填）",
+             "value": 18, "min": 0, "max": 23, "unit": "点"},
+            {"key": "depart_minute", "type": "number", "label": "起飞分（手填）", "value": 15, "min": 0, "max": 59},
+            {"key": "arrive_hour", "type": "number", "label": "到达时（手填）", "value": 20, "min": 0, "max": 23},
+            {"key": "arrive_minute", "type": "number", "label": "到达分（手填）", "value": 30, "min": 0, "max": 59},
+            {"key": "from_city", "type": "text", "label": "出发机场（手填）", "value": "上海虹桥"},
+            {"key": "from_code", "type": "text", "label": "出发三字码（手填）", "value": "SHA"},
+            {"key": "from_terminal", "type": "text", "label": "出发航站楼（手填）", "value": "T2"},
+            {"key": "to_city", "type": "text", "label": "到达机场（手填）", "value": "北京大兴"},
+            {"key": "to_code", "type": "text", "label": "到达三字码（手填）", "value": "PKX"},
+            {"key": "to_terminal", "type": "text", "label": "到达航站楼（手填）", "value": ""},
+            {"key": "checkin_table", "type": "text", "label": "值机柜台（手填）", "value": "C03-D07"},
             TRIGGER_APP_PARAM,
             DROP_OTHER_PARAM,
         ],
         "specs": [
             {"k": "规则", "v": "10100 · 航班抵达后才发"},
-            {"k": "主路", "v": "MockIntentEvent 直投 40503"},
+            {"k": "主路", "v": "短信感知 + 测试接口置到达态"},
             {"k": "选页", "v": "index / index_taxi_only / index_transit_only"},
             {"k": "App", "from": "trigger_app"},
             {"k": "语言", "v": "中 / 英 / 阿"},
@@ -1151,8 +1219,7 @@ SCENARIOS = [
         "id": "train_gate_change",
         "title": "火车检票口变更",
         "tag": "train · ticket gate · change · 变更",
-        "desc": "自动查询车次、写入短信、调用测试接口修改检票口，再调至发车前91分钟等待变更卡。"
-                "需要国内火车管线与测试环境；日期留空使用实际当天，无需安装 Postman。",
+        "desc": "车次和出发站留空时自动从全国铁路枢纽查找正点且已公布检票口的班次，再写入短信并触发变更卡。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1162,8 +1229,8 @@ SCENARIOS = [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
              "options": [{"v": "real", "t": "接口自动触发（推荐）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
-            {"key": "train_no", "type": "text", "label": "车次", "value": "G796"},
-            {"key": "train_station", "type": "text", "label": "出发站", "value": "上海虹桥"},
+            {"key": "train_no", "type": "text", "label": "车次", "value": "", "placeholder": "留空自动选车"},
+            {"key": "train_station", "type": "text", "label": "出发站", "value": "", "placeholder": "随车次自动选择"},
             {"key": "travel_date", "type": "text", "label": "出发日期（留空当天）", "value": ""},
             {"key": "new_gate", "type": "text", "label": "新检票口（留空自动）", "value": ""},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
@@ -1216,8 +1283,7 @@ SCENARIOS = [
         "id": "visha_music_suggest",
         "title": "Visha 音乐建议",
         "tag": "life · visha",
-        "desc": "在现有 2×2 智慧建议中触发 Visha 音乐卡；无需登录。"
-                "可当天运行、切到下一天，或在当天额度用满后自动顺延。",
+        "desc": "自动定位 2×2 智慧建议，出卡后截图入库。当天额度用满时顺延一天。",
         "module": scenario_visha_music,
         "group": "生活",
         "icon": "music",
@@ -1238,7 +1304,7 @@ SCENARIOS = [
             {"k": "应用", "v": "Visha（com.transsion.magicshow），当前实测无需登录"},
             {"k": "资格", "v": "近 30 天收藏 / 分享 / 搜索 ≥3 次；无需登录"},
             {"k": "宿主", "v": "现有 2×2 智慧建议；不自动添加小部件"},
-            {"k": "频控", "v": "当前设备每天 2 次；支持下一天 / 自动顺延"},
+            {"k": "频控", "v": "每天 2 次，两种触发方式共用"},
         ],
     },
     {
@@ -1529,12 +1595,12 @@ SCENARIOS = [
         "id": "power_outage_warning",
         "title": "停电预警卡片",
         "tag": "kplc · outage · warning",
-        "desc": "默认走直投：把 AITIPS_Power_outage 的 intent 连同 TPK 渲染字段交给 "
-                "atomicbrain 的调试服务，绕开规则引擎与 KPLC 公告，改时间后几秒出卡，"
-                "不需要 root。"
-                "选「只走真实链路」才要 root 版设备：向受 START_TCE_SERVICE 保护的 "
-                "TceService 注入内罗毕夜间证据把常住区变成 KE-30，清 atomiccore + "
-                "atomicbrain，时间调到目标日 11:49，息屏 60 秒后亮屏解锁等卡。",
+        "desc": "默认走真实链路（需 root 版设备）：先把常住区写成 KE-30/Nairobi"
+                "（直接给 TceService 的 MMKV 写地理编码正缓存 + 注入 5 夜证据，绕开这台机器上"
+                "已失效的 Google 地理编码），清 atomiccore + atomicbrain，时间调到目标日 11:49，"
+                "息屏 60 秒后亮屏解锁，由规则 64379 自己去拉 KPLC 公告出卡。"
+                "真实链路失败会直接报错，不再静默改走直投——出不了卡就要看到底卡在哪一步。"
+                "调试时可显式选「直投」，那只是验证卡片渲染，不代表规则链路跑通。",
         "module": scenario_power_outage,
         "group": "停电建议",
         "icon": "bolt",
@@ -1545,18 +1611,17 @@ SCENARIOS = [
             "انقطاع التيار", "انقطاع الكهرباء", "الكهرباء",
         ),
         "params": [
-            {"key": "mode", "type": "select", "label": "触发方式", "value": "mock",
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
              "options": [
-                 {"v": "mock", "t": "直投卡片（快，推荐）"},
-                 {"v": "auto", "t": "自动（真实链路出不来就直投）"},
-                 {"v": "real", "t": "只走真实链路（需 root）"},
+                 {"v": "real", "t": "真实触发（需 root，默认）"},
+                 {"v": "mock", "t": "直投（仅调试渲染，不代表链路通）"},
              ]},
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
-             "value": 10, "min": 1, "max": 12},
+             "value": 12, "min": 1, "max": 12},
             {"key": "day", "type": "number", "label": "触发日",
-             "value": 15, "min": 1, "max": 31},
+             "value": 1, "min": 1, "max": 31},
             {"key": "hour", "type": "number", "label": "触发小时",
              "value": 11, "min": 8, "max": 23},
             {"key": "minute", "type": "number", "label": "触发分钟",
@@ -1568,8 +1633,8 @@ SCENARIOS = [
         ],
         "specs": [
             {"k": "规则", "v": "64379 · KPLC"},
-            {"k": "主路", "v": "MockIntentEvent 直投 64379"},
-            {"k": "常住区", "v": "KE-30 / Nairobi（真链路才要）"},
+            {"k": "主路", "v": "真实链路 64379（KPLC 公告 + 常住区）"},
+            {"k": "常住区", "v": "KE-30 / Nairobi（MMKV 正缓存注入）"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
@@ -1577,13 +1642,16 @@ SCENARIOS = [
         "id": "power_outage_saving",
         "title": "停电省电提醒卡片",
         "tag": "kplc · outage · saving",
-        "desc": "默认走直投：把 TPK 64379 的 index_v2 页（省电建议）连同渲染字段交给 "
-                "atomicbrain 的调试服务，几秒出卡，不需要 root、不用查 KPLC 公告、"
-                "不用改时区、不用 mock 电量。"
-                "选「只走真实链路」才要 root 版设备：联网、时区改内罗毕、国家改 KE，"
-                "时间先调到 09-18 12:29（KPLC 日期框取当天），清 atomiccore + atomicbrain，"
-                "在调试页 KPLC 区把电量 mock 成 30% 放电中，点「Mock 电量=30」"
-                "再点「查询 KPLC API」确认有公告，最后拨到 12:30、息屏 10 秒解锁出卡。",
+        "desc": "只走真实链路（需 root 版设备），不再有直投兜底。流程：联通网络后把时区改成内罗毕、"
+                "国家改成 KE，时间拨到目标日 12:29，清 atomiccore + atomicbrain，然后**断网**"
+                "（不断网的话 atomicbrain 启动 50~60 秒后会把 KPLC 公告缓存刷成真实数据，"
+                "而真实公告 county 里没有 KE-xx，规则 64380 要求的 STRONG 命中永远不成立），"
+                "直接往 atomicbrain 的 MMKV（brain_SP）写一条 county=KE-30 的公告缓存，"
+                "再通过 DebugService 的 query 通道把电池注入成「30% 且放电中」"
+                "（dumpsys battery 对 atomicbrain 无效），拨到 12:30，息屏 10 秒后亮屏解锁。"
+                "注意：当前 X6765（atomicbrain 17.00.00.124）上 64380 的 ruleId 不在 isRuleSkip 的"
+                "设置开关表里，会被判为 skip，意图阶段不执行——这是 ROM 的结构性限制，"
+                "场景会把这行证据打到日志里。调试用的「直投」留作显式选项，只验证卡片渲染。",
         "module": scenario_power_saving,
         "group": "停电建议",
         "icon": "bolt",
@@ -1594,18 +1662,17 @@ SCENARIOS = [
             "توفير الطاقة", "توفير البطارية", "توفير",
         ),
         "params": [
-            {"key": "mode", "type": "select", "label": "触发方式", "value": "mock",
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
              "options": [
-                 {"v": "mock", "t": "直投卡片（快，推荐）"},
-                 {"v": "auto", "t": "自动（直投出不来再走真实链路）"},
-                 {"v": "real", "t": "只走真实链路（需 root）"},
+                 {"v": "real", "t": "真实触发（需 root，默认）"},
+                 {"v": "mock", "t": "直投（仅调试渲染，不代表链路通）"},
              ]},
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
-             "value": 9, "min": 1, "max": 12},
+             "value": 12, "min": 1, "max": 12},
             {"key": "day", "type": "number", "label": "触发日",
-             "value": 18, "min": 1, "max": 31},
+             "value": 2, "min": 1, "max": 31},
             {"key": "hour", "type": "number", "label": "触发小时",
              "value": 12, "min": 0, "max": 23},
             {"key": "minute", "type": "number", "label": "触发分钟",
@@ -1618,23 +1685,25 @@ SCENARIOS = [
              "value": 90, "min": 20, "max": 240, "unit": "秒"},
         ],
         "specs": [
-            {"k": "规则", "v": "64379 · KPLC"},
-            {"k": "主路", "v": "MockIntentEvent 直投 64379 的 index_v2"},
-            {"k": "区域", "v": "MATASIA · 12:30（真链路才要）"},
-            {"k": "电量", "v": "30% · 放电中（真链路才要）"},
+            {"k": "规则", "v": "64380 · KPLC 省电"},
+            {"k": "主路", "v": "真实链路 64380（TPK 64379 index_v2 渲染）"},
+            {"k": "缓存", "v": "KE-30 公告 · 断网写入 MMKV"},
+            {"k": "电池", "v": "query 通道注入 · 30% 放电"},
         ],
     },
     {
         "id": "power_outage_restore",
         "title": "停电恢复卡片",
         "tag": "kplc · outage · restoration",
-        "desc": "默认走直投：把 TPK 64379 的 index_v3 页（电力恢复时间）连同渲染字段交给 "
-                "atomicbrain 的调试服务，几秒出卡，不需要 root、不用查 KPLC 公告、"
-                "不用改时区、不用息屏解锁。"
-                "选「只走真实链路」才要 root：流程同省电卡，但不 mock 电量 —— 反而要先 "
-                "「dumpsys battery reset」清掉上一轮残留的电池 mock，否则省电卡会抢走同一个 "
-                "conflict_group 把恢复卡挤掉。查 KPLC API 确认当天有停电公告后，"
-                "把时间拨到结束前 2 小时的 16:30，息屏 10 秒解锁，桌面出现电力恢复时间卡片。",
+        "desc": "只走真实链路（需 root 版设备），不再有直投兜底。流程同省电卡：时区改内罗毕、"
+                "国家 KE，时间先拨到目标日 12:29，清 atomiccore + atomicbrain，**断网**后往 "
+                "atomicbrain 的 MMKV（brain_SP）写一条 county=KE-30 的停电公告缓存"
+                "（09:00-21:00 EAT），再拨到 16:30（停电开始 2 小时后、结束之前），"
+                "息屏 10 秒后亮屏解锁。开跑前会先 dumpsys battery reset 清掉上一轮残留的电池 mock，"
+                "否则省电卡会抢走同一个 conflict_group 把恢复卡挤掉。"
+                "注意：当前 X6765（atomicbrain 17.00.00.124）上 64381 同样不在 isRuleSkip 的"
+                "设置开关表里、且没有独立 TPK（只能借 64379 的 index_v3 页渲染），"
+                "场景会把跳过证据打到日志里。",
         "module": scenario_power_restore,
         "group": "停电建议",
         "icon": "bolt",
@@ -1645,18 +1714,17 @@ SCENARIOS = [
             "استعادة الكهرباء", "عودة الكهرباء", "وقت الاستعادة",
         ),
         "params": [
-            {"key": "mode", "type": "select", "label": "触发方式", "value": "mock",
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
              "options": [
-                 {"v": "mock", "t": "直投卡片（快，推荐）"},
-                 {"v": "auto", "t": "自动（直投出不来再走真实链路）"},
-                 {"v": "real", "t": "只走真实链路（需 root）"},
+                 {"v": "real", "t": "真实触发（需 root，默认）"},
+                 {"v": "mock", "t": "直投（仅调试渲染，不代表链路通）"},
              ]},
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
-             "value": 9, "min": 1, "max": 12},
+             "value": 12, "min": 1, "max": 12},
             {"key": "day", "type": "number", "label": "触发日",
-             "value": 18, "min": 1, "max": 31},
+             "value": 2, "min": 1, "max": 31},
             {"key": "hour", "type": "number", "label": "触发小时",
              "value": 16, "min": 0, "max": 23},
             {"key": "minute", "type": "number", "label": "触发分钟",
@@ -1667,10 +1735,10 @@ SCENARIOS = [
              "value": 90, "min": 20, "max": 240, "unit": "秒"},
         ],
         "specs": [
-            {"k": "规则", "v": "64379 · KPLC"},
-            {"k": "主路", "v": "MockIntentEvent 直投 64379 的 index_v3"},
-            {"k": "区域", "v": "MATASIA · 16:30（真链路才要）"},
-            {"k": "前置", "v": "清掉电池 mock（真链路才要）"},
+            {"k": "规则", "v": "64381 · KPLC 恢复"},
+            {"k": "主路", "v": "真实链路 64381（TPK 64379 index_v3 渲染）"},
+            {"k": "缓存", "v": "KE-30 公告 · 断网写入 MMKV"},
+            {"k": "前置", "v": "dumpsys battery reset 清残留"},
         ],
     },
     {
@@ -2062,11 +2130,9 @@ SCENARIOS = [
         "group": "存储清理",
         "icon": "battery",
         "retryable": False,
-        "card_keywords": (
-            "图片压缩", "视频压缩",
-            "Compress Images", "Video Compression",
-            "ضغط الصور", "ضغط الفيديو",
-        ),
+        # 只放图片卡的词：视频压缩卡同链路、会一直挂在轮播里，混进来就会把
+        # 上一轮留下的视频卡认成本场景成功（实测踩过）
+        "card_keywords": ("图片压缩", "Compress Images", "ضغط الصور"),
         "params": [
             # inline=True：这一项贴在卡片上的运行按钮上方，像「第几次触发」那样
             # 一眼能改（这张卡没有有意义的触发次数，档位才是要先选的那一项）。
@@ -2088,8 +2154,8 @@ SCENARIOS = [
         "specs": [
             {"k": "触发", "v": "可用<20% / 20%~50% / >50% 三档"},
             {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
-            {"k": "卡面", "v": "图片压缩 3.15 GB"},
-            {"k": "闸门", "v": "图片总量<总容量10% · 3/7 天频控"},
+            {"k": "卡面", "v": "图片压缩 3.13 GB · 18.26 GB/128 GB"},
+            {"k": "闸门", "v": "可压缩量≥档位阈值 · 图片总量<总容量10% · 3/7 天频控"},
             {"k": "档位", "from": "band"},
             {"k": "息屏", "from": "scan_sec", "suffix": "s"},
         ],
@@ -2099,23 +2165,44 @@ SCENARIOS = [
         "title": "视频省存储卡片",
         "tag": "phonemaster · storage · low storage · video compress",
         "desc": "和图片省存储卡走同一条 PhoneMaster 低存储链路（intent "
-                "transsion.intent.aitips.AITIPS_STORAGE，serviceId 00211），只差发卡时的 "
-                "type 取 «24»（视频）而不是 «23»（图片）。但 PhoneMaster 在 "
-                "lowstorage/j;->l() 的 compress 分支尾段把 type=«24» 写死成 return null，"
-                "视频卡在产品侧根本走不到发卡函数；扫描侧还要求真实可解码、分辨率达标的"
-                "视频容器，本机造不出可用素材。所以这张卡先占位，等产品放开发卡再补实现。",
+                "transsion.intent.aitips.AITIPS_STORAGE，serviceId 00211），发卡时 "
+                "type 取 «24»（视频）。场景先用 ffmpeg 造真实可解码的 1280x720@40M mp4 "
+                "（单条约 1G）推到自建目录并入库 MediaStore，让低存储扫描算出可压缩量，"
+                "再用 /data/local/tmp 的 1G 填充块把剩余空间调到目标档位，然后"
+                "「改时间到 10 点后 → 进 Phone Master → 回桌面 → 灭屏等扫描 → 解锁回桌面」，"
+                "launcher 从 TACS 拉到卡，卡面标题为「视频压缩」。",
         "module": scenario_storage_saving_video,
         "group": "存储清理",
         "icon": "video",
         "retryable": False,
-        "wip_note": "未完成 · PhoneMaster 对视频压缩卡写死不发（type=«24» 直接 return null）",
-        "params": [],
+        "card_keywords": (
+            "视频压缩", "图片压缩",
+            "Video Compression", "Compress Images",
+            "ضغط الفيديو", "ضغط الصور",
+        ),
+        "params": [
+            {"key": "band", "type": "select", "label": "存储档位", "value": "B",
+             "inline": True,
+             "options": [
+                 {"v": "A", "t": "A · 剩余 >50%"},
+                 {"v": "B", "t": "B · 剩余 20%~50%"},
+                 {"v": "C", "t": "C · 剩余 <20%"},
+             ]},
+            {"key": "hour", "type": "time", "label": "系统时间", "h": 10, "m": 30},
+            {"key": "wait_sec", "type": "number", "label": "解锁后等卡片",
+             "value": 90, "min": 20, "max": 240, "unit": "秒"},
+            {"key": "scan_sec", "type": "number", "label": "等扫描超时",
+             "value": 300, "min": 30, "max": 600, "unit": "秒"},
+            {"key": "reset_freq", "type": "number", "label": "重置频控",
+             "value": 1, "min": 0, "max": 1, "unit": "（1=pm clear PhoneMaster）"},
+        ],
         "specs": [
-            {"k": "触发", "v": "与图片卡同链路，只差 type=24"},
+            {"k": "触发", "v": "可用<20% / 20%~50% / >50% 三档"},
             {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
-            {"k": "卡面", "v": "视频压缩（产品侧不发）"},
-            {"k": "阻塞", "v": "j;->l() 对 «24» 写死 return null"},
-            {"k": "素材", "v": "需真实可解码视频，本机造不出"},
+            {"k": "卡面", "v": "视频压缩 8.41 GB · 90.25 GB/256 GB"},
+            {"k": "闸门", "v": "视频总量<总容量10% · 3/7 天频控"},
+            {"k": "档位", "from": "band"},
+            {"k": "息屏", "from": "scan_sec", "suffix": "s"},
         ],
     },
 ]
@@ -2180,21 +2267,41 @@ SCENARIOS.sort(key=lambda s: (
 ))
 
 _wire_freq_params()
-# Visha 的频控选项用更短、更贴近实际规则的文案；“自动”由 trigger_no=0
-# 启用顺延，不再额外显示一个重复的 auto_retry 下拉。
+# Visha 固定自动检测频控，不向前端展示日期或重试选项。
 _visha_params = next((s.get("params") for s in SCENARIOS
                       if s.get("id") == "visha_music_suggest"), None)
 if _visha_params is not None:
-    _visha_params[:] = [p for p in _visha_params if p.get("key") != "auto_retry"]
-    _visha_trigger = next((p for p in _visha_params if p.get("key") == "trigger_no"), None)
-    if _visha_trigger is not None:
-        _visha_trigger.update(
-            label="触发日期",
-            options=[
-                {"v": "1", "t": "当天"},
-                {"v": "2", "t": "下一天"},
-                {"v": "0", "t": "自动（满 2 次后切下一天）"},
-            ])
+    _visha_params[:] = [p for p in _visha_params
+                        if p.get("key") not in ("trigger_no", "auto_retry")]
+_audiobook_sce = next(s for s in SCENARIOS if s["id"] == "ximalaya_audiobook_widget")
+_audiobook_sce["no_cache_clear"] = True
+_audiobook_sce["params"] = [p for p in _audiobook_sce["params"]
+                          if p.get("key") not in ("trigger_no", "auto_retry")]
+_audiobook_sce["desc"] = "优先保留已显示的听书卡；自动补足使用时长，仅频控拦截时顺延时间。"
+_audiobook_sce["specs"] = [
+    {"k": "门槛", "v": "近 7 天前台累计超过 30 分钟"},
+    {"k": "频控", "v": "当前固件每天 2 次，间隔至少 2 小时"},
+    {"k": "卡面", "v": "未登录显示发现专辑；登录订阅后显示听书封面"},
+]
+_COMMUTE_SCENARIOS = frozenset(("navi_amap_widget", "navi_tencent_widget", "navi_baidu_widget"))
+_MEDIA_SCENARIOS = frozenset(("qqmusic_played_widget", "music_recent_widget", "video_recent_widget"))
+_RULE_CONTROLLED_SCENARIOS = _COMMUTE_SCENARIOS | _MEDIA_SCENARIOS | {"ximalaya_audiobook_widget"}
+for _commute_sce in SCENARIOS:
+    if _commute_sce["id"] not in _COMMUTE_SCENARIOS:
+        continue
+    _commute_sce["no_cache_clear"] = True
+    _commute_sce["params"] = [p for p in _commute_sce["params"]
+                              if p.get("key") not in ("trigger_no", "auto_retry")]
+    _commute_sce["specs"].append({"k": "频控", "v": "当前固件每天 2 次，间隔 2 小时；满额跳下个工作日"})
+for _media_sce in SCENARIOS:
+    if _media_sce["id"] not in _MEDIA_SCENARIOS:
+        continue
+    _media_sce["no_cache_clear"] = True
+    _media_sce["params"] = [p for p in _media_sce["params"]
+                            if p.get("key") not in ("trigger_no", "auto_retry")]
+    _media_sce["specs"].append({"k": "自动频控", "v":
+        "每天 2 次；满额切下一天，10044 无 2 小时间隔" if _media_sce["id"] == "qqmusic_played_widget"
+        else "每天 2 次、间隔 2 小时；仅 10:00–22:00，满额切下一天 10:00"})
 # 火车短信入口统一使用 SmsMock 的 UTF-8 脚本写入方式。
 for _train_sce in SCENARIOS:
     if not _train_sce["id"].startswith("train_"):
@@ -2204,6 +2311,8 @@ for _train_sce in SCENARIOS:
     for _train_param in (
         {"key": "train_no", "type": "text", "label": "原车次" if _train_sce["id"] == "train_change" else "车次", "value": "G12"},
         {"key": "train_station", "type": "text", "label": "出发站", "value": "上海虹桥"},
+        {"key": "dep_city", "type": "text", "label": "始发城市（按站对查 12306，留空只用车次）", "value": ""},
+        {"key": "arr_city", "type": "text", "label": "终点城市（留空只用车次）", "value": ""},
         {"key": "travel_date", "type": "text", "label": "出发日期（留空当天）", "value": ""},
     ):
         if _train_param["key"] not in _train_keys:
@@ -2249,7 +2358,7 @@ for _sms_sce in SCENARIOS:
 # 要不要自动重试值得让人自己决定。只摘前端展示：_allowed_params 照样放行
 # trigger_no，老前端/脚本显式传它也不会报错。
 for _ss_sce in SCENARIOS:
-    if _ss_sce["id"] == "storage_saving_img":
+    if _ss_sce["id"] in ("storage_saving_img", "storage_saving_video"):
         _ss_sce["params"] = [p for p in _ss_sce["params"] if p["key"] != "trigger_no"]
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
 
@@ -3030,7 +3139,7 @@ def _scenarios_json() -> list[dict]:
         if s.get("unsupported_note"):
             item["unsupported_note"] = s["unsupported_note"]
         # 「未完成」和「此机型不支持」是两件事：前者是功能本身还没做出来
-        # （如视频省存储卡，产品侧写死不发卡），后者是这台机器跑不了。
+        # （目前没有这样的场景，视频省存储卡已实现），后者是这台机器跑不了。
         # 分开一个字段，前端才能用不同的措辞和颜色，也不必按机型实时置灰。
         if s.get("wip_note"):
             item["wip_note"] = s["wip_note"]
@@ -3750,10 +3859,16 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         if sce is None:
             raise ValueError(f"未知场景 {scenario_id!r}")
         kwargs = dict(params)
+        if scenario_id in _RULE_CONTROLLED_SCENARIOS:
+            # 听书模块依据规则 21/22 自行顺延，框架不能再跳日或刷新桌面。
+            kwargs.pop("trigger_no", None)
+            kwargs["auto_retry"] = "0"
         if scenario_id == "flight_delay":
             kwargs["mode"] = "sms"
         import trip_environment
         _preserve_trip = trip_environment.preserves_sms_frequency(scenario_id, kwargs)
+        import train_quota
+        _check_train_quota = train_quota.applies(scenario_id, kwargs)
         if _preserve_trip and scenario_id == "flight_reminder":
             kwargs["mode"] = "sms"  # 旧前端残留 auto 也不能回退直投。
         # retry 是「重新触发」开关，只在这里消费，不往下传给场景 run()。
@@ -3780,7 +3895,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # 那种情况必须原样下传、由场景自己算顺延，否则这里会把它 pop 掉，
         # 场景退回默认值，用户选的「第 3 次」静默失效。
         native_trigger = sce is not None and _module_takes(sce["module"], "trigger_no")
-        raw_trigger = str(kwargs.get("trigger_no", "1") or "1").strip()
+        default_trigger = "0" if scenario_id == "visha_music_suggest" else "1"
+        raw_trigger = str(kwargs.get("trigger_no", default_trigger) or default_trigger).strip()
         try:
             trigger_no = int(float(raw_trigger))
         except (TypeError, ValueError):
@@ -3791,10 +3907,10 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             # 场景自己管顺延，这里不能再推一次设备日期（会叠加成双倍顺延）
             trigger_no = 1
         _auto_raw = kwargs.pop("auto_retry", None)
-        if scenario_id == "visha_music_suggest" and _auto_raw is None:
-            # Visha 的触发日期下拉已经把三种语义合并：1=当天、2=下一天、
-            # 0=只有遇到 DayCount 满额时才自动顺延。当天/下一天不隐式重试。
-            auto_retry = trigger_no == 0
+        if scenario_id == "visha_music_suggest":
+            # 固定从当天开始。默认仅确认满额才顺延，调用方可要求只测当天。
+            trigger_no = 1
+            auto_retry = str(_auto_raw).strip().lower() not in ("0", "false", "no", "off")
         else:
             auto_retry = str("1" if _auto_raw is None else _auto_raw or "").strip().lower() in (
                 "1", "true", "yes", "on")
@@ -3806,10 +3922,15 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         freq = freq_control.freq_of(scenario_id)
         if _preserve_trip:
             trigger_no, auto_retry, freq = 1, False, None
-            emit({"t": "log", "no": 0, "msg": "短信频控验证：保留缓存与展示状态，不自动重试、换日或回退直投"})
+            note = ("短信触发：检查共享额度，满额时查找下一天的班次"
+                    if _check_train_quota else "短信触发：保留缓存、展示状态与当前测试日")
+            emit({"t": "log", "no": 0, "msg": note})
         # freq 为 None 的卡片（节日卡）没有可顺延的周期：既不支持「第 N 次」，
         # 也不自动重试 —— 它们的日期是联网拉来的节日窗口，推走就彻底不匹配了。
         max_attempts = 1 if (freq is None or not auto_retry) else max(1, int(freq[2]))
+        if scenario_id == "visha_music_suggest" and auto_retry:
+            # 每日 2 次是设备额度，与最多检查几个日期无关。
+            max_attempts = 4  # 当前日期 + 最多三个下一日
         kwargs["control"] = ctrl
         # 闭包把「这台设备」焊死：场景侧签名一个字都不用改
         kwargs["confirm_fn"] = (
@@ -3857,6 +3978,16 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 _stash = _session(serial).locale_stash or {}
                 if float(_stash.get("at") or 0) >= _loc_at - 0.001:
                     _session(serial).locale_stash = None
+        quota_params = {}
+        if _check_train_quota:
+            quota_params = train_quota.prepare_run(
+                dev, scenario_id, kwargs, lambda msg: emit({"t": "log", "no": 0, "msg": msg}), ctrl)
+            if quota_params:
+                emit({"t": "log", "no": 0,
+                      "msg": f"手机已切换到 {quota_params['travel_date']}",
+                      "train_rollover_date": quota_params["travel_date"],
+                      "requested_travel_date": kwargs.get("travel_date", "")})
+            kwargs.update(quota_params)
         # 上一次同一场景以「未触发 / 报错」收尾 → 这次也算重试，照样先清缓存。
         # 但总结类卡片（monthly/yearly summary，sce["no_cache_clear"]）例外：
         # 它们靠系统定时 + 云端下发渲染，而 pm clear launcher3 会把智慧建议小部件
@@ -3922,6 +4053,9 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 # 按上一次的原因挑档位：已经判明是频控就跳掉「原地重来」那一档
                 # （原因没变，原地再来一次结果也不会变），直接顺延时间。
                 rung = freq_control.rung_for(attempt - 2, last_reason)
+                if scenario_id == "visha_music_suggest":
+                    rung = {"shift": True, "clear": "none", "settle": 1,
+                            "why": "Visha 当前测试日额度已满，自动切到下一天重试"}
                 emit({"t": "log", "no": 0,
                       "msg": f"第 {attempt}/{max_attempts} 次尝试：{rung['why']}"
                              + (f"（上次没出卡的原因：{last_reason_text}）"
@@ -3962,10 +4096,13 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                     dev, str(rung.get("clear") or "none"),
                     log=lambda m: emit({"t": "log", "no": 0, "msg": m}))
                 if rung.get("shift") and freq is not None:
-                    if freq_control.advance(
+                    advanced = freq_control.advance(
                             dev, freq[0], freq[1],
-                            log=lambda m: emit({"t": "log", "no": 0, "msg": m})):
+                            log=lambda m: emit({"t": "log", "no": 0, "msg": m}))
+                    if advanced:
                         shifted += freq[1]
+                    elif scenario_id == "visha_music_suggest":
+                        raise UiError("Visha 当日额度已满，但设备时间未能切到下一天；保留频控，停止重试")
                 _pause_sec(ctrl, float(rung.get("settle") or 0))
             with _lock:
                 # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
@@ -3984,8 +4121,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 if (scenario_id != "visha_music_suggest"
                         or "未识别到 Visha 音乐卡" not in str(exc)):
                     raise
-                _quota_full = scenario_visha_music.day_quota_exhausted(dev)
-                _reason, _reason_text = freq_control.classify_failure(dev, (), morning_texts=None)
+                _quota_full = isinstance(exc, scenario_visha_music.VishaQuotaError)
+                _reason, _reason_text = "", ""
                 if _quota_full:
                     _reason = "freq_quota"
                     _reason_text = "Visha 规则 10104 当天额度已满（DayCountAbility value=2 count=2）"
@@ -4002,6 +4139,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             # ok 是 None 表示这个场景根本没走自动识别（例如图像卡没登记文案），
             # 这种情况重试也没意义 —— 按成功结算，保持老行为。
             if _ok is not False:
+                break
+            if scenario_id == "visha_music_suggest" and last_reason != "freq_quota":
                 break
             if attempt >= max_attempts:
                 emit({"t": "log", "no": 0,
@@ -4022,15 +4161,23 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             if shifted:
                 result["shifted"] = shifted
                 result["shift_unit"] = freq[0] if freq else "day"
+            elif quota_params:
+                result["shifted"] = 1
+                result["shift_unit"] = "day"
             if result["confirmed_ok"] is False:
                 result["reason"] = last_reason
                 result["reason_text"] = last_reason_text
-                _tip = freq_control.unit_label(
-                    freq[0] if freq else "day", freq[1] if freq else 1)
-                result["summary"] = (
-                    f"试了 {attempt} 次都没出卡（{last_reason_text or '原因未知'}）。"
-                    + ("这张卡没有自动重试。" if max_attempts <= 1
-                       else f"可以把「第几次触发」调到下一次，或隔 {_tip}再试。"))
+                if scenario_id == "visha_music_suggest" and last_reason == "freq_quota":
+                    result["summary"] = (
+                        f"Visha 已检查 {attempt} 个测试日，每天的 2 次额度均已用满。"
+                        if auto_retry else "Visha 当天的 2 次额度已用满，本次仅测试当天。")
+                else:
+                    _tip = freq_control.unit_label(
+                        freq[0] if freq else "day", freq[1] if freq else 1)
+                    result["summary"] = (
+                        f"试了 {attempt} 次都没出卡（{last_reason_text or '原因未知'}）。"
+                        + ("这张卡没有自动重试。" if max_attempts <= 1
+                           else f"可以把「第几次触发」调到下一次，或隔 {_tip}再试。"))
             sess.prev_run.update(id=scenario_id,
                                  ok=(result["confirmed_ok"] is not False))
             sess.run.update(running=False, result=result, error=None,
@@ -4088,7 +4235,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             # 恢复的话联网 NITZ 几秒内拉回真实时间，卡当场就过期 / 错位了。
             # 没出卡、场景抛异常、被停止时照常恢复 —— 把时钟白停在假日期上
             # 只会让后面按真实日期算窗口的卡（航班/火车/节日）静默落空。
-            _keep = _preserve_trip or _keep_time_after_run(result, _run_ok)
+            _keep = (_preserve_trip or scenario_id in _RULE_CONTROLLED_SCENARIOS
+                     or _keep_time_after_run(result, _run_ok))
             if _keep:
                 # 只有「这张卡确实把 auto_time 关掉、把时钟拨到触发时刻」才谈得上
                 # 保留；大多数卡（路况、快递、闹钟提示…）压根不碰系统时间，
@@ -4099,7 +4247,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                     _pinned = False
                 if _pinned:
                     emit({"t": "log", "no": 0,
-                          "msg": ("短信频控验证，保留当前系统时间：" if _preserve_trip else "出卡成功，先不恢复系统时间：") +
+                          "msg": ("规则卡验证保留当前系统时间，避免迟到的卡片过期：" if scenario_id in _RULE_CONTROLLED_SCENARIOS
+                                  else "短信频控验证，保留当前系统时间：" if _preserve_trip else "出卡成功，先不恢复系统时间：") +
                                  f"设备时间仍停在 {fast_clock.read_clock_text(s.dev) or '触发时刻'}，"
                                  "看完卡再点设备面板的「恢复自动校时」（不点也会一直停在这里）"})
             else:

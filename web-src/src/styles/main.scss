@@ -42,6 +42,7 @@
 @use "_dismiss";
 @use "_tour";
 @use "_glass-finish";
+@use "_glass-optics";
 @use "_a11y";
 // 光标必须最后一个加载：它要覆盖前面各组件里写的 cursor 声明
 @use "_cursor";

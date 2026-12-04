@@ -1059,7 +1059,7 @@ export default defineComponent({
               </span>
             </div>
 
-            <!-- 「未完成」：功能本身还没做出来（如视频省存储卡，产品侧写死不发卡），
+            <!-- 「未完成」：功能本身还没做出来（目前没有这样的场景，视频卡已实现），
                  跟「此机型不支持」的机型判断无关，所以文案和配色都分开。 -->
             <div v-if="it.card.wip_note" class="stage-wip">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

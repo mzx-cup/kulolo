@@ -12,22 +12,29 @@
 DROP 掉），所以触发恢复卡前必须先 `dumpsys battery reset` 清掉省电卡的电池 mock，
 否则省电卡会一直先出、恢复卡被 `blocked by conflict_group, scenario=RESTORATION`。
 
-流程（用户 m08836 指定）：
-  保网络 → 装 TransAtomicBrain → 时区内罗毕 + 国家 KE → 系统时间 09-18 12:29 →
-  pm clear atomiccore + atomicbrain → 打开 debug 页滚到底 →
-  `dumpsys battery set level 30` / `set status 1` → 点「Mock 电量=30」→
-  点「查询 KPLC API」→ 时间调到 12:30 → 息屏 10 秒 → 亮屏上滑解锁 → 出卡
+流程（真实链路，无直投兜底）：
+  保网络 → 装 TransAtomicBrain → 时区内罗毕 + 国家 KE → 系统时间调到目标日 12:29 →
+  pm clear atomiccore + atomicbrain → **断网**（否则 atomicbrain 启动后 50~60 秒就会
+  异步拉 KPLC 公告，把下面注入的缓存覆盖掉）→ 写 brain_SP 的 kplc_* 缓存
+  （一条 county="KE-30" 的公告，时间窗覆盖触发时刻）→ 走 DebugService 的 query
+  通道注入 BATTERY_LEVEL=30 / BATTERY_CHARGER=false → 时间调到 12:30 →
+  息屏 10 秒 → 亮屏上滑解锁 → 出卡。
+
+历史备注：旧版走的是 `com.transsion.atomicbrain/.debug.Test` 调试页
+（`et_kplc_area` / `btn_mock_battery_30` / `btn_kplc_query`）。这个 Activity
+在 X6765 的 atomicbrain 17.00.00.124 上**根本不存在**，那套流程早就点不动了；
+相关函数保留只是因为 `scenario_smart_traffic` 还在用 `open_debug_page`。
 
 **两个真机踩出来的前提**：
-1. **先设系统时间、再重启 debug App**。KPLC 调试区的日期框默认值取的是「当天」，
-   先设好时间再 `am force-stop` + `am start`，日期框就自动是 2026-09-18，
-   **完全不用手动输入** —— 键盘弹出后整个 KPLC 区块会滚出屏幕，坐标点击极不可靠。
-2. **`dumpsys battery set` 是持久的**（会一直覆盖真实电量直到 `dumpsys battery reset`），
-   跑完必须 reset，否则后面所有跟电量相关的判断都被污染。
+1. **`dumpsys battery set` 对 atomicbrain 无效** —— 它读的是自己 DataProvider 的
+   缓存，只能用 DebugService 的 query 通道（`action_type=query` + `data_type=BATTERY_LEVEL`）。
+2. **注入的 KPLC 缓存必须断网才保得住**；跑完要记得把 wifi/data 开回来。
 """
 from __future__ import annotations
 
+import base64
 import datetime as _dt
+import json
 import re
 import time
 
@@ -47,6 +54,7 @@ from scenario_birthday import (
     ensure_home_before_confirm,
     set_system_datetime,
 )
+import brain_mmkv
 from scenario_power_outage import (
     ATOMIC_CORE_PKG,
     COUNTRY,
@@ -385,6 +393,121 @@ def wait_card(dev: Device, r: Runner, wait_sec: int,
     return None
 
 
+def _set_network(dev: Device, r: Runner, on: bool) -> None:
+    r"""开关 wifi + 数据。
+
+    atomicbrain 一启动就会异步拉 KPLC 公告（实测 50~60 秒），把注入的缓存
+    覆盖成真实公告；真实公告的 county 全是 "PARTS OF XXX COUNTY"，
+    省电/恢复卡要求 STRONG（county 等于 KE-\d+），覆盖后必不出卡。
+    所以注入前后必须断网，跑完再开回来。
+    """
+    cmd = "enable" if on else "disable"
+    r.step(f"{'恢复' if on else '断开'}网络（svc wifi/data {cmd}）")
+    dev.shell(f"svc wifi {cmd}")
+    dev.shell(f"svc data {cmd}")
+    time.sleep(1.0 if not on else 2.5)
+    r.ok(f"网络已{'恢复' if on else '断开'}")
+
+
+def inject_battery(dev: Device, r: Runner, *, level: int, charging: bool = False) -> None:
+    """走 DebugService 的 query 通道注入电量/充电状态。
+
+    ``dumpsys battery set`` 对 atomicbrain **无效** —— 它读的是自己
+    DataProvider 的缓存（真实 BatteryService 广播），只有这条 query 通道
+    （`action_type=query` + `data_type=BATTERY_LEVEL`）才会覆盖。
+    """
+    pairs = [("BATTERY_LEVEL", {"level": int(level)}),
+             ("BATTERY_CHARGER", {"charging": bool(charging)})]
+    for dtype, payload in pairs:
+        blob = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+        extras = [
+            "--es", "action_type", "query",
+            "--es", "data_type", dtype,
+            "--es", "json_data", blob,
+            "--ez", "json_b64", "true",
+        ]
+        r.step(f"注入 {dtype} = {json.dumps(payload, ensure_ascii=False)}")
+        out, component = card_inject.dispatch_command(dev, extras, r)
+        if not card_inject.dispatch_ok(out):
+            raise UiError(
+                f"注入 {dtype} 失败（通道 {component}）：{out.strip()[:300]}。"
+                "这条通道是 DemoHost 的 RuleMockService，缺它就没法给 atomicbrain "
+                "喂测试电量。")
+        r.ok(f"已投递到 {component}")
+        time.sleep(1.2)
+
+
+def verify_battery_injection(dev: Device, r: Runner) -> None:
+    """看 logcat 里 provider 有没有真的吃到注入值（排查用，失败不抛）。"""
+    tail = dev.shell(
+        "logcat -d -t 400 | grep -E 'setTestData|setTestQueryData|enableTestMode' | tail -6"
+    ).strip()
+    if tail:
+        r.log("电量注入回执：" + tail.replace("\n", " | ")[:400])
+    else:
+        r.log("没抓到电量注入回执（可能日志已滚掉），继续")
+
+
+def diagnose_rule_support(dev: Device, r: Runner, rule_ids=("64380", "64381")) -> str:
+    """把 atomicbrain 对这两条规则的「跳过」证据抓出来（排查用，不影响主流程）。
+
+    这条日志的形态是 `isRuleSkip:ruleId=64380 key= value=1`：ruleId 不在
+    `aitips/b;->f()` 的 sparse-switch 表里时 key 为空串，函数直接按
+    `return true` 处理，于是规则在 parseRule 阶段就被跳过 —— 能力评估（日志里
+    那些 `isRuleMatch AND match:sb=...`）只是 TimeSlotEvent 的另一条批量路径，
+    意图/发送阶段永远不会执行。
+    """
+    pattern = "|".join(rule_ids)
+    tail = dev.shell(
+        f"logcat -d -t 3000 | grep -E 'isRuleSkip:ruleId=({pattern})|"
+        f"parseRuleEntity:sendIntent ruleId=({pattern})' | tail -8"
+    ).strip()
+    if not tail:
+        r.log("logcat 里暂时没有这两条规则的 isRuleSkip 记录（可能还没到评估点）")
+        return ""
+    r.log("规则跳过证据：" + tail.replace("\n", " | ")[:500])
+    skipped = [rid for rid in rule_ids if f"isRuleSkip:ruleId={rid} key= value=1" in tail]
+    if skipped:
+        r.log(
+            "⚠ 规则 " + "/".join(skipped) + " 被 isRuleSkip 判为 skip（key 为空）——"
+            "当前 atomicbrain 版本上这两条规则的意图阶段不会执行，"
+            "写缓存/注入电量都绕不过去。详见 docs/README 的停电卡章节。")
+    return tail
+
+
+def write_outage_cache(dev: Device, r: Runner, target: _dt.date, *,
+                       start_local: tuple[int, int], end_local: tuple[int, int],
+                       notice_id: int = 99001) -> dict:
+    r"""写一条「county=KE-30」的停电公告进 brain_SP，供 64380/64381 真实评估。
+
+    真实 KPLC 公告的 county 只有 ""/"PARTS OF XXX COUNTY"，而这两张卡的
+    `blackout/d;->a()` 只有在关键词是 KE-\d+ 且**等于 county/region** 时才判
+    STRONG（预警卡 64379 只要求 WEAK，所以它用真实公告就能出）。这里写一条
+    数据形状正确的公告，让规则引擎自己算出 STRONG —— 走的仍然是真实的
+    RuleManager → IntentFactory → TACS 渲染链路，不是 MockIntentEvent 直投。
+    """
+    item = brain_mmkv.outage_item(
+        notice_id=notice_id,
+        county="KE-30",
+        region="NAIROBI REGION",
+        area="PART OF WESTLANDS",
+        day=target,
+        start=_utc_iso(target, *start_local),
+        end=_utc_iso(target, *end_local),
+        title="Power Maintenance Notice",
+    )
+    brain_mmkv.write_kplc_cache(dev, r, day=target, items=[item],
+                               county_code="KE-30", county_name="Nairobi")
+    return item
+
+
+def _utc_iso(target: _dt.date, hour: int, minute: int) -> str:
+    """设备时区是 Africa/Nairobi(EAT=UTC+3)，把本地时刻换算成带 +00:00 的 ISO。"""
+    local = _dt.datetime.combine(target, _dt.time(int(hour), int(minute)))
+    utc = local - _dt.timedelta(hours=3)
+    return utc.strftime("%Y-%m-%dT%H:%M:%S.000+00:00")
+
+
 def _run_mock(dev: Device, r: Runner, *, lang: str, wait_sec: int) -> dict:
     """主路：直接把这套卡的 `index_v2.json` 页投给 TACS。
 
@@ -426,15 +549,20 @@ def run(dev: Device | None = None, emit=None, *,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
-        battery: int = MOCK_LEVEL, unlock_retries: int = 3, mode: str = "auto",
+        battery: int = MOCK_LEVEL, unlock_retries: int = 3, mode: str = "real",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
 
-    mode = (mode or "auto").strip().lower()
+    mode = (mode or "real").strip().lower()
     if mode not in ("auto", "mock", "real"):
-        raise UiError(f"mode 只能是 auto / mock / real，收到 {mode!r}")
+        raise UiError(f"mode 只能是 real / mock，收到 {mode!r}")
+    if mode == "auto":
+        # 旧版 auto 会先直投、失败才走真实链路；直投出来的卡和真实链路一模一样，
+        # 看日志也分不出到底验证了哪条路。现在一律按 real 处理。
+        r.log("mode=auto 已废弃：不再先直投，按 real（只走真实链路）处理")
+        mode = "real"
 
     if not (10 <= off_sec <= 300):
         raise UiError("off_sec（息屏等待）必须在 10~300 秒之间")
@@ -462,34 +590,29 @@ def run(dev: Device | None = None, emit=None, *,
         "country": COUNTRY,
     }
 
-    # ── 主路：直投（不用 root / 不用 KPLC / 不用改时区 / 不用 mock 电量）──
-    if mode in ("auto", "mock"):
+    # ── 直投（只有显式选 mock 才走；真实链路不会再降级到这里）──
+    if mode == "mock":
         lang = card_inject.device_lang(dev)
-        try:
-            mock = _run_mock(dev, r, lang=lang, wait_sec=int(wait_sec))
-        except UiError as exc:
-            if mode == "mock":
-                raise
-            r.log(f"直投没成功（{exc}），退回真实链路")
-        else:
-            result.update({
-                "path": "mock",
-                "lang": lang,
-                "card_text": mock["card_text"],
-                "card_box": mock["card_box"],
-                "steps": r._no,
-                "ok": True,
-            })
-            dev.stayon(False)
-            result["device_time_after"] = dev.shell(
-                "date '+%Y-%m-%d %H:%M:%S %Z'").strip()
-            result["summary"] = (
-                f"完成（直投）。把 TPK 64379 的 index_v2 页直接投给 TACS，"
-                f"绕开 KPLC 公告 / root / 时区 / 电量 mock 四重依赖，"
-                f"桌面出现停电省电建议卡片：{mock['card_text']}。")
-            return result
+        mock = _run_mock(dev, r, lang=lang, wait_sec=int(wait_sec))
+        result.update({
+            "path": "mock",
+            "lang": lang,
+            "card_text": mock["card_text"],
+            "card_box": mock["card_box"],
+            "steps": r._no,
+            "ok": True,
+        })
+        dev.stayon(False)
+        result["device_time_after"] = dev.shell(
+            "date '+%Y-%m-%d %H:%M:%S %Z'").strip()
+        result["summary"] = (
+            f"完成（直投）。把 TPK 64379 的 index_v2 页直接投给 TACS，"
+            f"绕开 KPLC 公告 / root / 时区 / 电量 mock 四重依赖，"
+            f"桌面出现停电省电建议卡片：{mock['card_text']}。")
+        return result
 
-    # ── 备路：真实链路（root + KPLC 公告 + 时区 + 电量 mock + 息屏解锁）──
+    # ── 真实链路（root + KPLC 公告 + 时区 + 电量 mock + 息屏解锁）──
+    # 这里不再有「直投失败就退回」的兜底，也不再有「没 root 就直投」。
     ensure_installed(dev, r)
     _ensure_network(dev, r)
     # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
@@ -517,16 +640,29 @@ def run(dev: Device | None = None, emit=None, *,
     _clear_atomic(dev, r)
 
     hit = None
+    network_off = False
     try:
-        open_debug_page(dev, r)
-        scroll_to_kplc(dev, r)
-        check_kplc_fields(dev, r, target)
-        mock_battery(dev, r, int(battery))
-        result["kplc_result"] = query_kplc(dev, r, target)[:400]
+        # 缓存注入必须在 pm clear 之后（clear 会把 brain_SP 一起删掉），
+        # 而且要断网，否则 atomicbrain 一启动就会把缓存刷成真实公告。
+        _set_network(dev, r, False)
+        network_off = True
+
+        r.step(f"写入 KPLC 缓存（{target.isoformat()} 一条 KE-30 公告）")
+        write_outage_cache(dev, r, target,
+                           start_local=(9, 0), end_local=(21, 0))
+        result["cache_notice"] = "KE-30 / 09:00-21:00 EAT"
+
+        inject_battery(dev, r, level=int(battery), charging=False)
+        verify_battery_injection(dev, r)
+        result["battery_injected"] = int(battery)
 
         r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
         set_system_datetime(dev, r, target, int(hour), int(minute))
         r.ok(f"设备时间 {dev.shell('date').strip()}")
+
+        # 给 provider 一点时间把注入值写进缓存，再等下一个整分 TIME_TICK 评估
+        time.sleep(2.0)
+        result["rule_diag"] = diagnose_rule_support(dev, r)
 
         off_at, wake_at = screen_off_and_unlock(dev, r, int(off_sec), unlock_retries)
         result["screen_off_at"] = off_at
@@ -558,13 +694,22 @@ def run(dev: Device | None = None, emit=None, *,
             raise UiError(
                 f"解锁后等了 {int(wait_sec)} 秒，既没在桌面看到省电建议卡片，"
                 "日志里也没有 tvTitle=省电建议 的渲染记录。"
-                "常见原因：①电量没低于 49% 或设备被判定在充电（规则 51/31）；"
-                f"②{KPLC_AREA} / {target.isoformat()} 当天没有停电公告；"
-                "③当天的停电卡额度已经被预警卡用掉（三张卡同属 conflict_group"
-                " kplc_power_outage_active，先到的会把后来的 DROP）。")
+                "常见原因：①电量没低于 49% 或设备被判定在充电（规则 51/31）——"
+                "看上面那条「电量注入回执」里有没有 setTestData；"
+                f"②注入的公告没被规则引擎读到（{target.isoformat()} 09:00-21:00 EAT，"
+                "county=KE-30）；"
+                "③当天停电卡额度已被预警卡用掉（三张卡同属 conflict_group"
+                " kplc_power_outage_active）；"
+                "④当前 atomicbrain 版本把 64380 判成 isRuleSkip（见上面「规则跳过证据」），"
+                "这种情况在应用层绕不过去。")
         r.ok(f"已确认停电省电建议卡片：{hit or '人工确认'}")
     finally:
-        # 电池 mock 不还原会污染后续所有跟电量相关的卡片
+        if network_off:
+            _set_network(dev, r, True)
+        # query 通道注入的电量只活在 atomicbrain 进程里，重启即失效 ——
+        # 但进程不死就会一直用 30%/放电中，污染后面所有电量相关的卡。
+        dev.shell("am force-stop com.transsion.atomicbrain")
+        # dumpsys battery（旧流程用过的持久 mock）也顺手清一次，幂等
         reset_battery(dev, r)
         # 时区/国家同理：残留成 KE/Africa/Nairobi 会让 8 张 festival_* 在前端
         # 被置灰，且界面看不出是上一张卡留下的。restore 内部自带 try/except，
@@ -576,10 +721,13 @@ def run(dev: Device | None = None, emit=None, *,
     result["steps"] = r._no
     result["ok"] = True
     result["summary"] = (
-        f"完成。时区 {TIMEZONE}、国家 {COUNTRY}，KPLC 区域 {KPLC_AREA}；"
-        f"电量 mock 成 {int(battery)}% 且放电中，查过 KPLC 接口确认当天有停电公告后，"
-        f"把时间设到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}，"
-        f"息屏 {int(off_sec)} 秒再亮屏上滑解锁，桌面出现停电省电建议卡片。")
+        f"完成。时区 {TIMEZONE}、国家 {COUNTRY}；"
+        f"断网后往 atomicbrain 的 brain_SP 写了一条 county=KE-30 的停电公告"
+        f"（{target.isoformat()} 09:00-21:00 EAT），再用 DebugService 的 query 通道"
+        f"把电量注入成 {int(battery)}% / 放电中，时间设到 "
+        f"{target.isoformat()} {int(hour):02d}:{int(minute):02d}，"
+        f"息屏 {int(off_sec)} 秒再亮屏上滑解锁，桌面出现停电省电建议卡片。"
+        "（未走 MockIntentEvent 直投）")
     return result
 
 
@@ -590,8 +738,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="停电省电建议卡片")
     ap.add_argument("off_sec", nargs="?", type=int, default=OFF_SECONDS)
     ap.add_argument("wait_sec", nargs="?", type=int, default=WAIT_CARD_SEC)
-    ap.add_argument("--mode", default="auto", choices=("auto", "mock", "real"),
-                    help="auto=先直投、失败后退真实链路（默认）；mock=只直投；real=只走真实链路")
+    ap.add_argument("--mode", default="real", choices=("auto", "mock", "real"),
+                    help="real=只走真实链路（默认）；mock=只直投（渲染验证用）")
     ap.add_argument("--serial", default="", help="接了两台机器时必填")
     ns = ap.parse_args()
     try:

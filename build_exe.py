@@ -195,6 +195,9 @@ def run_pyinstaller(with_scrcpy: bool) -> Path:
         # web/ 与 adb/ 是只读资源，由 runtime_paths.resource_path() 找
         "--add-data", f"{ROOT / 'web'}{sep}web",
         "--add-data", f"{STAGE / 'adb'}{sep}adb",
+        # 离线班次表：flight_routes.py 用 resource_path() 读它，
+        # 不打进去的话打包版按城市对搜航班会退化成「没有这条城市对」。
+        "--add-data", f"{ROOT / 'flight_routes.json'}{sep}.",
     ]
     if with_scrcpy:
         cmd += ["--add-data", f"{STAGE / 'scrcpy'}{sep}scrcpy"]

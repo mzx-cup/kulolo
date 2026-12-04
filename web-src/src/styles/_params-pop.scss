@@ -84,8 +84,72 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px 2px 4px;
+  padding: 10px 2px 4px;
 }
+
+/* ── 分组 ─────────────────────────────────────────────────────
+   参数一多就分不清哪些是一件事的：车次、出发站、始发城市本该挨着，
+   却被「出发日期 / 找卡超时」隔开。分组标题做成一条可点的小横线，
+   点它收起整组 —— 手填行程有 12 项，不收起会把常用项挤出屏幕。 */
+.pgroup { display: flex; flex-direction: column; gap: 8px; }
+.pgroup + .pgroup { margin-top: 12px; }
+.pgroup-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-4);
+  font: 9.5px/1 var(--mono);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.pgroup-title { flex: none; }
+/* 标题后面拖一条细线到右边的计数，视觉上把整组框成一块 */
+.pgroup-rule {
+  order: 2;
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--line);
+  opacity: .75;
+}
+.pgroup-count {
+  order: 3;
+  flex: none;
+  font-size: 9px;
+  letter-spacing: .06em;
+  color: var(--ink-4);
+  opacity: .7;
+}
+/* 收起时「已改 N 项」用琥珀点提示，不然改完收起来就看不见了 */
+.pgroup-badge {
+  order: 4;
+  flex: none;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--amber) 18%, transparent);
+  color: var(--amber);
+  font-size: 9px;
+  line-height: 15px;
+  text-align: center;
+  letter-spacing: 0;
+}
+.pgroup-caret {
+  order: 5;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  opacity: .65;
+  transition: transform .18s var(--ease-out);
+}
+.pgroup.folded .pgroup-caret { transform: rotate(-90deg); }
+.pgroup-head:hover { color: var(--ink-3); }
+.pgroup-head:hover .pgroup-rule { opacity: 1; }
 /* 浮层比抽屉窄，字段一律竖排一行一个：横排会挤成两列参差的输入框。
    --
    注意 .field.grow 的坑：_hero.scss 里那条 `flex: 1 1 240px` 是给 HeroPanel 的
@@ -96,7 +160,8 @@
 .ppop-body .params {
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  /* 分组后每组自己有上下间距，行间距收一点，一屏能多放两行 */
+  gap: 9px;
 }
 .ppop-body .field {
   display: flex;
@@ -121,7 +186,13 @@
   align-items: stretch;
   gap: 6px;
 }
-.ppop-body .field.grow .lbl { flex: none; }
+.ppop-body .field.grow .lbl {
+  flex: none;
+  /* 竖排时标签独占一行，长标签允许折成两行 —— 截断成「出发城市（自动查询按…」反而看不懂 */
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.35;
+}
 .ppop-body .field.grow input[type="text"] { width: 100%; }
 
 /* 下拉选择器在浮层里也要有个像样的最小宽度，否则只剩「中文」两个字那么点 */
@@ -129,6 +200,46 @@
 .ppop-body .field .sel .sel-btn { width: 100%; }
 
 .ppop-body .no-params { line-height: 1.5; }
+
+.trip-settings .pgroup {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.trip-settings .pgroup + .pgroup { margin-top: 8px; }
+.trip-settings .pgroup-head {
+  min-height: 24px;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0;
+}
+.trip-settings .pgroup-rule { background: none; }
+.pgroup-hint {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.trip-settings .field .lbl {
+  white-space: normal;
+  line-height: 1.35;
+}
+.trip-settings .field .sel { max-width: 65%; }
+.trip-settings .field input[type="text"] { width: min(145px, 57%); }
+.trip-settings .manual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.trip-settings .manual-grid .field {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.trip-settings .manual-grid .field input { width: 100%; }
 
 /* ── 底部 ─────────────────────────────────────────────────────── */
 .ppop-foot {

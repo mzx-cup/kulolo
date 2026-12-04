@@ -44,6 +44,7 @@ from __future__ import annotations
 import time
 
 import card_inject
+import card_probe
 from phone_ctl import UiError
 from scenario_birthday import Runner, device_date
 
@@ -152,6 +153,16 @@ def run_card(dev, r: Runner, *, intent_id: str, service_id: str,
             "atomicbrain 再来）；②当前语言不在中/英/阿三语里，文案对不上；"
             f"③TPK {service_id} 没在运行时注册表里（pm clear "
             f"{TPK_REGISTRY_PKG} 重建一次）。")
+    # 把命中的画面交回给 main.py 的确认环节，别再重扫一遍。
+    # run_generic 结尾自己写着「不再重扫，重扫会把轮播划走」，但以前没有
+    # 给 r.pre_hit，main.py 的 _confirm_impl 见不到这张卡，于是又起一轮
+    # find_card_fast / find_card_anywhere —— 恰恰是把已经露出来的卡划走、
+    # 最后判成「没出卡」。这里补上 pre_hit（box 已是卡片本体框，可直接给
+    # make_card_art.cutout_png 裁素材）。
+    if found and box is not None:
+        r.pre_hit = card_probe.CardHit(
+            where="home", text=found, keyword=kw or "",
+            texts=[t for t in (found or "").split(" / ") if t], box=box)
     return {"card_texts": (found,), "card_keyword": kw or "", "card_box": box,
             "lang": card_inject.device_lang(dev), "path": "mock",
             "dispatch": out}
@@ -201,7 +212,12 @@ def run_generic(dev=None, emit=None, *, intent_id: str, service_id: str,
 
     r.step(f"确认{title}")
     shown = got["card_texts"][0] if got.get("card_texts") else ""
-    r.ok(f"直投已出卡：{shown}（不再重扫，重扫会把轮播划走）")
+    # 这里才是「入库」那一步：截图、抠图、写卡片库全在 main.py 的
+    # _confirm_impl 里，它由 r.confirm() 触发。run_card 已经把命中的画面
+    # 塞进 r.pre_hit，_confirm_impl 见到 pre_hit 就直接入库、不再重扫。
+    if got.get("card_texts") and not r.confirm():
+        raise UiError(f"直投的{title}已出现在桌面上，但入库确认失败")
+    r.ok(f"直投已出卡：{shown}（已入库，不再重扫，重扫会把轮播划走）")
 
     dev.stayon(False)
     result["device_time_after"] = card_inject._run(

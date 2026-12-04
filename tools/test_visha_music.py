@@ -7,10 +7,10 @@ from phone_ctl import Node, UiError
 import scenario_visha_music as visha
 
 
-def node(text="", desc="", box=(0, 0, 0, 0), cls="android.widget.TextView", rid=""):
+def node(text="", desc="", box=(0, 0, 0, 0), cls="android.widget.TextView", rid="", pkg=""):
     a, b, c, d = box
     return Node({"text": text, "content-desc": desc, "class": cls,
-                 "resource-id": rid, "bounds": f"[{a},{b}][{c},{d}]"})
+                 "resource-id": rid, "bounds": f"[{a},{b}][{c},{d}]", "package": pkg})
 
 
 def actual_card_nodes():
@@ -25,6 +25,15 @@ def actual_card_nodes():
 
 
 class CardTests(unittest.TestCase):
+    def test_localized_title_is_recognized_by_resource_id(self):
+        for label in ("Music & Videos", "الموسيقى والفيديو"):
+            with self.subTest(label=label):
+                nodes = actual_card_nodes()
+                nodes[2] = node(text=label, box=nodes[2].bounds,
+                                rid=f"{visha.PACKAGE}:id/smart_suggest_title")
+                self.assertEqual(visha.actual_card_on_page(nodes, 1080, 2364).text, label)
+                self.assertIsNone(visha.actual_card_on_page(nodes[1:], 1080, 2364))
+
     def test_actual_card_requires_visha_resource_and_visible_host(self):
         nodes = actual_card_nodes()
         hit = visha.actual_card_on_page(nodes, 1080, 2364)
@@ -42,10 +51,21 @@ class CardTests(unittest.TestCase):
         dev.screen_size.return_value = (1080, 2364)
         dev.launcher_visible.return_value = True
         dev.dump.return_value = actual_card_nodes()
-        hit = visha._find_actual_card(dev, Mock())
-        self.assertEqual(hit.text, "音乐与视频")
+        self.assertEqual(visha._locate_suggest_page(dev, Mock()), dev.dump.return_value)
         dev.tap_node.assert_not_called()
         dev.swipe.assert_not_called()
+        dev.key.assert_not_called()
+
+    @patch.object(visha, "_pause")
+    def test_locate_widget_after_home_stays_on_wrong_page(self, _pause):
+        dev = Mock()
+        dev.screen_size.return_value = (1080, 2364)
+        dev.launcher_visible.return_value = True
+        nodes = actual_card_nodes()
+        dev.dump.side_effect = [[], [], nodes]
+        self.assertEqual(visha._locate_suggest_page(dev, Mock()), nodes)
+        dev.key.assert_called_once_with(visha.KEY_HOME)
+        dev.swipe.assert_called_once()
 
     @patch.object(visha, "_pause")
     def test_watch_only_swipes_stack_vertically(self, _pause):
@@ -58,6 +78,18 @@ class CardTests(unittest.TestCase):
         args = dev.swipe.call_args.args
         self.assertEqual(args[0], args[2])
         self.assertNotEqual(args[1], args[3])
+
+    @patch.object(visha, "_pause")
+    def test_watch_reaches_third_stacked_card(self, _pause):
+        dev = Mock()
+        dev.screen_size.return_value = (1080, 2364)
+        dev.launcher_visible.return_value = True
+        filler = [node(desc="智慧建议", box=(546, 195, 1032, 721))]
+        dev.dump.side_effect = [filler, filler, actual_card_nodes()]
+        hit = visha._watch_actual_card(dev, Mock(), 60)
+        self.assertEqual(hit.text, "音乐与视频")
+        self.assertEqual(dev.swipe.call_count, 2)
+        self.assertEqual(dev.swipe.call_args_list[0], dev.swipe.call_args_list[1])
 
     def test_cutout_keeps_detected_ratio_and_pixels(self):
         from io import BytesIO
@@ -75,6 +107,122 @@ class CardTests(unittest.TestCase):
 
 
 class TriggerTests(unittest.TestCase):
+    @patch.object(visha, "_pause")
+    @patch.object(visha.locale_switch, "read_locale", return_value="ar-SA")
+    @patch.object(visha.card_inject, "ensure_demo_host")
+    def test_localized_cloud_refresh_uses_production_button(self, _host, _locale, _pause):
+        dev, runner = Mock(), Mock()
+        prod = node(rid="rb_prod")
+        prod.attrs["checked"] = "true"
+        button = node(rid="btn_update_tcs_cloud_data")
+        dev.find_opt.return_value = prod
+        dev.find.return_value = button
+        # refresh_localized_config 会先取一次设备时间来拼 logcat -T，Mock 默认返回
+        # Mock 对象会让 shlex.quote 抛 TypeError，这里给回真实格式的字符串。
+        dev.shell.return_value = "12-04 14:00:00.000"
+        dev.shell_timeout.return_value = (
+            "getIntentDefinition response=IntentDefinitionResponse(code=0)\n"
+            "getWidgetService response=WidgetServiceResponse(code=0)")
+        visha.refresh_localized_config(dev, runner)
+        dev.tap_node.assert_called_once_with(button)
+        self.assertIn("已更新", runner.ok.call_args.args[0])
+
+    def test_new_home_without_logo_is_ready(self):
+        home = [node(rid=rid, pkg=visha.PACKAGE) for rid in (
+            "main_local_player", "os_foot_opt_bar_container")]
+        self.assertTrue(visha._on_visha_home(home))
+        self.assertFalse(visha._on_visha_home(home[:1]))
+        self.assertFalse(visha._on_visha_home([node(rid="tv_logo_text", pkg="other.app")]))
+
+    def test_rendering_failure_is_scoped_to_current_visha_intent(self):
+        dev = Mock()
+        dev.shell.return_value = "filter by service not found, intentId=transsion.intent.aitips.AITIPS_Visha_Music"
+        self.assertIn("WidgetService", visha.renderer_failure(dev, "12-03 16:00:00.000"))
+        self.assertIn("-T '12-03 16:00:00.000'", dev.shell.call_args.args[0])
+        self.assertIn("grep 'AITIPS_Visha_Music'", dev.shell.call_args.args[0])
+
+    def test_first_launch_allows_system_permissions_but_not_other_app_dialogs(self):
+        dev, runner = Mock(), Mock()
+        allow = node(text="允许", rid="permission_allow_button", pkg="com.google.android.permissioncontroller")
+        self.assertTrue(visha._allow_first_launch_dialog(dev, runner, [allow]))
+        dev.tap_node.assert_called_once_with(allow)
+        dev.reset_mock()
+        other = node(text="同意", rid="os_auto_aj_right_btn", pkg="com.other.app")
+        self.assertFalse(visha._allow_first_launch_dialog(dev, runner, [other]))
+        dev.tap_node.assert_not_called()
+
+    @patch.object(visha, "_pause")
+    def test_enabled_file_permission_is_not_toggled_off(self, _pause):
+        dev = Mock()
+        home = node(text="视频", rid="tv_logo_text", pkg=visha.PACKAGE)
+        switch = node(rid="switchWidget", cls="android.widget.Switch", pkg="com.android.settings")
+        switch.attrs["checked"] = "true"
+        dev.dump.side_effect = [[home], [switch]]
+        dev.focus.return_value = "com.android.settings/.Settings$AppManageExternalStorageActivity"
+        visha.prepare_first_launch(dev, Mock())
+        dev.tap_node.assert_not_called()
+
+    def test_signed_provider_is_unknown_until_native_query(self):
+        dev = Mock()
+        dev.shell.return_value = "Permission Denial requires com.transsion.magicshow.permission.ACCESS_SMARTCARD"
+        result = visha.query_music_eligibility(dev)
+        self.assertIsNone(result["can_show"])
+        self.assertTrue(result["provider_protected"])
+        dev.shell.return_value = ("query ok pkg=com.transsion.atomicbrain arg=music_reactivate "
+                                  "canShow=true hit=SEARCH>=3 deepLink=visha://local_play")
+        self.assertTrue(visha.query_native_eligibility(dev, "12-03 16:00:00.000")["can_show"])
+        dev.shell.return_value = ("query ok pkg=com.transsion.atomicbrain arg=music_reactivate "
+                                  "canShow=false hit= deepLink= reason=no_qual_snapshot")
+        self.assertFalse(visha.query_native_eligibility(dev, "12-03 16:00:00.000")["can_show"])
+    @patch.object(visha, "_pause")
+    def test_protected_provider_accepts_fresh_recompute_after_search(self, _pause):
+        dev = Mock()
+        def shell(cmd):
+            if "getprop" in cmd:
+                return "hios17.1.0"
+            if "MusicVideoReactivateEvaluator" in cmd:
+                return "recompute canShow=true hit=SEARCH>=3 deepLink=visha://local_play?media_id=163 actionHit=SEARCH"
+            return ""
+        dev.shell.side_effect = shell
+        dev.dump.return_value = []
+        dev.find_opt.return_value = None
+        with patch.object(visha, "query_music_eligibility", return_value={
+                "can_show": None, "hit_reasons": "", "provider_protected": True, "raw": "protected"}):
+            result = visha.prepare_music_eligibility(dev, Mock())
+        self.assertTrue(result["can_show"])
+        self.assertEqual(result["source"], "visha_recompute")
+        self.assertEqual(dev.tap_by.call_count, 2)
+        self.assertFalse(any("input text" in c.args[0] for c in dev.shell.call_args_list))
+
+    @patch.object(visha, "_pause")
+    def test_prepare_creates_playable_audio_without_clearing_state(self, _pause):
+        import io
+        import wave
+        dev = Mock()
+        dev.shell.side_effect = lambda cmd: "hios17.1.0" if "getprop" in cmd else ""
+        dev.dump.return_value = []
+        dev.find_opt.return_value = None
+        with patch.object(visha, "query_music_eligibility", return_value={
+                "can_show": True, "hit_reasons": "SEARCH>=3", "raw": "true"}):
+            result = visha.prepare_music_eligibility(dev, Mock())
+        self.assertTrue(result["can_show"])
+        source, destination = dev.d.sync.push.call_args.args
+        with wave.open(io.BytesIO(source.getvalue()), "rb") as audio:
+            self.assertEqual(audio.getnframes() / audio.getframerate(), 2)
+            self.assertEqual(audio.getnchannels(), 1)
+        self.assertEqual(destination, "/sdcard/Music/Visha_Music_Test.wav")
+        commands = [c.args[0] for c in dev.shell.call_args_list]
+        self.assertFalse(any("pm clear" in c or "set-time" in c for c in commands))
+
+    @patch.object(visha, "_pause")
+    def test_retry_only_when_service_explicitly_did_not_start(self, _pause):
+        send = Mock(side_effect=["Error: Not found; no service started.", "Starting service: Intent {}"])
+        self.assertTrue(visha.card_inject.dispatch_ok(visha._deliver(Mock(), Mock(), send)))
+        self.assertEqual(send.call_count, 2)
+        send = Mock(return_value="Starting service: Intent {}")
+        visha._deliver(Mock(), Mock(), send)
+        send.assert_called_once()
+
     def test_rule_diagnosis_reports_daily_quota(self):
         dev = Mock()
         dev.shell.return_value = (
@@ -85,8 +233,12 @@ class TriggerTests(unittest.TestCase):
 
     def test_day_quota_detector_ignores_other_rule_lines(self):
         dev = Mock()
-        dev.shell_timeout.return_value = "I/TAB.DayCountAbility: isAbilityMatch:value=2 count=2"
+        dev.shell_timeout.return_value = ("I/TAB.DayCountAbility: isAbilityMatch:value=2 count=2\n"
+                                        "I/TAB.RuleManager: AND not match ruleId=10104")
         self.assertTrue(visha.day_quota_exhausted(dev))
+        dev.shell_timeout.return_value = ("I/TAB.DayCountAbility: isAbilityMatch:value=2 count=2\n"
+                                        "I/TAB.RuleManager: AND not match ruleId=10057")
+        self.assertFalse(visha.day_quota_exhausted(dev))
         dev.shell_timeout.return_value = "I/TAB.DayCountAbility: isAbilityMatch:value=2 count=1"
         self.assertFalse(visha.day_quota_exhausted(dev))
 
@@ -102,22 +254,28 @@ class TriggerTests(unittest.TestCase):
         dev.shell.return_value = "Error: Permission Denial"
         self.assertIsNone(visha.query_music_eligibility(dev)["can_show"])
 
-    def test_false_eligibility_stops_before_trigger_and_explains_usage(self):
+    def test_failed_preparation_stops_before_trigger(self):
         dev = Mock()
         dev.shell.return_value = "package:/app/visha.apk"
         with patch.object(visha, "_prepare"), \
+                patch.object(visha, "prepare_first_launch"), \
                 patch.object(visha, "query_music_eligibility", return_value={
                     "can_show": False, "hit_reasons": "", "raw": "false"}), \
+                patch.object(visha, "prepare_music_eligibility", side_effect=UiError("资格仍不足")) as prepare, \
                 patch.object(visha, "dispatch_app_suggest") as dispatch:
-            with self.assertRaisesRegex(UiError, "重复 3 次.*无需登录"):
+            with self.assertRaisesRegex(UiError, "资格仍不足"):
                 visha.run(dev)
+            prepare.assert_called_once()
             dispatch.assert_not_called()
         self.assertEqual(dev.stayon.call_args.args, (False,))
 
-    def run_case(self, headset="connected", hit=True, dispatched=True):
+    def run_case(self, headset="connected", hit=True, dispatched=True, eligible=True):
         dev = Mock()
         dev.shell.return_value = "package:/data/app/visha/base.apk"
         dev.screenshot_png.return_value = b"diagnostic screenshot"
+        dev.screen_size.return_value = (1080, 2364)
+        dev.launcher_visible.return_value = True
+        dev.dump.return_value = actual_card_nodes()
         events = []
 
         def app(*_args):
@@ -133,8 +291,14 @@ class TriggerTests(unittest.TestCase):
         ) if hit else None
         confirm = Mock(return_value=True)
         with patch.object(visha, "_prepare"), \
+                patch.object(visha, "prepare_first_launch"), \
                 patch.object(visha, "query_music_eligibility", return_value={
-                    "can_show": True, "hit_reasons": "SEARCH>=3", "raw": "true"}), \
+                    "can_show": eligible, "hit_reasons": "SEARCH>=3", "raw": str(eligible)}), \
+                patch.object(visha, "prepare_music_eligibility", return_value={
+                    "can_show": True, "hit_reasons": "SEARCH>=3", "raw": "true"}) as prepare, \
+                patch.object(visha, "day_quota_exhausted", return_value=False), \
+                patch.object(visha.card_inject, "resolve_channel", return_value=(
+                    "com.example.tpk.client/.RuleMockService", "core.intent.action.DISPATCH_EVENT")), \
                 patch.object(visha, "dispatch_app_suggest", side_effect=app), \
                 patch.object(visha, "_dispatch_event", side_effect=headset_event), \
                 patch.object(visha, "_watch_actual_card", return_value=found):
@@ -143,6 +307,7 @@ class TriggerTests(unittest.TestCase):
                 self.assertTrue(result["ok"])
                 self.assertEqual(result["actual_layout"], "2×2")
                 self.assertIs(confirm.call_args.args[0].pre_hit, found)
+                self.assertEqual(prepare.call_count, 0 if eligible else 1)
             else:
                 with self.assertRaises(UiError):
                     visha.run(dev, headset=headset, confirm_fn=confirm)
@@ -155,6 +320,20 @@ class TriggerTests(unittest.TestCase):
         self.assertEqual(self.run_case("disconnected"), [0, "app"])
         self.assertEqual(self.run_case("keep"), ["app"])
 
+    def test_false_eligibility_is_prepared_then_dispatched(self):
+        self.assertEqual(self.run_case(eligible=False), ["app", 1])
+
+    def test_quota_uses_current_run_and_same_rule_thread(self):
+        dev = Mock()
+        dev.shell_timeout.return_value = (
+            "12-03 10:00:01.001 10 11 I TAB.DayCountAbility: value=2 count=2\n"
+            "12-03 10:00:01.002 10 12 I TAB.RuleManager: AND not match ruleId=10104\n"
+            "12-03 10:00:01.003 10 11 I TAB.RuleManager: AND not match ruleId=10057")
+        self.assertFalse(visha.day_quota_exhausted(dev, "12-03 10:00:00.000"))
+        self.assertIn("-T '12-03 10:00:00.000'", dev.shell_timeout.call_args.args[0])
+        dev.shell_timeout.return_value = dev.shell_timeout.return_value.replace("ruleId=10057", "ruleId=10104")
+        self.assertTrue(visha.day_quota_exhausted(dev, "12-03 10:00:00.000"))
+
     def test_service_delivery_alone_is_not_success(self):
         self.run_case(hit=False)
         self.assertEqual(self.run_case(dispatched=False), ["app"])
@@ -165,6 +344,51 @@ class TriggerTests(unittest.TestCase):
             with self.assertRaises(UiError):
                 visha.run(dev, **params)
         self.assertEqual(dev.mock_calls, [])
+
+
+class OneClickQuotaTests(unittest.TestCase):
+    def test_runs_again_when_the_next_day_is_also_full(self):
+        import main
+        from types import SimpleNamespace
+
+        sid = "visha_music_suggest"
+        session = main.Session("unit-visha")
+        dev = Mock()
+        session.dev = dev
+        quota_error = "未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限"
+
+        failures = iter([quota_error, quota_error])
+
+        def scenario_run(*args, **kwargs):
+            error = next(failures, None)
+            if error is not None:
+                raise visha.VishaQuotaError(error)
+            session.confirm_state["ok"] = True
+            return {"ok": True}
+
+        run = Mock(side_effect=scenario_run)
+        scenario = dict(main.SCENARIOS_BY_ID[sid], module=SimpleNamespace(run=run))
+        with patch.dict(main.SCENARIOS_BY_ID, {sid: scenario}), \
+             patch.object(main, "_session", return_value=session), \
+             patch.object(main, "_peek_session", return_value=session), \
+             patch.object(main, "get_device", return_value=dev), \
+             patch.object(main, "_pause_sec"), \
+             patch.object(main.freq_control, "advance", return_value=True) as advance, \
+             patch.object(main.freq_control, "apply_clear") as clear, \
+             patch.object(main.fast_clock, "restore_auto_time") as restore, \
+             patch.object(main.fast_clock, "read_auto_time", return_value="0"), \
+             patch.object(main.fast_clock, "read_clock_text", return_value="2026-12-05 10:00:00"), \
+             patch.object(main.scenario_power_outage, "restore_region_after_run"), \
+             patch.object(main.run_history, "record_run"):
+            main._run_scenario("unit-visha", sid, {})
+
+        self.assertIsNone(session.run["error"])
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual([call.args[1:] for call in advance.call_args_list], [("day", 1)] * 2)
+        self.assertTrue(all(call.args[1] == "none" for call in clear.call_args_list))
+        restore.assert_not_called()
+        self.assertTrue(session.run["result"]["confirmed_ok"])
+        self.assertEqual(session.run["result"]["shifted"], 2)
 
 
 if __name__ == "__main__":

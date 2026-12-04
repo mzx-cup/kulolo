@@ -197,7 +197,7 @@ def _wipe_train_sms(dev: Device, r: Runner | None = None, train_no: str = "") ->
     if count:
         _run(dev, f"content delete --uri {SMS_URI} --where {where} 2>&1")
     if r is not None:
-        r.log(f"收件箱里删掉 {count} 条 {TRAIN_NO} 旧短信")
+        r.log(f"收件箱里删掉 {count} 条 {number} 旧短信")
     return count
 
 
@@ -345,6 +345,7 @@ def run(
     day_offset: int = DEFAULT_DAY_OFFSET,
     train_no: str = "G12", changed_train_no: str = "G14",
     train_station: str = "上海虹桥", travel_date: str = "",
+    dep_city: str = "", arr_city: str = "",
     wait_sec: int = CHECK_WINDOW_SEC,
     trigger_app: str = "", drop_other: str = "1",
     control: dict | None = None,
@@ -365,6 +366,7 @@ def run(
         return scenario_train_sms.run(
             dev=dev, emit=emit, kind=kind, train_no=train_no,
             changed_train_no=changed_train_no, train_station=train_station,
+            dep_city=dep_city, arr_city=arr_city,
             travel_date=travel_date, day_offset=day_offset, wait_sec=wait_sec,
             trigger_app=trigger_app, drop_other=drop_other,
             control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)

@@ -1,0 +1,198 @@
+{
+  "verified_on": "2026-12-03",
+  "share": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk",
+  "count": 12,
+  "removed_by_user": [
+    "酷我音乐"
+  ],
+  "apps": {
+    "com.tencent.qqmusic": {
+      "name": "QQ音乐",
+      "rule_id": "10044",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\QQMusic_20.9.5.8_arm64.apk",
+      "size": 202419558,
+      "allowlisted": true,
+      "sha256": "4312edf170d37ce9e4de9635438787ce21547f3217e8f15c98bed5856419212d",
+      "abi": {
+        "arm64-v8a": 161
+      },
+      "source": "共享盘原有安装包",
+      "zip_crc_verified": true,
+      "native_install_verified": true
+    },
+    "com.netease.cloudmusic": {
+      "name": "网易云音乐",
+      "rule_id": "10043",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\NetEaseCloudMusic_9.6.30_arm64.apk",
+      "size": 211786350,
+      "allowlisted": true,
+      "sha256": "c9a8c1b30afb467426ceb88a985f9405eaa2f9d8a357bf76291c26d4c4cb40e1",
+      "abi": {
+        "arm64-v8a": 165,
+        "armeabi-v7a": 167
+      },
+      "source": "共享盘原有安装包",
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.kugou.android": {
+      "name": "酷狗音乐",
+      "rule_id": "10043",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\com.kugou.android_official.apk",
+      "size": 180348929,
+      "allowlisted": true,
+      "source": "https://download.kugou.com/dl/kugou_android",
+      "sha256": "6ec20f38d1d9a03a8f38bade8554901f3ba5ad0c103200b25ab6e2d2e547f45d",
+      "abi": {
+        "arm64-v8a": 108
+      },
+      "zip_crc_verified": true,
+      "native_install_verified": true
+    },
+    "com.google.android.apps.youtube.music": {
+      "name": "YouTube Music",
+      "rule_id": "10043",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\YouTubeMusic_device_arm64.apk",
+      "size": 69066976,
+      "allowlisted": true,
+      "sha256": "6e41e7382b6e0203c218b00bf138671d5d366b143ac7e0f25e571f6e3503ebe7",
+      "abi": {
+        "arm64-v8a": 22
+      },
+      "source": "device:4426913000852154",
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.ss.android.ugc.aweme": {
+      "name": "抖音",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\com.ss.android.ugc.aweme_verified.apk",
+      "size": 356347552,
+      "allowlisted": true,
+      "source_page": "https://sj.qq.com/appdetail/com.ss.android.ugc.aweme",
+      "sha256": "23334758735f4b561e7864b39234227436d66faf21730ec60253a46d85e65941",
+      "abi": {
+        "arm64-v8a": 248
+      },
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "tv.danmaku.bili": {
+      "name": "哔哩哔哩",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\tv.danmaku.bili_verified.apk",
+      "size": 254982524,
+      "allowlisted": true,
+      "source_page": "https://app.bilibili.com/",
+      "sha256": "9854cba7f7a3450a8e41eb7ca3c47259d76685a424d4f45d316a3a64b5e07e10",
+      "abi": {
+        "arm64-v8a": 94
+      },
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.smile.gifmaker": {
+      "name": "快手",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\com.smile.gifmaker_arm64.apk",
+      "size": 187232973,
+      "allowlisted": true,
+      "source": "https://www.kuaishou.com/cn",
+      "abi": {
+        "arm64-v8a": 139
+      },
+      "sha256": "043adefaea130e960c1231e7c1d8484911c923fe57a2e88c2b21322a47bb8487",
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.tencent.qqlive": {
+      "name": "腾讯视频",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\com.tencent.qqlive_verified.apk",
+      "size": 164824733,
+      "allowlisted": true,
+      "source_page": "https://v.qq.com/download.html",
+      "sha256": "a39eef7cf7c4a75e02b9c556c34dfbae126d7c6d2757f4aeebc1166472a3613a",
+      "abi": {
+        "arm64-v8a": 53
+      },
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.qiyi.video": {
+      "name": "爱奇艺",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\com.qiyi.video_arm64.apk",
+      "size": 115305992,
+      "allowlisted": true,
+      "source": "https://www.iqiyi.com/appstore.html",
+      "abi": {
+        "arm64-v8a": 63,
+        "armeabi-v7a": 63
+      },
+      "sha256": "3dbc9f4bf92f27da963c5c90b8d6e909940cb3914160e44025190383db4be6fa",
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.youku.phone": {
+      "name": "优酷",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\com.youku.phone_official.apk",
+      "size": 130437076,
+      "allowlisted": true,
+      "source": "https://youku-cpms-cdn.youku.com/apk/19babfbcea8e1838/latest.apk",
+      "sha256": "90ddc11e0779b2cef75c112aa91ea2660ed350487af2c635f62ac7ddd44d2638",
+      "abi": {
+        "arm64-v8a": 120
+      },
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.google.android.youtube": {
+      "name": "YouTube",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\YouTube_device_arm64.apk",
+      "size": 129551535,
+      "allowlisted": true,
+      "sha256": "28c0d954d84e322246c4657984f5ebc15117f1e8db1731402281d5fb26e4e374",
+      "abi": {
+        "arm64-v8a": 35
+      },
+      "source": "device:4426913000852154",
+      "zip_crc_verified": true,
+      "native_install_verified": false
+    },
+    "com.instagram.android": {
+      "name": "Instagram",
+      "rule_id": "10102",
+      "path": "\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk\\Instagram_457.0.0.55.73_APKPure.xapk",
+      "size": 163935447,
+      "allowlisted": true,
+      "sha256": "9b87c21a70725ba18f7c932ce09c2ff0c4cf4701015c48b4a052d577b8844b4c",
+      "abi": {
+        "arm64-v8a": 14
+      },
+      "source": "用户提供 XAPK",
+      "zip_crc_verified": true,
+      "native_install_verified": true
+    }
+  },
+  "frequency": {
+    "10044": {
+      "daily_limit": 2,
+      "minimum_interval_seconds": null,
+      "window": null
+    },
+    "10043": {
+      "daily_limit": 2,
+      "minimum_interval_seconds": 7200,
+      "window": "10:00-22:00"
+    },
+    "10102": {
+      "daily_limit": 2,
+      "minimum_interval_seconds": 7200,
+      "window": "10:00-22:00"
+    }
+  },
+  "verification_note": "规则与 APK 白名单已核对；QQ 音乐日志确认 DayCount=2,count=0，无能力21。时钟回放不制造真实满额、不投递卡片、不修改计数。仅 QQ音乐、酷狗音乐、Instagram 在本次验证自动安装。"
+}

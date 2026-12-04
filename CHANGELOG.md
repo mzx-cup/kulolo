@@ -1,6 +1,444 @@
 # 更新日志
 
+## 2026-12-04
+
+### v1.7.1 发版前收尾
+- `tools/test_visha_music.py` 的 `test_localized_cloud_refresh_uses_production_button`
+  一直报 `TypeError: expected string or bytes-like object, got 'Mock'`：
+  `refresh_localized_config()` 先用 `dev.shell("date ...")` 取设备时间再 `shlex.quote`，
+  测试没给 `dev.shell` 设返回值，Mock 对象直接被当成时间字符串。补
+  `dev.shell.return_value = "12-04 14:00:00.000"` 后通过。
+- `.gitignore` 补 `web-src/.build-temp/`（Vite 构建的 `node-compile-cache`，
+  540 个文件 2.97MB，属临时目录，不该进版本库）。
+- 排除手工真机脚本 `tools.test_event_persist`（模块级 `dev = Device()`，discover 一导入
+  就会真机跑 content insert）后，`python -m unittest discover -s tools -p 'test_*.py' -t .`
+  共 114 个用例全绿。
+
+## 2026-12-03
+
+### 火车检票口变更：共享额度按「本次需要的下发次数」判断 + 残留行程自愈
+- 用户报 X6765 上 `train_gate_change` 报
+  「2026-12-04 全国 12 条候选路线 暂未找到正点、已公布原检票口且写短信窗口在当天的合格车次。」。
+- 真因有两层，都不是选车代码写错：
+  1. **TACS 日限 2 次与「一张变更卡要两次下发」冲突。** 原生先发常态卡、再把
+     `gateChangeCard=true` 的变更卡发一次，两次都算同一个 intentId
+     （`transsion.intent.aitips.AITIPS_Train_Reminder_China`）。device 日志里
+     `I/TACS-ServiceDispatchManager: handleCreateOrUpdateIntent: filter by limit,
+     intentId=transsion.intent.aitips.AITIPS_Train_Reminder_China 2 in day` 就是第二次被丢。
+     旧逻辑只在 `used >= 2` 时才顺延，used=1 时照样直接跑，到变更卡那一步必然被拦。
+  2. **测试环境只有「当天」公布检票口。** 2026-12-03 全部有检票口（G15 检票口10A、10B /
+     G2890 检票口呈贡昆明南站 5B / C2229 检票口22A、22B）；2026-12-04 全部 status=SUCCESS
+     但 `ticketChecker`、`estDeptime` 全空；2026-12-05 起直接 FAILED
+     「火车正晚点查询失败」。所以「额度满 → 顺延次日」这条路在当前测试环境永远选不出车。
+- `train_quota.py` 新增 `needed_slots(scenario_id)`：`train_gate_change` 要 2 次，其余 1 次；
+  `prepare_run` 改成按 `used + slots <= DAILY_LIMIT` 判断，日志追加「本次需要 N 次」。
+  顺延次日 `_next_trip` 失败时不再把「次日没车」原样抛出，改成明确报
+  「当天共享额度已用 X/2，本次运行需要 N 次下发…测试环境只公布当天的检票口，请清掉手机上的
+  当天额度记录后重跑，或改用 mock 模式验证卡片样式」。
+- `scenario_train_gate_api.py` 新增 `_clear_stale_trip(dev, r, number, gate, depart)`：
+  写新短信前先看残留行程，若 `shown_gate` 已等于本次目标检票口，先
+  `train._wipe_train_sms` 删同车次短信、再 `train._purge_train_set` 清 TRAIN_SET。
+  不清的话原生 `republishIfChanged` 判「没变」直接 skip，`wait_for_main_card` 的
+  基线校验也永远对不上原检票口（旧报错：
+  「G2890 等待 180 秒后仍未确认常态卡显示原检票口 呈贡昆明南站 5B（手机拉取=呈贡昆明南站 5B，
+  展示记录=13A13B）」）。同时把这类残留写进 wait_for_main_card 的超时提示。
+- X6765 真机复跑验证（清额度后连跑两轮都成功）：第 2 轮日志出现
+  「发现上一轮残留：G2890 的展示检票口已经是 13A13B，先清掉残留行程与同车次短信再重新写行程」，
+  TRAIN_SET 4 → 0，第 3 屏命中「13A13B」，入库
+  `train_gate_change@4426913000852154.png`（512×512，卡面 G2890 / 13:06 / 昆明南 / 13A13B · 变更）；
+  全程 logcat 无 `filter by limit`，运行后额度 1/2。
+- `tools/test_train_quota.py` 补 2 条用例：gate_change 需要 2 个槽位；只剩 1 次时报
+  「本次运行需要 2 次下发」且不动手机时钟。10 条用例全绿。
+
+### Visha 音乐建议卡：首次授权自愈、云配置刷新、额度与渲染失败分开报
+- `scenario_visha_music.py` 从「投两个事件、等卡出现」的 220 行版本重写成 531 行：
+  自动定位 2×2 智慧建议投 `AppSuggest` / `HEADSET_PLUG` 之后，把「有没有资格」
+  「今天额度还剩几次」「是不是渲染失败」分开查清楚再报，不再一律归成「规则没命中」。
+  注册表 `retryable: False`、`no_cache_clear: True`，参数只有 `headset` 与 `wait_sec`。
+- 识别文案 `CARD_KEYWORDS = ("音乐与视频", "尽享精彩时刻")`，并同时校验资源 ID 与
+  宿主身份，不会仅凭这两句通用文案误认别的卡。
+- **首次授权自愈**：`prepare_first_launch()` 处理通知栏、启动 Visha、再用
+  `am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:...`
+  打开「所有文件访问」；已开启不反向关闭。`_allow_first_launch_dialog()` 只点
+  Visha 自己的说明页（`tv_start` / `os_auto_aj_right_btn`，文案「开始/Start/同意/Agree」）
+  与 `permissioncontroller` 的 `permission_allow*`，不误点其它应用的弹窗。
+- **资格前置**：`prepare_music_eligibility()` 先校验 `ro.tranos.version` ≥ 17.1
+  （否则报「Visha 音乐卡要求系统至少 17.1」）；缺
+  `/sdcard/Music/Visha_Music_Test.wav` 时用 `wave` 现造 2 秒 440Hz 音频并
+  `MEDIA_SCANNER_SCAN_FILE`。真机在「打开搜索页」时就记 SEARCH，不用真的输入，
+  所以走「打开搜索页 → 返回」最多 3 轮重查资格。
+- `query_music_eligibility()` 识别 Visha 4.17.0.097 新增的签名权限：输出含
+  `Permission Denial` + `ACCESS_SMARTCARD` 时返回 `provider_protected=True`，
+  既不当成资格失败也不当成通过。
+- `query_native_eligibility()` 解析 logcat 里 `SmartCardProvider` 的查询行
+  （`arg=music_reactivate`、`canShow=true|false`、`hit=`、`deepLink=`）；
+  `renderer_failure()` 把 `filter by service not found` /
+  `filter by intentDefinition` 翻成可操作提示。
+- 英语 / 阿语下 `refresh_localized_config()` 会打开 DemoHost，校验 `rb_prod`
+  已选正式环境后点 `btn_update_tcs_cloud_data`，等
+  `getIntentDefinition/getWidgetService response code=0`（35 秒超时，失败只提示不阻断）。
+- 额度：新增 `class VishaQuotaError(UiError)`。本轮规则 10104 确认
+  `DayCountAbility` 满额时抛它，由入口决定顺延一天；
+  `day_quota_exhausted()` 改成按「本轮时间戳 + 同线程相邻失败行」判定，
+  避免别的卡的频控日志让它误换日。
+- `run()` 重排：先定位 2×2 智慧建议 → `card_inject.resolve_channel` 若是 DemoHost
+  先 `am start` 并 `wait_focus`（桌面后台启动会被拦）→ 记 `since` →
+  `_deliver` 只对 `Error: Not found; no service started.` 重试 → 投事件 →
+  1 秒后查原生资格 / 额度 / 渲染失败 → 找卡；未命中再整体复查一遍才
+  `diagnose_rule_miss`，避免把「额度满」「渲染失败」误报成「规则没命中」。
+
+### 液态玻璃光学层：RGB 位移贴图 + 共享内阴影
+- 新组件 `web-src/src/components/GlassOptics.vue`：
+  `bevelMap(width, height, radius, bevel)` 逐像素生成位移贴图
+  （R 存 X 位移、G 存 Y 位移、128 为中点，
+  `bend = 110 * depth^2 * (3 - 2*depth)`），`canvas.toDataURL()` 交给
+  `<feImage>` + `<feDisplacementMap>`。参考 shuding/liquid-glass 与
+  rdev/liquid-glass-react 的做法；**贴图是静态的，指针移动只改 CSS 光照**，
+  不逐帧重算。
+- 两个镜头：`pr-glass-card` = `bevelMap(192,176,16,13)`（scale .085）、
+  `pr-glass-dock` = `bevelMap(236,54,27,12)`（scale .09）。`onMounted` 里先要求
+  UA 匹配 `/\b(?:Chrome|Chromium)\//` 且不含 `Android`，再
+  `CSS.supports("backdrop-filter","url(#pr-glass-card)")`，任一不满足就整层不挂
+  （有些引擎语法通过但渲染不出 SVG 背景滤镜）。
+- 新样式 `web-src/src/styles/_glass-optics.scss`：新增 `--lens-wash` /
+  `--lens-edge-light` / `--lens-edge-color` /
+  `--lens-press: cubic-bezier(.2,1.45,.5,1)`，浅色主题单独覆盖；
+  面板类（`.panel` / `.catnav` / `.catalog` / `.stage-card` / `.dockbar-shell` /
+  `.modal-card` / `.theme-menu` / `.sel-menu` / `.params-pop` / `.toast` /
+  `.rt-card` / `.metric-card`）共用一套 `--glass-inner` 内阴影。
+- 只有两个「焦点面」用位移：
+  `@media (min-width:761px) and (pointer:fine) and (forced-colors:none)` 内给
+  `.stage-card.is-center` 上
+  `backdrop-filter: url("#pr-glass-card") blur(6px) saturate(1.55)`、`.dockbar-shell`
+  上 `url("#pr-glass-dock") blur(5px) saturate(1.6)`。列表和普通面板只共享玻璃质感，
+  不各挂一层 SVG 背景滤镜（每个都挂会明显掉帧）。
+- `.range-switch button` / `.sel-btn` 补 `position:relative; overflow:hidden`、
+  按下 `scale: .97 .92`、hover 的 `::after` 径向高光；`App.vue` 的 `GLOW_SEL`
+  加 `.metric-card` / `.range-switch button` / `.sel-btn`，涟漪选择器同步。
+
+### 参数浮层重排：行程类场景按「填什么」分组，不再按接口顺序
+- 起因：后端注册表里 `dep_city` / `arr_city` 常被 `main.py` 末尾「缺才补」的逻辑
+  挤到最后一行，用户在浮层里翻不到；`MAX_H` 只有 430px，6 个以上字段就开始滚。
+- `ParamsPop.vue`：`MAX_H` 430 → 560（注释「够放下 6~7 行字段，再高就压住半张卡」）。
+  新增 `TRIP_GROUPS` 五组 —— 行程（`flight_source` / `flight_no` / `train_no` /
+  `train_station` / `changed_train_no` / `travel_date`）、卡片选项（`new_gate` /
+  `lead_hours` / `delay_minutes` / `baggage_no` / `trigger_app`）、按路线查询
+  （`dep_city` / `arr_city`，默认收起）、手填行程（`MANUAL_FLIGHT_KEYS` 那 12 个）、
+  高级设置（`mode` / `sms_writer` / `drop_other` / `wait_sec` / `off_sec` /
+  `auto_retry` / `reset_freq`，默认收起）。
+- `tripSettings` 计算属性：`id` 以 `train_` 开头，或属于 `flight_reminder` /
+  `flight_delay` / `transfer_ride` / `airport_security` / `baggage_carousel`
+  这五个才套行程分组，其它场景继续用通用 `GROUPS` 七组
+  （数据来源 / 车次·航班 / 城市 / 手填行程 / 日期与时间 / 运行方式 / 等待与频控）。
+- `TRIP_LABELS` 改口语：`travel_date` → 「出发日期」、`wait_sec` → 「找卡超时」、
+  `baggage_no` → 「行李转盘」；`TRIP_PLACEHOLDERS` 给 `travel_date`「留空使用手机
+  当天」、`new_gate`「留空自动生成」、`baggage_no`「填写转盘编号」。
+  `flight_no` 的占位符随 `flight_source` 切「留空自动查询」/「填写航班号」。
+- `web-src/src/actions/params.ts` 导出 `MANUAL_FLIGHT_KEYS`
+  （`depart_hour` / `depart_minute` / `arrive_hour` / `arrive_minute` / `from_city` /
+  `from_code` / `from_terminal` / `to_city` / `to_code` / `to_terminal` /
+  `checkin_table` / `baggage_no`）。`HIDE_WHEN_AUTO` 特意**排除** `baggage_no`
+  ——自动查询也可能要手工指定转盘。`isVisibleParam` 里 `train_gate_change` 隐藏
+  `new_gate`（变更卡不需要自填新口），三个航班场景纳入手填白名单，
+  `flight_source === "manual"` 时反过来隐藏 `dep_city` / `arr_city`。
+- 火车额度提示：`ParamsPop` 里 `autoTrainQuota = computed(() => usesTrainQuota(...))`，
+  行程分组顶部提示「本次会消耗共享额度」。`run.ts` 启动文案改成
+  「正在启动共享额度检测…」/「已启动，正在核对手机上的共享额度…」。
+- `LogEvent` 增 `train_rollover_date` / `requested_travel_date`：后端顺延次日时把
+  `travel_date` 回填成实际跑的日期（只回填「当前值等于被请求日期」的情况，
+  用户中途改过就不覆盖）。Visha 场景不显示 `shiftNote`（`isVisha` 判断）。
+
+### 火车短信按站对查 12306：候选车次不再靠手填
+- 新模块 `train_routes.py`（7.8KB）：`STATION_URL` / `QUERY_INIT` / `QUERY_Z` 走
+  12306 公开余票接口，站名电报码从 `station_name.js` 取（3423 站，磁盘缓存 30 天），
+  `http.cookiejar` + UA 维持会话。
+- `search(day, dep_city, arr_city, limit=40)`：默认取 40 条候选，注释写明白
+  「取 8 条经常凑不出白天班次」。填了车次号只在结果里排序优先，**不跨线路顶替**。
+- `scenario_train_sms._pick_trip(rows, day, r, after=None, window=None)`：逐条
+  `query_trip(no, from_station, day)`（测试接口只覆盖部分车次，查不到就跳过）、
+  跳过 `depart - WRITE_LEAD_MINUTES` 跨日的车、改签要求 `depart > after` 且
+  `<= after + window`；优先 `8 <= depart.hour <= 21`，凑不出白天班次才退回最早。
+
+### 生活卡规则窗口自愈：先把手机拨进有效时段再投事件
+- 起因：媒体卡和通勤卡有规则窗口（音乐卡 10:00~22:00、通勤只认工作日
+  07~10 / 17~19），手机停在窗口外时投了事件也不出卡，日志里只看到「规则没命中」。
+- `scenario_life_card.py` 新增 `COMMUTE_CARDS`（`navi` / `tencent_navi` /
+  `baidu_navi`）、`MEDIA_CARDS`（`qqmusic` / `music` / `video`）、
+  `RULE_CONTROLLED_CARDS = COMMUTE_CARDS | MEDIA_CARDS | {"audiobook"}`。
+- `next_available_time(info, target)` 按 `info["window"]` 找最早的未来时刻，
+  `weekday_only` 的转 `next_commute_time()`（只向前找周一至周五的
+  `[07,10)` / `[17,19)`，最多找 8 天）。
+- `ensure_rule_window(dev, info)` / `ensure_commute_window(dev, info)`：
+  `fast_clock.read_clock_text` 拨表后**回读校验**
+  `next_available_time(info, actual) == actual`，不满足就
+  `UiError("设备尚未进入有效时段，停止投递事件")`，不再白跑一轮。
+- 音乐卡窗口从 `None` 改成 `((10,0),(22,0))`；`QQMUSIC_KEYWORDS` 加「喜欢」；
+  `prefer` / `alt_apps` 去掉酷我（官方包名与固件白名单不一致，
+  `main.py` 的 `_MUSIC_PKG_PARAM` 同步删掉该选项）。
+
+### 抠图收框：先按行列背景占比把「小部件框」收成「卡片本体框」
+- `tools/make_card_art.py` 新增
+  `_trim_to_card(rgb, tol=48.0, max_shrink=0.18, frac=0.5)`：
+  取四角 `k = max(2, min(8, min(h,w)//20))` 的中位色当背景，
+  逐行 / 列算背景占比，从四边往里收到第一行占比 `< frac` 为止；背景过亮
+  （`bg.mean() > 0.9`）、收到小于 `w*0.5` / `h*0.5`、或收缩超过
+  `max_shrink` 都返回 `None`（宁可不收也不误裁）。
+- 注释记录为什么不用逐像素洪泛：卡片顶上常探出吉祥物，洪泛会把外接框撑回原样。
+- 接在 `cutout_rgb()` 渲染前：`tight = _trim_to_card(rgb)` 后按 `ty0:ty1` /
+  `tx0:tx1` 裁一刀再抠。`cardArt.ts` 的 `storage_saving_video` 条目里实测差 1px
+  （人工量 `(562,168)-(1013,619)`，`_trim_to_card` 量得 `(563,169)-(1014,620)`）。
+
+### 其它
+- `card_inject.py`：`dispatch_command` 的 `extras` 若是 `str` 先包成 `[extras]`
+  （否则 `" ".join` 会把字符串拆成逐字符）；`find_card_by_swipe` 命中后用
+  `card_box(nodes, want)` 把「小部件整体框」收成「卡片本体框」再交出去
+  （否则标题「智慧建议」会被裁进素材）。
+- `apk_share.py` 的 ABI 统计支持 XAPK：`zf.namelist()` 里出现 `manifest.json` 时，
+  对每个内层 `.apk` 用 `zipfile.ZipFile(io.BytesIO(zf.read(name)))` 再统计
+  `lib/<abi>/*.so`。旧写法只看外层，XAPK 会被判成「无 native 库」而绕过 32/64 位挡板。
+- `trip_environment.py`：`preserves_sms_frequency` 的集合加 `transfer_ride`
+  （接驳卡会重复写短信、重复消耗行程频控）。
+- `web-src/src/actions/cards.ts`：
+  `SHOT_ONLY = new Set(["storage_saving_img", "storage_saving_video"])`，
+  有实拍时 `zoomGallery()` 只返回实拍一格；
+  `zoomLabel` 副标题「真机实拍 · 锁屏/桌面识别」。`immersiveGallery` 给
+  `ximalaya_audiobook_widget` 加「未登录 / 暂无订阅」与「已登录并订阅 · 真机实拍」两格
+  （新素材 `ximalaya_audiobook_subscribed_zh.png`）。
+- `oobe.ts` 三张停电卡说明从「默认直投、real 才要 root」改成「默认 real、需 root；
+  只验证渲染可临时改直投」，`ROOT_REQUIRED_IDS` 文案「真实触发需要 root」。
+  `ScenarioStage.vue` / `_stage.scss` 的「未完成」注释改成「目前没有这样的场景，
+  视频卡已实现」，`.stage-dots` 加 `overflow-x:auto`、`max-width:48%`。
+- `docs/media-apk-inventory.json`：`verified_on: 2026-12-03`，12 个 App，
+  `removed_by_user: ["酷我音乐"]`，含 `sha256` / `abi` / `allowlisted`。
+- 新增纯 Mock 回归测试（都不连真机）：`tools/test_audiobook_flow.py`（已出卡不跳时间 /
+  不发事件，日志不能借其它规则误判成功）、`tools/test_commute_schedule.py`（窗口只向前、
+  跨周末跳下周一、包名隔离）、`tools/test_media_rules.py`（媒体卡频控、选包顺序、
+  Instagram 占位包）、`tools/test_train_quota.py`（gate_change 要 2 槽位）。
+
+## 2026-12-02
+
+### 省存储两卡：实拍图抠干净；沉浸页只看真机实拍
+- 用户报「图片省存储 / 视频省存储的真机实拍图抠图有脏边」+「沉浸页只放真机实拍，
+  不要素材库 UI 图」。
+- 脏边根因不在 `tools/make_card_art.py`：那两张归档实拍
+  （`%APPDATA%/phone-remote/cards/storage_saving_{img,video}@1647125633004405.png`）
+  修好之前是「小部件框直接裁 + 画圆角」，框比卡片本体大一圈，桌面蓝灰壁纸被当成
+  卡片内容烤进了 alpha **内侧** —— `defringe_rgba` 只改 RGB 不动 alpha，救不了不透明
+  壁纸，所以修入库链路没能回头救它们。
+- 新增 `tools/repair_card_shot.py`：把这类「壁纸已烤进不透明像素」的成品重抠一遍。
+  色键 `B - R >= 22` 判蓝灰壁纸（不用四角中位色 —— 这张卡左上是白卡片，中位色会
+  把白当背景），只保留与图像四边连通的连通域，取最大剩余连通域当卡片，量出
+  bbox 后补顶部被截掉的 `w - h` 像素、`_nearest_fill` 填色、`_render_boxed` 重画
+  圆角输出 512×512。原图备份成 `*.png.bak`，重复跑自动跳过（避免二次重采样更糊），
+  `--force` 才重来。
+- 两张归档图实测 bbox 均为 `(17,0,494,463)`（477×463，顶部被截 14px），修完
+  149076 / 149253 字节，`_erode(al>=250, 2)` 边缘统计 dark 占比 **0.00%**（修前四周
+  一圈 15~19px 实心壁纸）；深底合成肉眼已无蓝边。
+- 沉浸页：`web-src/src/actions/cards.ts` 新增 `SHOT_ONLY`（`storage_saving_img` /
+  `storage_saving_video`）。有实拍时 `zoomGallery()` **只返回实拍那一格**，不再把
+  示意素材图垫在前面；`zoomLabel()` 的副标题同步成「真机实拍 · 桌面/锁屏识别」。
+  其它卡片「素材在前、实拍追加」的行为保持不变（那条是为多语言卡定的，别改回去）。
+- 前端已 `npm run build`，`web/assets/index-Dojyfl-I.js`。
+
+### 停电三卡：预警卡真机跑通；省电/恢复卡在 X6765 上是 ROM 结构性不可达
+- 预警卡（64379）：默认日期从 `2026-10-15` 改到 **2026-12-01**（D+1=12-02 有
+  `NAIROBI REGION / SYOKIMAU` 公告），写入 `scenario_power_outage.py` 常量与注释。
+  真机全流程复跑通过（X6765）：常住区 KE-30/Nairobi 注入 41.6s → `pm clear` 两包 →
+  息屏 60s → 亮屏解锁，第 12 秒 `TACS-ExternalProvider: handleGetTpkPackage, serviceId: 64379`
+  派发，确认入库「已派发到智慧建议轮播」。**没有走直投。**
+- 省电卡（64380）/ 恢复卡（64381）：真实分支整段重写，删掉 `open_debug_page / scroll_to_kplc /
+  check_kplc_fields / mock_battery / query_kplc` 五连（`com.transsion.atomicbrain/.debug.Test`
+  在 17.00.00.124 上根本不存在），改成：解锁 → 拨目标日 12:29 → `pm clear` 两包 →
+  **断网** → `brain_mmkv.write_kplc_cache()` 写 `brain_SP` 的 5 个 kplc 键（含一条
+  `county="KE-30"`、时间窗覆盖触发点的公告）→ DebugService query 通道注入
+  `BATTERY_LEVEL`/`BATTERY_CHARGER` → 拨到 12:30（恢复卡 16:30）→ 息屏 10s → 解锁 → 等卡。
+  新增 `_set_network() / inject_battery() / verify_battery_injection() /
+  write_outage_cache() / diagnose_rule_support()`，`--mode` 默认从 `auto` 改成 `real`，
+  `auto` 一律按 `real` 处理（旧的「先直投失败再退真实」已删除，失败直接报错）。
+- 新模块 `brain_mmkv.py`：读写 `/data/user_de/0/com.transsion.atomicbrain/files/mmkv/brain_SP`
+  （MMKV：`[u32 size][u32 seed]` + 逐条 `varint(keyLen)+key+varint(recLen)+payload`；
+  字符串记录内层再带 `varint(valLen)`，长整型记录 `recLen=6` 时 payload 就是 6 字节 varint；
+  `.crc` 前 4 字节 = `crc32(data[4:4+size])` 小端）。写入前 `am force-stop` + `kill -9`，
+  写完 `chown` 回 app uid、`chmod 700`、`sync` 再拉起。
+- **为什么省电/恢复在这台机器出不来（已在错误文案与 README 里写清，不静默降级）**：
+  ① 真实 KPLC 公告的 `county` 只有 `""` 或 `PARTS OF XXX COUNTY`，匹配不上 `KE-\d+`，
+  64380/64381 要求的 STRONG 不可能成立；② `aitips/b;->f(ruleId)` 的 sparse-switch 表里没有
+  这两个 ruleId，key 为空 → 恒 `return true`（skip，真机日志 `isRuleSkip:ruleId=64380 key= value=1`），
+  意图阶段 `business/k;->h()` 不执行；③ 设备 `tpk_package/` 158 项里没有 64380/64381 的 TPK，
+  只能借 64379 的 `index_v2/index_v3` 页渲染（直投能出卡正是因为这个）。
+- `main.py` 三张停电卡：预警卡默认 2026-12-01；省电/恢复默认 2026-12-02 12:30 / 16:30，
+  desc 与 specs 全部按「只走真实链路 + ROM 限制」重写；`build/手机遥控台.spec` 的 datas
+  补 `flight_routes.json`。`python -m unittest tools.test_flight_api tools.test_train_gate_api`
+  → 28 tests OK（含本轮新增 4 条：取消顺延记忆、手填不记忆、检票口按城市对挑车次）。
+
+### 出行卡不再钉死一趟航班/车次：按「始发城市 → 终点城市」自动搜真实班次
+- 用户报：预选航班被取消后，卡片仍固定去找那一趟已取消的航班；虽然用的是真实航班，
+  但不会自己换下一班，前端也没地方改航线。
+- 航班侧：`scenario_flight_api.prepare` 早已支持按城市对取候选、跳过已取消班次、
+  出卡成功才 `remember_flight`。这次把**所有**航班场景都接上：
+  `airport_security` 以前写死 `DEFAULT_FLIGHT_NO/DEFAULT_FROM_CITY/DEFAULT_TO_CITY`
+  且不走 `prepared_data`（连测试 PUSH 都不写），现在加 `dep_city`/`arr_city`/`flight_no`
+  三个参数，走 `prepared_data(phase="checkin")`，真实航班由城市对自动选出。
+  `baggage_carousel` 的 `flight_no` 默认值从 `FM9103` 改成空——非空默认会盖住城市对自动搜索。
+- 行李转盘：自动查询模式下「接口没公布 BaggageID」以前直接抛错整条线路失败，
+  现在跳过这班继续试候选池的下一班（用户点名指定航班号时才直接报错）。
+- **手填模式补齐（易安检 / 行李转盘）**：以前只有航班值机提醒和接驳卡能切
+  「手动填写测试行程」，易安检与行李转盘写死 `source="query"`，前端却把
+  `depart_hour/from_city/...` 一整组手填字段照样显示出来 —— 填了也不生效。
+  现在两个场景的 `run()` 都加 `flight_source` + 手填字段，透传进
+  `prepared_data(source="manual")`；`web-src/src/actions/params.ts` 的
+  `isVisibleParam` 把 `airport_security` / `baggage_carousel` 也纳入手填白名单
+  （自动查询时隐藏那组字段，切手填才露出来）。
+- 行李转盘手填还多一个 `baggage_no` 参数：手填行程的航班号未必在测试接口里，
+  转盘号必须用户自己给；`prepare` 的 manual 分支会把它写进 `BaggageID`，
+  没填时明确报「请把转盘号也填上」而不是静默换班。
+  另外 `baggage_carousel.run` 的 `flight_no` 默认值从 `"FM9103"` 改成空串
+  （与注册表一致，否则代码调用方不传时仍会盖住城市对自动搜索）。
+- 火车侧：`train_transfer_ride` / `train_gate_change` / `train_gate` 的 `run()` 补上
+  `dep_city`/`arr_city` 形参并向下透传（以前注册表给了参数、模块不认，点运行就
+  `TypeError: run() got an unexpected keyword argument`）。`scenario_train_gate_api`
+  新增 `_pick_gate_trip()`：按站对查 12306 → 逐条用 `/api/train/status` 验当天计划 →
+  跳过写短信窗口跨日的车次 → **跳过没有公布原检票口的车次**（变更卡必须有旧口可比）→
+  优先 08:00~21:00 发车。`main.py` 的 `airport_security` 注册表同步加三个参数与「航线」spec。
+- 实测：`prepare(2026-12-02,'','query',...,dep_city='重庆',arr_city='北京')` → CZ2003 14:20；
+  上海→北京 → CA1532 14:00；`_pick_gate_trip` 在重庆→成都的 12306 候选里选中 C6073 08:47。
+  `python -m unittest tools.test_flight_api tools.test_train_gate_api` 24 tests OK。
+- `README.md` 新增「航班/火车按始发城市→终点城市自动搜真实班次」小节。
+
+### 图片省存储卡：目标量按容量档位自适应（256G 机上原本扫出量也不发卡）
+- 现象：LK7k（标称 256G）上扫描跑通、`conformSize 23 3151501770`，但
+  `LowRemindManager` 紧跟着打 `showType  release`，一张卡都不发。
+- 根因：发卡判定是 **img/video 与档位阈值 T 比较后的互斥选择**——`img>=T 且 video<T` 发图片卡、
+  `img<T 且 video>=T` 发视频卡、**两者同侧（都过或都不够）就 release**。
+  LK7k 的 T=5G（标称 256G 落 `>=256G → 5G` 档），旧代码写死 `TARGET_COMPRESS_BYTES=3.15G`，
+  3.15G < 5G、video 0 < 5G，两个都不过 → 不发。
+- 修法：`scenario_storage_saving.py` 删掉写死的 3.15G，新增 `_tier_threshold(nominal_total)`
+  （`<64G→1G / <128G→2G / <256G→3G / ≥256G→5G`，与视频场景同一套）和 `TARGET_MARGIN=1.2`，
+  目标可压缩量 = 档位阈值 × 1.2；result 里输出 `nominal_total_bytes / tier_threshold_bytes /
+  target_compress_bytes`。
+- 顺带修「认错卡」：`CARD_KEYWORDS` 只留图片词（视频卡会一直挂在智慧建议轮播里，
+  混进来会把上一轮的视频卡认成本场景成功）；另外加 `ANY_KEYWORDS`，没出图片卡时
+  报告同屏实际看到的是哪张。
+- LK7k 三档复跑（图片 18.19G / 可压缩 6.00G / 扫描行 `startFinish2 0`）：
+  A 可用 56.2%、B 35.3%、C 14.7%，三档都出「图片压缩 6.00 GB / 90.27 GB/256 GB」。
+- `README.md` 三档闸门段补「容量档位阈值」三条要点与 LK7k 实测表；`main.py` 的 specs
+  改成「图片压缩 3.6~6 GB（按机型档位）」/「可压缩量≥档位阈值 · 图片总量<总容量10% · 3/7 天频控」。
+
+### 视频省存储卡片做出来了（推翻「产品侧写死不发」的旧结论）
+- 上一版把 `lowstorage/j;->l()` 尾段读成「`type="24"` 命中就 `return-object v17`（null），
+  视频卡永远发不出」，2026-12-02 在 TECNO LK7k 上用真实链路触发成功，卡面
+  「视频压缩 / 5.46 GB / 93.99 GB/256 GB」。BB86–BB90 的实际语义是
+  `type=="" → null`、`"23" → image_compress_size`、`否则("24") → video_compress_size`，
+  然后照常 `new Bundle` → `u;->l(type,size,jumpType)` 发卡。**旧结论作废。**
+- `scenario_storage_saving_video.py` 从占位改成完整实现：复用图片场景的素材 / 水位 /
+  灭屏 / 找卡骨架，素材换成 `imageio_ffmpeg` 自带的 ffmpeg 现造
+  `testsrc2 1280x720@40M CBR` 的 210 秒 mp4（单条约 1.05GB，编码约 6 秒），推到
+  `/sdcard/Movies/StorageSaving/` 再 `scan_volume` 入库；闸门是「视频总量 < 总容量 10%」，
+  档位阈值 `_tier_threshold()` 复刻 `1G/2G/3G/5G` 四段（LK7k 标称 256G → 5G，
+  X6766/X6895 标称 128G → 3G）。
+- `main.py`：`storage_saving_video` 去掉 `wip_note`，补回 `card_keywords`、
+  `band/hour/wait_sec/scan_sec/reset_freq` 五个参数（band 是 inline 的那一项）与 specs；
+  trigger_no 的摘除条件从「只 storage_saving_img」改成两条都摘。
+- `freq_control.py`：登记 `"storage_saving_video": ("day", 1, 2)`。
+- `scenario_storage_saving.py`：`_wait_card()` 支持传入 keywords / tag（视频场景复用），
+  步骤标题跟着 tag 走；新增 `_set_log_tags()`（`setprop log.tag.LowStorageScan VERBOSE`
+  等）和 `_scan_detail()`（把 `remindSize / startScanImp / scanFinish / conformSize` 打进结果）。
+- 前端：`web-src/public/cards/storage_saving_video.png`（A 档真机实拍按卡片本体
+  451×451 紧框 `(562,168)-(1013,619)` 裁成 512×512 透明圆角）+ `cardArt.ts` 的 `ART` 条目。
+- 实测（LK7k，标称 256G，视频可省 7.55GB / 阈值 5.0GB）：A 档可用 56.3%、B 档 35.4%、
+  C 档 14.8%，三档都出「视频压缩」卡；`startFinish2` 分别是 1 / 1 / 1
+  （下标是 `m.i` 列表下标，不是 type）。
+- 排查手法：`i2.k()` 的日志 tag 是**各模块自己的 tag**（`V/LowStorageScan`），
+  不是 `pm.debug`；`setprop log.tag.LowStorageScan VERBOSE` 之后
+  `remindSize / conformSize / startScanImp` 全部可见 —— 这是之前一直「看不到 conformSize」的根因。
+- `README.md`：「视频卡为什么发不出来」整节改成「视频卡：type=«24» 是能发出来的」，
+  场景表 / 文件表同步更新。
+
+### 离线航班索引 flight_routes：测试接口不支持的「按城市对搜」自己建表
+- 背景：`/api/flight/detail` 只接受完整航班号，不带 `flightNo` 直接 400，
+  前缀 / 通配一律 `NOT_FOUND`，所以「填重庆→成都就去找真实航班」没法实时搜。
+- 新模块 `flight_routes.py`：`candidates(dep_city, arr_city)` 从离线索引取候选，
+  按计划起飞时刻排序，每项 `{"no", "dep_t", "arr_t"}`；`normalize_city()` 把
+  「重庆市 / 重庆北 / 上海虹桥机场」收敛成索引里的城市名（先精确匹配，再找最长前缀）。
+- 数据 `flight_routes.json`（385KB，`build_exe.py` 用 `--add-data` 打进包）：
+  2026-12-02 用 10 个航司前缀 × 1-9999 号段逐号打 `/api/flight/detail` 收来，
+  **3862 个城市对 / 11376 条航班时刻**（同号不同日期会重复，只做候选排序用）。
+- 索引只用来挑候选航班号，真正的计划起降时间仍以 `prepare()` 当次查询接口为准
+  ——接口按日期实时编排，索引里的时刻仅供参考。不打进包的话，打包版按城市对搜航班
+  会退化成「没有这条城市对」。
+
 ## 2026-12-01
+
+### 易安检预约卡：出了卡却判「识别不了」，三个断点一起修
+- 用户报「航班易安检的识别有问题，明明已经出卡了，还是说识别不了」，贴的日志里
+  `card_probe` 反复刷「当前屏不是目标卡：易安检预约 / 查询到待出行航班，预约易安检，过检更快速 / 立即预约」，
+  紧接着又是「第 N 屏是空屏」「第 N 屏与之前某屏重复」。
+- **根因一：real 分支借用了「等航班值机卡」的盯卡判据。** `scenario_airport_security` 的 real 分支
+  走 `scenario_flight._run_real`，而它内部写死 `find_card_fast(dev, (flight_no,))` +「值机 / check in」文案判据。
+  易安检卡面既没有航班号也没有「值机」二字，于是整个观察窗口（≥60s）都在刷「不是目标卡」，
+  等到窗口跑完才轮到 `card_inject.wait_card` 再找一遍 —— 那几行日志就是这么来的。
+  修法：`_run_real` 新增可选 `probe_keywords / probe_words / probe_tag / probe_step`（默认 None = 老行为，
+  航班值机与延误完全不受影响），易安检传自己的 `CARD_KEYWORDS`、`probe_words=()` 并拿回 `card_hit`；
+  只有它没认出时才回退到原来的 `wait_card`。
+- **根因二：直投/短信出卡后没告诉 main.py「已认出」。** 场景跑完不设 `r.pre_hit`，`_confirm_impl` 仍从头
+  重扫最多 90 秒（重扫会把轮播划走），于是「卡明明在桌面上」和「报没出卡」同时成立。
+  `scenario_aviation_common.run_card` 现在命中即塞 `r.pre_hit = card_probe.CardHit(...)`，
+  `run_generic` 再补一次 `r.confirm()`；`scenario_airport_security` 的 real/mock 两条路都补上。
+  连带 `train_card / train_gate / train_variant / train_transfer / transfer_variant` 这些走 `run_generic` 的
+  直投场景现在也会真正入库一次（此前只是自证成功）。
+- **根因三：`wait_card` 交出来的框是小部件整体框。** `find_card_by_swipe` 返回 `find_widget(nodes)`，
+  包含了「智慧建议」标题和周边，拿它抠图会把标题裁进素材。现在命中后用 `card_probe.card_box()`
+  收成卡片本体框再返回（实测 436×436，原来是整块小部件）。
+- 实测（X6765）：mock 直投 25s 出卡、`confirmed_ok=true`、`card_box=[571,487,1007,923]`；
+  real 短信链路同样 `ok=true / confirmed_ok=true / path=sms`。单测 `python -m unittest discover -s tools` 56 个全过。
+
+### 检票口变更：修掉「链路全跑完却没出卡」，失败不再一律报“未识别到”
+- 用户报「火车检票口变更为什么出不了卡了」。真机（Infinix_X6765）复现后确认**服务端覆盖本身没问题**，
+  问题有三处：
+- **① 覆盖接口有两个缓存键。** 带 `status=dep` 落 `train:variflight:station:<站>:<日期>:<车次>:dep`，
+  不带 `status` 落同前缀的 `:ALL`，写哪个只覆盖哪个，手机端用哪个不确定。
+  `scenario_train_gate_api.py` 现在两个键各写一次再分别回查（回查不等直接停，不进入调时）。
+  回滚同理：**拿查询响应当“恢复体”会把覆盖值恢复回去**，必须显式写回真实检票口。
+- **② 没确认测试环境就开跑。** 补 `require_test_environment()`：`getCloudEnv` 不含
+  `cloud_environment_type=1` 就停在出发前、且不改服务端。无 `com.transsion.permission.atomiccore.safe`
+  的机器（如 TECNO_LK7k）抛 SecurityException，单独报“adb shell 无权读取环境”，不误报成“在用生产环境”。
+- **③ 失败原因全被糊成一句话。** 轮询里除 `card_probe`，另取 logcat 作独立证据：
+  `gate_read()` 解析 `parseTrainStatus: data=` 的 `gate`/`shown_gate`，
+  `trip_dropped()` 认 `outside window`/`removeTripByKey`/`checkTrain:invalid`。
+  四种文案分开：日志已 `gateChangeCard=true`（卡发了没识别到）/ 手机仍拿旧口（另一个键或没连测试环境）/
+  行程被原生窗口清掉（**不会再发请求，旧代码在这里误报成卡片识别问题**）/ 根本没 `parseTrainStatus`。
+- 实测：X6765 真机 12A12B → 13A13B，125.3s 命中「13A13B / 变更」，`RESULT OK`。
+- 单测补 4 个：生产环境拒写、权限被拒文案、`gate_read`/`trip_dropped` 解析、旧口必须报“手机仍在使用原检票口”。
+
+### 接驳建议卡：真实链路重写 + 航班取消自动换班 + 前端可手填航班
+- 用户报「航班取消后卡片出不来，但它只会固定找那一趟被取消的航班；前端也不能手动填航班信息」。
+- **根因一：`scenario_transfer_ride.py` 的 real 分支硬编码 `FM9101` + 18:15**，走
+  `scenario_flight._run_real` 只写短信、没有 `prepared_data`，所以航班计划态/到达态全靠手机自己撞；
+  而 2026-12-01 实测 `FM9101` 正是 `FlightState='提前取消'`，这条链路注定出不了卡。
+- **根因二：识别关键词是直投词，不是原生卡词。** 真实卡的标题来自 TPK i18n 的 `flight_arrived`=「航班已抵达」，
+  旧 `PROBE_KEYWORDS` 只有我们自己 `tvTitle` 填的「接驳建议」，永远命中不了（第一次真机跑到 120s 超时
+  才发现，日志里卡其实已经 `action=hide` 出现过）。现在 `PROBE_KEYWORDS` 前置「航班已抵达」，
+  `CARD_KEYWORDS` 同步加。
+- 重写后的真实链路：`flight_api.prepared_data(phase="checkin")` 准备计划态 PUSH → 写短信 →
+  等 logcat `source=PUSH` → 置 `FlightState="到达"` 并回读 → 同日调到到达后 6 分钟 →
+  轮询 `find_card_fast` → 截图入库，跑完 finally 恢复服务端。
+- **取消判定 `scenario_flight_api.is_cancelled()`**：只认 `FlightState` 文案含“取消”/“Cancel”。
+  实测当天 `FlightCancelTime` 与 `FlightStateNum` 都是 `None`，按这俩字段判会漏掉“提前取消”。
+  自动查询时候选池从 3 班扩到 8 班（`DEFAULT_CANDIDATES`），逐班查，已取消的记进 `skipped` 继续下一班；
+  显式填的航班号插到最前，**但它当天取消时不报错，出的是下一班的卡**；全取消才报错并指路“手动填写测试行程”。
+  `/api/flight/detail` 只支持按航班号查（不带 `flightNo` 或按城市/时间一律 400），候选池是唯一可行的自动搜寻方式。
+- **前端手填**：`transfer_ride` 的 `params` 补齐 `flight_source`（自动查询/手动填写）、`flight_no`、
+  `travel_date`、`sms_writer`、起降时间、起降城市/三字码/航站楼、`checkin_table`、`wait_sec`(25→120)；
+  `web-src/src/actions/params.ts` 的 `isVisibleParam` 白名单加 `transfer_ride`，
+  手填字段跟着 `flight_source === "manual"` 显隐。`trip_environment.preserves_sms_frequency` 补 `transfer_ride`
+  （已接短信+测试 PUSH，重试会重复写短信、重复消耗频控）。
+- **等 PUSH 的窗口从 40s 放到 75s（`PUSH_WATCH_SEC`）。** 短信写入后固件会先自己 `queryOnce` 一轮，
+  偶尔先拿到一版 QUERY 数据判 `Stale(source=QUERY)` 拒收，隔十几秒重查才认我们写的 PUSH；
+  40s 窗口实测会误报「手机尚未采纳航班 PUSH」。等待期间若看到 Stale，会把计划态覆盖再写一次刷 TTL。
+  超时报错也接上了 `scenario_flight._sms_failure_hint`，不再只甩一段 logcat。
+- 实测：X6765 自动查询 32s 出卡（FM9101 取消 → 换 MU5137，卡面「航班已抵达 / 可选择适合你的接驳方式 / 打车 / 公交地铁」）；
+  手填 MU5138 HGH→TFU 30s 出卡；经 Web API 下发手填参数再跑两轮（CA1502 / 自动查询）同样出卡。
+- 单测补 2 个：取消自动跳下一班、候选全取消报可操作错误。
 
 ### 素材：抠图后统一去黑边（defringe），春节卡黑弧修掉
 - 病根：真机截图里卡片常常贴在**黑底**上（深色主题、锁屏、截图边），按几何重画 alpha 时
@@ -266,9 +704,12 @@
   抢在图片压缩分支之前命中（本轮踩过，businessDataLen=739）。
   水位靠 `/data/local/tmp/ss_f*.bin` 的 1G 填充块增删。**填充块必须放 /data/local/tmp**：
   放 /sdcard 会被 LARGE_FILE / 重复文件扫描器抢先命中，发出「大文件清理」「重复文件清理」卡。
-- 三条硬约束已写进模块注释：图片总量 < 总容量 10%（否则不发卡，本机可压缩量上限约 4.2G，
-  规格里 B 档「>5GB」物理不可达）；单张图片 <50MB（否则被大文件扫描器抢）；视频压缩卡
-  `type="24"` 产品侧写死 `return null`，本场景只做图片分支并在 `result.media` 里如实回报。
+- 三条硬约束已写进模块注释：图片总量 < 总容量 10%（否则不发卡，128G 机可压缩量上限约 4.2G，
+  规格里 B 档「>5GB」在这台机器上物理不可达——**256G 机上限约 8.4G，够得着 5G 档**）；
+  单张图片 <50MB（否则被大文件扫描器抢）；视频压缩卡 `type="24"`
+  产品侧写死 `return null`，本场景只做图片分支并在 `result.media` 里如实回报。
+  > 后两条 2026-12-02 各被推翻一次：视频卡其实能发（见同日「视频省存储卡片做出来了」），
+  > 目标可压缩量也改成了按容量档位自适应（见同日「图片省存储卡：目标量按容量档位自适应」）。
 - 找卡：智慧建议是竖向轮播，天气卡（`mPriority:690000`）优先级高于存储卡（`180000`），
   只 dump 当前屏会一直判「没出卡」。改用 `card_probe.find_card_fast(..., flips=3)`
   在卡位里竖滑 2~3 张（实测第 3 屏才翻到）。
@@ -288,6 +729,8 @@
   `scenario_storage_saving.py`，参数、频控 `("day", 1, 2)`、inline 的「存储档位」全部照旧）
   和 `storage_saving_video`（视频省存储卡片）。
 - 新增 `scenario_storage_saving_video.py`：**占位模块**，`run()` 直接抛 `UiError` 讲清原因。
+  > ⚠️ 下面这条「产品侧写死」的结论 **2026-12-02 已推翻**（是尾段指令读反了，视频卡能发），
+  > 见本文件顶部的「视频省存储卡片做出来了」。
   视频卡发不出来是产品侧写死的 —— `lowstorage/j;->l()` 的 compress 分支尾段比完 `type="23"`
   又比 `"24"`，命中就 `return-object v17`（null），根本走不到 `u;->l(...)`；扫描侧
   `ns/b0` 还要求真实可解码的视频容器（fallocate 的假 mp4、screenrecord 的小视频都过不了，

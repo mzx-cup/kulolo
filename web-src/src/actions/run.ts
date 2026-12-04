@@ -3,7 +3,7 @@ import { refs } from "@/lib/refs";
 import { RETRYABLE, estimateRunSeconds, pad2 } from "@/lib/format";
 import { state } from "@/stores/core";
 import type { RunEvent, RunSnapshot } from "@/types/api";
-import { collectParams } from "./params";
+import { collectParams, setParam, usesTrainQuota } from "./params";
 import { toast } from "./toast";
 import { isBusy, selectScenario } from "./catalog";
 import { refreshCards } from "./device";
@@ -122,6 +122,7 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
 
   const sid = state.selected.id;
   const params = collectParams();
+  const checkTrainQuota = usesTrainQuota(sid, extra.mode ?? params.mode);
   state.starting = true;
   resetRunUi();
   /* 这一轮的 result 只属于当前选中的场景，切走后不允许再渲染它 */
@@ -130,7 +131,7 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
   state.runBusy = true;
   state.runLabel = "启动中…";
   state.runTone = "doing";
-  state.runStateText = "正在启动场景…";
+  state.runStateText = checkTrainQuota ? "正在启动共享额度检测…" : "正在启动场景…";
   /* 选场景 / 新开跑时，先别把上一轮遗留的 result 当成这一轮的结论 */
   suppressStaleResult = true;
 
@@ -178,7 +179,7 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
        正在看的这台没被派活时（用户只勾了别的机器），主界面保持待机。 */
     if (!view || started.includes(view)) {
       state.runTone = "doing";
-      state.runStateText = "已启动，正在接管手机…";
+      state.runStateText = checkTrainQuota ? "已启动，正在核对手机上的共享额度…" : "已启动，正在接管手机…";
       startClock(estimateRunSeconds(state.selected, params as Record<string, string>));
     } else {
       state.starting = false;
@@ -225,6 +226,10 @@ export function renderEvent(e: RunEvent, run: RunSnapshot | null): void {
     }
     case "log":
       appendLine("detail", "· " + (e.msg ?? ""));
+      if (e.train_rollover_date && e.requested_travel_date && run?.scenario === state.selected?.id
+          && state.params.travel_date === e.requested_travel_date) {
+        setParam("travel_date", e.train_rollover_date);
+      }
       break;
     case "shot":
       setShot("data:image/png;base64," + e.png_b64, `#${pad2(e.no)} ${e.tag ?? ""}`);
@@ -470,13 +475,14 @@ export async function poll(): Promise<void> {
         /* 后端自动重试时会把设备日期顺延若干次（result.shifted / shift_unit），
            这个事实以前前端完全没显示，用户看到「试了 3 次都没出卡」会以为
            是原地重试 3 次，其实日期已经被推走了。补一句进去。 */
-        const shiftedNote = shiftNote(run.result);
+        const isVisha = currentRunOwner() === "visha_music_suggest";
+        const shiftedNote = isVisha ? "" : shiftNote(run.result);
         /* 出卡成功后后端故意不恢复系统时间（所有卡都是这个口径），设备时钟就停在
            触发时刻。不说明的话用户会以为时钟坏了、或者下次按真实日期算窗口的卡
            全都落空还不知道原因。 */
         const keptNote = failed ? "" : keepClockNote(run.result);
         const text = failed
-          ? (why || summ || "卡片没出来。") + shiftedNote
+          ? ((isVisha ? summ || why : why || summ) || "卡片没出来。") + shiftedNote
           : (summ || "完成。") + keptNote + shiftedNote;
         rememberRun(currentRunOwner(), { tone: failed ? "fail" : "ok", text, progress: 1 });
         if (owned) {

@@ -52,7 +52,7 @@ import re
 import subprocess
 import time
 
-from card_probe import find_widget, match_any
+from card_probe import card_box, find_widget, match_any
 from phone_ctl import KEY_HOME, Device, UiError, is_transport_down
 from scenario_birthday import Runner
 
@@ -618,6 +618,9 @@ def dispatch_command(dev: Device, extras: list[str],
     ``start-foreground-service`` 会在 5 秒后抛
     ``ForegroundServiceDidNotStartInTimeException`` 弹框抢焦点。
     """
+    if isinstance(extras, str):
+        # 兼容旧调用方：单个字符串按整体传，不要被 " ".join 拆成逐字符
+        extras = [extras]
     component, action = resolve_channel(dev, r)
     cmd = (f'am start-service --user 0 -n {component} -a {action} '
            + " ".join(extras))
@@ -749,6 +752,11 @@ def find_card_by_swipe(dev: Device, r: Runner, keywords, *,
             want = box if box is not None else find_widget(nodes)
             if want is not None:
                 want = (int(want[0]), int(want[1]), int(want[2]), int(want[3]))
+                # 把「小部件整体框」收成「卡片本体框」再交出去：整体框包含
+                # 标题「智慧建议」，直接拿去抠图会把标题和周边一起裁进素材。
+                inner = card_box(nodes, want)
+                if inner is not None:
+                    want = inner
             r.log(f"第 {i} 屏命中卡片文案「{hit[0]}」（关键词「{hit[1]}」）")
             if shot_tag:
                 r.shot(shot_tag)

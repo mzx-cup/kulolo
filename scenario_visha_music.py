@@ -7,9 +7,15 @@ from __future__ import annotations
 
 import re
 import time
+import io
+import math
+import struct
+import wave
+import shlex
 
 import card_inject
 import card_probe
+import locale_switch
 from phone_ctl import KEY_HOME, Device, UiError
 from scenario_app_suggest import dispatch_app_suggest
 from scenario_birthday import Runner, _prepare
@@ -17,10 +23,167 @@ from scenario_boomplay_music import _dispatch_event
 
 PACKAGE = "com.transsion.magicshow"
 MUSIC_PROVIDER = "content://com.transsion.magicshow.smartcard"
-# 真机当前下发的是 2×2 中文卡面；资源 ID 和宿主身份还会一起校验，
-# 不会仅凭这些通用文案误认其他卡片。
+# 中文关键词用于场景元数据；真机识别按 Visha 资源 ID 和 2×2 宿主验证。
 CARD_KEYWORDS = ("音乐与视频", "尽享精彩时刻")
-ACTUAL_KEYWORDS = CARD_KEYWORDS
+
+
+class VishaQuotaError(UiError):
+    """本轮 Visha 规则明确达到日上限；供入口决定是否顺延。"""
+
+
+def _allow_first_launch_dialog(dev, r, nodes):
+    """只处理 Visha 的首次说明和系统授权，不盲点其它应用的按钮。"""
+    for rid in ("permission_allow_all_button", "permission_allow_button",
+                "permission_allow_foreground_only_button", "permission_allow_always_button"):
+        button = next((n for n in nodes if n.short_id == rid
+                       and n.pkg in ("com.android.permissioncontroller", "com.google.android.permissioncontroller")), None)
+        if button:
+            r.log(f"自动允许 Visha 首次权限：{button.text or button.short_id}")
+            dev.tap_node(button)
+            return True
+    for rid in ("tv_start", "os_auto_aj_right_btn"):
+        button = next((n for n in nodes if n.short_id == rid and n.pkg == PACKAGE), None)
+        if button and button.text in ("开始", "Start", "同意", "Agree", "同意并继续", "Agree and continue"):
+            r.log(f"处理 Visha 首次启动：{button.text}")
+            dev.tap_node(button)
+            return True
+    return False
+
+
+def _startup_nodes(dev, r):
+    for attempt in range(3):
+        try:
+            return dev.dump()
+        except UiError:
+            if attempt == 2:
+                raise
+            r.log("Visha 启动页面或 USB 连接尚未稳定，亮屏后重试读取")
+            dev.key(224)
+            _pause(r, 1)
+
+
+def _on_visha_home(nodes):
+    ids = {n.short_id for n in nodes if n.pkg == PACKAGE}
+    return "tv_logo_text" in ids or {"main_local_player", "os_foot_opt_bar_container"} <= ids
+
+
+def prepare_first_launch(dev, r):
+    r.step("打开 Visha 并允许首次启动权限")
+    dev.stayon(True)
+    dev.key(224)
+    _pause(r, .5)
+    if "NotificationShade" in dev.focus():
+        dev.shell("wm dismiss-keyguard")
+        dev.shell("cmd statusbar collapse")
+        _pause(r, .5)
+        if "NotificationShade" in dev.focus():
+            w, h = dev.screen_size()
+            dev.swipe(w // 2, int(h * .97), w // 2, int(h * .3), 300)
+    dev.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+    _pause(r, 1)
+    for _ in range(12):
+        r.check()
+        nodes = _startup_nodes(dev, r)
+        if _allow_first_launch_dialog(dev, r, nodes):
+            _pause(r, .5)
+            continue
+        if _on_visha_home(nodes):
+            break
+        _pause(r, .5)
+    else:
+        raise UiError("Visha 首次启动尚未完成，请检查当前弹窗；已保留应用数据和频控")
+    # 该版本使用所有文件访问读取本地音视频；按用户授权开启，已开启则保持。
+    dev.shell(f"am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:{PACKAGE}")
+    _pause(r, .4)
+    if not any(name in dev.focus() for name in ("AppManageExternalStorageActivity", "ManageExternalStorageDetailsActivity")):
+        raise UiError("未能打开 Visha 的文件访问权限页，停止自动操作")
+    nodes = _startup_nodes(dev, r)
+    switch = next((n for n in nodes if n.cls.endswith("Switch")
+                   and n.short_id in ("switchWidget", "switch_widget")), None)
+    if switch is None:
+        raise UiError("未找到 Visha 文件访问权限开关")
+    if switch.attrs.get("checked") != "true":
+        dev.tap_node(switch)
+        if not any(n.short_id == switch.short_id and n.attrs.get("checked") == "true" for n in dev.dump()):
+            raise UiError("Visha 文件访问权限未成功开启")
+        r.log("已允许 Visha 访问本地音视频文件")
+    dev.key(4)
+    dev.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+    _pause(r, .5)
+    r.ok("首次弹窗已处理，文件访问权限已确认；保留缓存和频控")
+
+
+def _deliver(dev, r, send):
+    out = send()
+    # 系统跳时后服务可能短暂不可启动；仅对明确未启动重试，不重发已送达事件。
+    if "Error: Not found; no service started." in out:
+        r.log("事件服务暂时不可用，等待 2 秒后重新投递；不清缓存")
+        _pause(r, 2)
+        out = send()
+    return out
+
+
+def prepare_music_eligibility(dev, r):
+    """通过正常播放和搜索补足资格，不改应用数据、频控或系统日期。"""
+    version = dev.shell("getprop ro.tranos.version").strip()
+    match = re.search(r"(\d+)\.(\d+)", version)
+    if match and tuple(map(int, match.groups())) < (17, 1):
+        raise UiError(f"Visha 音乐卡要求系统至少 17.1，当前 {version}")
+    r.step("自动准备本地音频与音乐搜索记录")
+    remote = "/sdcard/Music/Visha_Music_Test.wav"
+    if dev.shell(f"test -s {remote} && echo ready").strip() != "ready":
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as wav:
+            wav.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
+            wav.writeframes(b"".join(struct.pack("<h", int(
+                1800 * math.sin(2 * math.pi * 440 * i / 22050)
+                * min(1, i / 1100, (44099 - i) / 1100))) for i in range(44100)))
+        audio.seek(0)
+        dev.shell("mkdir -p /sdcard/Music")
+        dev.d.sync.push(audio, remote)
+    dev.shell("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE "
+              f"-d file://{remote}")
+    dev.shell(f"monkey -p {PACKAGE} -c android.intent.category.LAUNCHER 1")
+    _pause(r, 1)
+    nodes = dev.dump()
+    if dev.find_opt(nodes=nodes, rid="tv_announcement"):
+        raise UiError("请先在 Visha 确认用户协议，再运行自动补足资格")
+    music = next((n for n in nodes if n.pkg == PACKAGE
+                  and n.short_id == "os_foot_opt_bar_item_text"
+                  and n.text.strip().casefold() in ("音乐", "music", "موسيقى", "الموسيقى")), None)
+    if music:
+        dev.tap_node(music)
+    song = dev.wait_node(rid="tv_item_name", text="Visha_Music_Test", timeout=15)
+    dev.tap_node(song)
+    _pause(r, 3)
+    # 播放器持续动画导致控件树为空；返回音乐库后再读取控件。
+    dev.key(4)
+    _pause(r, .5)
+    for i in range(3):
+        r.check()
+        since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
+        dev.tap_by(rid="iv_search")
+        # 资格记录器在打开音乐搜索时记 SEARCH，无需再调键盘、输入或提交。
+        _pause(r, .5)
+        dev.tap_by(rid="img_btn_back")
+        _pause(r, .5)
+        eligibility = query_music_eligibility(dev)
+        if eligibility.get("provider_protected"):
+            recomputed = dev.shell("logcat -d -v threadtime -T " + shlex.quote(since)
+                                   + " -s MusicVideoReactivateEvaluator:I | tail -15")
+            match = re.search(r"recompute canShow=true hit=(.*?) deepLink=(visha://\S+)", recomputed)
+            if match:
+                eligibility = {"can_show": True, "hit_reasons": match[1],
+                               "raw": match[0], "source": "visha_recompute"}
+        r.log(f"音乐搜索 {i + 1}/3：{eligibility['raw']}")
+        if eligibility["can_show"] is True:
+            r.ok("音乐卡资格已通过，保留已有频控")
+            return eligibility
+    if eligibility.get("provider_protected"):
+        r.ok("已完成本地播放和 3 次搜索，新版资格接口由原子服务验证")
+        return eligibility
+    raise UiError("已准备本地音频并搜索 3 次，但 Visha 仍未通过音乐卡资格："
+                  + eligibility["raw"] + "。请检查本地音频权限及应用版本；未清缓存或换日。")
 
 
 def _pause(r, seconds=0.5):
@@ -60,11 +223,68 @@ def cutout_card(png, box):
 def query_music_eligibility(dev):
     """Visha 自身的音乐卡资格快照；缺字段时保留未知，交给手机规则判定。"""
     out = dev.shell(f"content call --uri {MUSIC_PROVIDER} --method query --arg music_reactivate")
+    if "Permission Denial" in out and "ACCESS_SMARTCARD" in out:
+        return {"can_show": None, "hit_reasons": "", "provider_protected": True,
+                "raw": "新版 Visha 卡片接口受签名权限保护，将通过原子服务日志验证资格"}
     flag = re.search(r"\bis_can_show_music=(true|false)\b", out, re.I)
     reason = re.search(r"\bhit_reasons=([^,}\]]*)", out)
     return {"can_show": flag.group(1).lower() == "true" if flag else None,
             "hit_reasons": reason.group(1).strip() if reason else "",
             "raw": out.strip()[:1000]}
+
+
+def query_native_eligibility(dev, since):
+    out = dev.shell("logcat -d -v threadtime -T " + shlex.quote(since)
+                    + " | grep 'SmartCardProvider' | tail -30")
+    matches = list(re.finditer(r"query ok pkg=com\.transsion\.atomicbrain arg=music_reactivate "
+                              r"canShow=(true|false) hit=(.*?) deepLink=([^\r\n]*)", out))
+    if not matches:
+        return None
+    match = matches[-1]
+    return {"can_show": match[1] == "true", "hit_reasons": match[2].strip(),
+            "source": "atomicbrain", "raw": match[0][:1000]}
+
+
+def renderer_failure(dev, since):
+    out = dev.shell("logcat -d -v threadtime -T " + shlex.quote(since)
+                    + " | grep 'AITIPS_Visha_Music' | tail -40")
+    for line in reversed(out.splitlines()):
+        if "filter by service not found" in line:
+            return "手机渲染服务缺少 Visha 的 WidgetService 配置（filter by service not found）；请在原子化模拟器的正式环境更新云端服务配置"
+        if "filter by intentDefinition" in line:
+            return "手机渲染服务缺少 AITIPS_Visha_Music 意图定义（filter by intentDefinition）；请更新正式环境云端配置"
+    return ""
+
+
+def refresh_localized_config(dev, r):
+    """英语、阿语切换后，让原子服务按当前语言刷新正式配置。"""
+    language = locale_switch.read_locale(dev).split("-", 1)[0]
+    if language not in ("en", "ar"):
+        return
+    r.step("刷新当前语言的 Visha 正式环境配置")
+    card_inject.ensure_demo_host(dev, r)
+    dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
+    nodes = dev.wait_nodes(rid="btn_update_tcs_cloud_data", timeout=12)
+    production = dev.find_opt(nodes=nodes, rid="rb_prod")
+    if not production or production.attrs.get("checked") != "true":
+        raise UiError("请先在原子化模拟器选择正式环境，再触发 Visha")
+    since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
+    dev.tap_node(dev.find(nodes=nodes, rid="btn_update_tcs_cloud_data"))
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        _pause(r, 1.5)
+        out = dev.shell_timeout(
+            "logcat -d -T " + shlex.quote(since)
+            + " -s TACS-CloudIntentDefinitionDownloader:* TACS-CloudWidgetServiceDownloader:*",
+            timeout=4,
+        ) or ""
+        if re.search(r"getIntentDefinition response=.*?\bcode=0\b", out) and re.search(
+                r"getWidgetService response=.*?\bcode=0\b", out):
+            r.ok("当前语言的意图定义和小部件配置已更新")
+            return
+        if "getIntentDefinition response=null" in out or "getWidgetService response=null" in out:
+            break
+    r.ok("正式配置请求未成功完成，继续用设备已有配置验证")
 
 
 def diagnose_rule_miss(dev):
@@ -83,22 +303,37 @@ def diagnose_rule_miss(dev):
     return ""
 
 
-def day_quota_exhausted(dev) -> bool:
+def day_quota_exhausted(dev, since=None) -> bool:
     """判断最近日志是否明确显示 Visha 当天 2 次额度已满。"""
     try:
-        out = dev.shell_timeout("logcat -d -v brief -t 180", timeout=15)
+        cmd = ("logcat -d -v threadtime -T " + shlex.quote(since)
+               if since else "logcat -d -v threadtime -t 500")
+        out = dev.shell_timeout(cmd, timeout=15)
     except Exception:
         try:
-            out = dev.shell("logcat -d -v brief -t 180")
+            out = dev.shell(cmd)
         except Exception:
             return False
-    return bool(re.search(r"DayCountAbility.*value=2\s+count=2", out or "", re.I))
+    lines = (out or "").splitlines()
+    for i, line in enumerate(lines):
+        count = re.search(r"DayCountAbility.*value=(\d+)\s+count=(\d+)", line)
+        if not count or int(count[1]) <= 0 or int(count[2]) < int(count[1]):
+            continue
+        # 同一规则执行线程中紧邻的失败行，避免其它卡的频控导致误换日。
+        thread = re.match(r"\S+\s+\S+\s+(\d+\s+\d+)\s", line)
+        for following in lines[i + 1:i + 9]:
+            if thread and not re.search(r"\s" + r"\s+".join(thread[1].split()) + r"\s", following):
+                continue
+            if "ruleId=" in following:
+                if re.search(r"ruleId=10104\b", following) and "not match" in following:
+                    return True
+                break
+    return False
 
 
 def actual_card_on_page(nodes, width, height):
     """识别真机 2×2 卡；必须命中 Visha 资源 ID 和智慧建议宿主。"""
-    titles = [n for n in nodes if n.rid == f"{PACKAGE}:id/smart_suggest_title"
-              and card_probe.match_any([n.text], ACTUAL_KEYWORDS)]
+    titles = [n for n in nodes if n.rid == f"{PACKAGE}:id/smart_suggest_title" and n.text.strip()]
     hosts = [n.bounds for n in nodes if card_probe.is_widget_label(n.desc)
              and _contains((0, 0, width, height), n.bounds)]
     for title in titles:
@@ -133,26 +368,42 @@ def _smart_suggest_host(nodes, width, height):
     return min(candidates, key=lambda box: (box[2] - box[0]) * (box[3] - box[1])) if candidates else None
 
 
-def _find_actual_card(dev, r):
-    """只检查当前桌面页；宿主内部的堆叠轮播由等待函数上下滑动。"""
+def _locate_suggest_page(dev, r):
+    """先检查当前桌面页，必要时有限次翻页寻找现有 2×2 小部件。"""
     width, height = dev.screen_size()
-    dev.key(KEY_HOME)
-    _pause(r)
-    nodes = dev.dump()
-    if not dev.launcher_visible() or card_probe.in_app_drawer(nodes):
-        return None
-    if not _smart_suggest_host(nodes, width, height):
-        return None
-    return actual_card_on_page(nodes, width, height)
+    if not dev.launcher_visible():
+        dev.key(KEY_HOME)
+        _pause(r, .7)
+    # HOME 可能回到上一次的分页；优先回首页，再补查右侧的桌面页。
+    for action in (None, "home", "previous", "previous", "next", "next", "next"):
+        r.check()
+        if action == "home":
+            dev.key(KEY_HOME)
+        elif action:
+            left, right = width // 5, width * 4 // 5
+            start, end = (left, right) if action == "previous" else (right, left)
+            dev.swipe(start, height // 2, end, height // 2, 320)
+        if action:
+            _pause(r, .7)
+        nodes = dev.dump()
+        if not dev.launcher_visible() or card_probe.in_app_drawer(nodes):
+            if action is None:
+                continue
+            raise UiError("无法进入桌面查找 2×2 智慧建议，请关闭遮挡弹窗")
+        if _smart_suggest_host(nodes, width, height):
+            return nodes
+    raise UiError("桌面未找到 2×2 智慧建议小部件")
 
 
 def _watch_actual_card(dev, r, wait_sec):
     """等待规则渲染，只上下轮播当前 2×2 宿主，不左右翻桌面。"""
     deadline = time.monotonic() + wait_sec
     width, height = dev.screen_size()
-    dev.key(KEY_HOME)
-    _pause(r)
-    direction = -1
+    if not dev.launcher_visible():
+        dev.key(KEY_HOME)
+        _pause(r)
+    swipes = 0
+    relocated = False
     while True:
         r.check()
         nodes = dev.dump()
@@ -160,7 +411,11 @@ def _watch_actual_card(dev, r, wait_sec):
             raise UiError("找卡时离开了桌面，请关闭遮挡弹窗后重试")
         host = _smart_suggest_host(nodes, width, height)
         if not host:
-            return None
+            if relocated:
+                raise UiError("找卡时 2×2 智慧建议小部件已离开当前桌面页")
+            nodes = _locate_suggest_page(dev, r)
+            host = _smart_suggest_host(nodes, width, height)
+            relocated = True
         hit = actual_card_on_page(nodes, width, height)
         if hit:
             return hit
@@ -168,10 +423,12 @@ def _watch_actual_card(dev, r, wait_sec):
         if remaining <= 0:
             return None
         a, b, c, d = host
-        y1 = b + int((d - b) * (0.78 if direction < 0 else 0.25))
-        y2 = b + int((d - b) * (0.25 if direction < 0 else 0.78))
+        # 连续翻过多张后再反向，兼容不循环的堆叠，避免一直在相邻两张间往返。
+        upward = (swipes // 4) % 2 == 0
+        y1 = b + int((d - b) * (0.78 if upward else 0.25))
+        y2 = b + int((d - b) * (0.25 if upward else 0.78))
         dev.swipe((a + c) // 2, y1, (a + c) // 2, y2, 300)
-        direction *= -1
+        swipes += 1
         _pause(r, min(1, remaining))
 
 
@@ -193,41 +450,68 @@ def run(dev: Device | None = None, emit=None, *, headset="disconnected",
     _prepare(dev, r)
     dev.stayon(True)
     try:
+        prepare_first_launch(dev, r)
         r.step("检查 Visha 自身是否允许展示音乐卡")
         eligibility = query_music_eligibility(dev)
         r.log(f"Visha 音乐卡资格：{eligibility['raw']}")
-        if eligibility["can_show"] is False:
-            raise UiError("Visha 自身返回 is_can_show_music=false。当前实测 APK 要求近 30 天内"
-                          "收藏、分享、搜索任意一类累计至少 3 次，并能生成有效播放跳转地址。"
-                          "可进入 Visha 音乐页，打开搜索再返回，重复 3 次后重跑；无需登录。"
-                          "该接口还要求系统版本至少 17.1（以 ro.tranos.version 为准）。")
+        if eligibility["can_show"] is False or eligibility.get("provider_protected"):
+            eligibility = prepare_music_eligibility(dev, r)
         r.ok(f"已通过：{eligibility['hit_reasons'] or '使用资格满足'}" if eligibility["can_show"]
              else "接口未返回明确资格字段，继续交由手机规则判断")
+        refresh_localized_config(dev, r)
+        r.step("定位桌面上的 2×2 智慧建议")
+        _locate_suggest_page(dev, r)
+        r.ok("已定位，出卡后只在小部件内上下轮播")
         r.step("发送 Visha 应用推荐与耳机状态事件")
+        component, _ = card_inject.resolve_channel(dev, r)
+        if component.startswith(card_inject.DEMO_HOST_PKG + "/"):
+            # 从桌面发送时，系统可能拦截后台 DemoHost，即使 am 打印 Starting service。
+            dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
+            dev.wait_focus(card_inject.DEMO_HOST_PKG, timeout=8)
+        since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
         # 未戴耳机测试须先断开，再发推荐，避免沿用上轮连接状态误出卡。
         # 戴耳机分支先缓存推荐列表，再发插入事件供耳机规则评估。
         if headset == "disconnected":
-            out = _dispatch_event(dev, "HEADSET_PLUG", {
-                "state": 0, "type": 1})
+            out = _deliver(dev, r, lambda: _dispatch_event(dev, "HEADSET_PLUG", {
+                "state": 0, "type": 1}))
             if not card_inject.dispatch_ok(out):
                 raise UiError(f"HEADSET_PLUG 投递失败：{out[:300]}")
-        out = dispatch_app_suggest(dev, PACKAGE)
+        out = _deliver(dev, r, lambda: dispatch_app_suggest(dev, PACKAGE))
         if not card_inject.dispatch_ok(out):
             raise UiError(f"AppSuggestEvent 投递失败：{out[:300]}")
         if headset == "connected":
-            out = _dispatch_event(dev, "HEADSET_PLUG", {"state": 1, "type": 1})
+            out = _deliver(dev, r, lambda: _dispatch_event(dev, "HEADSET_PLUG", {"state": 1, "type": 1}))
             if not card_inject.dispatch_ok(out):
                 raise UiError(f"HEADSET_PLUG 投递失败：{out[:300]}")
         r.ok("推荐列表仅包含 Visha，排名 1；TOP2 / TOP8 由手机端规则判断")
+        _pause(r, 1)
+        native = query_native_eligibility(dev, since)
+        if native:
+            eligibility = native
+            r.log(f"原子服务实际资格查询：{native['raw']}")
+        if day_quota_exhausted(dev, since):
+            raise VishaQuotaError("未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限")
+        rendering = renderer_failure(dev, since)
+        if rendering:
+            raise UiError(rendering)
         r.step(f"在现有 2×2 智慧建议内查找 Visha 音乐卡（{wait_sec} 秒）")
         hit = _watch_actual_card(dev, r, wait_sec)
         if not hit:
+            native = query_native_eligibility(dev, since)
+            if native and native["can_show"] is False:
+                raise UiError("Visha 仍未允许出卡，原子服务实际返回：" + native["raw"]
+                              + "；已保留缓存和频控，未回退直投")
+            if day_quota_exhausted(dev, since):
+                raise VishaQuotaError("未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限")
+            rendering = renderer_failure(dev, since)
+            if rendering:
+                raise UiError(rendering + "；使用资格已查询，保留缓存和频控，未回退直投")
             reason = diagnose_rule_miss(dev)
             if reason:
                 r.log(reason)
             r.shot("Visha 未识别诊断")
             if reason:
-                raise UiError(f"未识别到 Visha 音乐卡：{reason}。请隔天再试，或在测试环境清理原子服务频控后重试。")
+                raise UiError(f"未识别到 Visha 音乐卡：{reason}。保留缓存和频控状态。")
             raise UiError("未识别到 Visha 音乐卡。请检查原子服务是否包含 AITIPS_Visha_Music "
                           "意图定义及卡片包、耳机 / 习惯时段和设备频控。Visha 资格通过仍可能被"
                           "渲染服务过滤；若日志为 filter by intentDefinition，需补齐对应服务配置。"
