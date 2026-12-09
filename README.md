@@ -477,6 +477,20 @@ X6765 已完成 9 组仅调时间的补救路径回放：上午冷却结束移�
 也顺延到次日 10:00，不能回拨到当天早上。保留原有缓存、计数与出卡时间，不自动重启 brain 来修改国家条件。
 指定 App 始终按真实包名找包、下载到本机、校验后安装，再把同一包名投给 AppSuggestEvent，不回退到另一个 App。
 XAPK 会统计内部所有分包的 ABI，再拆包安装；只有预装占位包的 Instagram 不算可用客户端。
+
+#### 通用视频卡提示缺少视频模板（服务 `84845`）
+
+规则 `10102` 已下发 `AITIPS_video_Recent`，且 TACS 返回 `filter by service not found` 时，
+可在电脑终端按顺序执行下面两条命令。这会清除目标手机上原子感知和原子卡片服务的本地数据，
+包括原子感知已有的频控记录。连接多台手机时，在两条命令的 `adb` 后都加 `-s <设备序列号>`。
+
+```bash
+adb shell pm clear com.transsion.atomicbrain
+adb shell pm clear com.transsion.atomiccore
+```
+
+两条命令都返回 `Success` 后，等待原子卡片服务重新加载预置模板，再触发通用视频卡。
+2026-12-09，X6765 按上述步骤恢复出卡。场景仅提示手动恢复步骤。
 更新后的完整客户端不能因为 dumpsys 的 Hidden system packages 仍保留旧 stub 而被误判未安装。
 
 酷我已按用户要求从选项与自动候选中取消；旧页面提交两个历史包名均在操作手机前报错，要求重新选择。

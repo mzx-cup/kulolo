@@ -3,10 +3,15 @@ import datetime as dt
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
+from http.client import RemoteDisconnected
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
+from urllib.error import URLError
 
 import scenario_flight_api as api
+import scenario_transfer_ride as transfer
 from phone_ctl import UiError
 
 
@@ -18,6 +23,21 @@ def original():
 
 
 class FlightApiTest(unittest.TestCase):
+    def test_flight_query_retries_disconnect_and_timeout(self):
+        response = BytesIO(b'{"code": 0, "data": {}}')
+        with patch.object(api.urllib.request, "urlopen",
+                          side_effect=[RemoteDisconnected("no response"), URLError(TimeoutError()), response]) as open_url, \
+             patch.object(api.time, "sleep") as sleep:
+            self.assertEqual(api.post("/api/flight/detail", {"flightNo": "CA1502"}, production=True)["code"], 0)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.5, 1.0])
+        self.assertEqual(open_url.call_count, 3)
+
+    def test_flight_override_does_not_retry_ambiguous_disconnect(self):
+        with patch.object(api.urllib.request, "urlopen", side_effect=RemoteDisconnected("no response")) as open_url:
+            with self.assertRaisesRegex(UiError, "no response"):
+                api.post("/internal/test-data/flight", {})
+        open_url.assert_called_once()
+
     def setUp(self):
         provider = patch.object(api.flight_routes, "live_candidates", return_value=[])
         self.live_search = provider.start()
@@ -325,6 +345,38 @@ class FlightApiTest(unittest.TestCase):
         with patch.object(api, "post", return_value=response):
             plan = api.prepare(**self.args(), production=True, phase="baggage")
         self.assertEqual(plan["arrive"], dt.datetime(2026, 11, 26, 20, 48))
+
+    def test_production_transfer_seeds_in_arrival_window_without_a_second_time_jump(self):
+        day = dt.date(2026, 11, 26)
+        plan = dict(query={"flightNo": "FM9101"}, depart=dt.datetime(2026, 11, 26, 6),
+                    arrive=dt.datetime(2026, 11, 26, 8, 20, 30), row={},
+                    business_simulation=False, server_restored=False)
+        runner = Mock()
+        runner.confirm.return_value = True
+        with patch.object(transfer, "device_date", return_value=day), \
+             patch.object(api, "prepared_data", return_value=nullcontext(plan)), \
+             patch.object(api, "post") as post, \
+             patch.object(transfer, "set_system_datetime") as clock, \
+             patch.object(transfer, "insert_sms") as sms, \
+             patch.object(transfer, "ensure_home_before_confirm"), \
+             patch.object(transfer.card_probe, "find_card_fast", return_value=Mock(texts=["航班已抵达"])):
+            dev = Mock()
+            calls = Mock()
+            calls.attach_mock(clock, "clock")
+            calls.attach_mock(sms, "sms")
+            result = transfer._run_real(dev, runner, page="index.json", wait_sec=60,
+                                        flight_no="FM9101", flight_source="query", manual={}, sms_writer="auto")
+        self.assertEqual([call[0] for call in calls.mock_calls], ["clock", "sms"])
+        clock.assert_called_once_with(dev, runner, day, 8, 21)
+        post.assert_not_called()
+        self.assertTrue(result["ok"])
+
+    def test_production_transfer_rejects_explicit_closed_trip_before_query(self):
+        records = [{"id": "FM9101_2026-11-26", "closed": True}]
+        with patch.object(api, "post") as post:
+            with self.assertRaisesRegex(UiError, "FM9101 的抵达行程已被手机关闭"):
+                api.prepare(**self.args(), production=True, phase="transfer", records=records)
+        post.assert_not_called()
 
 
 if __name__ == "__main__":

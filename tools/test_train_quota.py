@@ -86,10 +86,10 @@ class TrainQuotaTest(unittest.TestCase):
                 log, None,
             )
         search.assert_called_once_with(TOMORROW, "上海", "杭州", limit=40)
-        self.assertTrue(all(call.kwargs.get("production") for call in post.call_args_list))
+        self.assertTrue(all(not call.kwargs.get("production") for call in post.call_args_list))
         self.assertEqual(changed, {"travel_date": TOMORROW.isoformat(), "train_no": "G2",
                                    "train_station": "上海南", "dep_city": "", "arr_city": ""})
-        self.assertEqual(clock.call_args.args[2:], (TOMORROW, 6, 59))
+        self.assertEqual(clock.call_args.args[2:], (TOMORROW, 6, 57))
         self.assertEqual(dispatch.call_args.args[-1], "TIME_TICK")
 
     def test_full_quota_missing_gate_leaves_phone_date_alone(self):

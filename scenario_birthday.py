@@ -305,7 +305,7 @@ def _pid_alive(dev: Device, pkg: str) -> bool:
     return bool((dev.shell(f"pidof {pkg}") or "").strip())
 
 
-def restart_brain(dev: Device, r: Runner | None = None) -> None:
+def restart_brain(dev: Device, r: Runner | None = None, *, step_title=None) -> None:
     """重启 atomicbrain，清空内存态窗口桶（WindowBucketTracker）。
 
     根因：brain 内存里的 WindowBucketTracker 记录 lastStateUpdatedAt。之前场景
@@ -324,8 +324,9 @@ def restart_brain(dev: Device, r: Runner | None = None) -> None:
         class _NullR:
             def step(self, *a, **k): pass
             def ok(self, *a, **k): pass
+            def log(self, *a, **k): pass
         r = _NullR()
-    r.step("重启 atomicbrain 清空内存态窗口桶（防止未来时间戳污染）")
+    r.step(step_title or "重启 atomicbrain 清空内存态窗口桶（防止未来时间戳污染）")
     dev.shell("am force-stop com.transsion.atomicbrain")
     time.sleep(1.0)
     # 拉起重启后的 brain。INIT 的形态两条通道不一样（老固件是 brain 的

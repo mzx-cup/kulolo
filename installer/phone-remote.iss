@@ -68,7 +68,20 @@ UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName} v{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
+
+; —— 外观 ——
+; 左栏大图（欢迎页/完成页）和右上角小图都由 assets/app.png 生成，配色跟程序图标
+; 一致；生成脚本是 installer/make_wizard_art.py，图本身是提交进版本库的。
+; 逗号分隔的多分辨率写法：125%/200% 缩放时 Inno 会挑 @2x 的那张，不会糊。
 WizardStyle=modern
+WizardImageFile=wizard-big.png,wizard-big@2x.png
+WizardSmallImageFile=wizard-small.png,wizard-small@2x.png
+WizardImageAlphaFormat=defined
+WizardBackColor=#FFF8FB
+WizardImageBackColor=#FFF8FB
+; Inno 默认把欢迎页关掉；关掉就没有左栏大图可看了
+DisableWelcomePage=no
+
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; 安装前请旧版退场，装完再拉起来
@@ -87,6 +100,12 @@ UsePreviousGroup=yes
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
+
+[Messages]
+; 默认文案只说了「点浏览」。这里把「新建文件夹」也讲清楚 —— 见下面 [Code] 里
+; 把「浏览」换成了系统原生的文件夹选择框，它工具栏里带「新建文件夹」。
+SelectDirBrowseLabel=点击“下一步”继续。要换位置或当场建个新目录，点右边的“浏览 / 新建...”。
+WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n装好后，在电脑网页上点按钮就能自动操控插着的安卓手机；以后有新版本，程序里点「检查更新」只下变化的那几 MB，不用重装。%n%n建议继续前先关掉其他正在运行的程序。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
@@ -214,6 +233,50 @@ begin
          or PathStartsWith(Dir, ExpandConstant('{pf32}'))
          or PathStartsWith(Dir, ExpandConstant('{pf64}'))
          or PathStartsWith(Dir, ExpandConstant('{win}'));
+end;
+
+{ ------------------------------------------------------------------
+  「选择目标位置」页的浏览按钮
+  ------------------------------------------------------------------
+  Inno 自带的浏览框（TSelectFolderForm）只有一棵目录树，**没有「新建文件夹」**，
+  用户想装到 A\新目录 只能先去资源管理器里建好再回来选，很别扭。
+
+  BrowseForFolder(..., True) 打开的是 Windows 原生的文件夹选择框：工具栏里
+  自带「新建文件夹」，还能直接粘贴路径。代价是它的外观跟 Inno 向导不同，
+  但换来的是用户真正需要的功能。 }
+procedure DirBrowseClick(Sender: TObject);
+var
+  D: String;
+begin
+  D := RemoveBackslashUnlessRoot(WizardDirValue);
+  if D = '' then
+    D := ExpandConstant('{localappdata}\Programs');
+
+  if BrowseForFolder('选择安装位置（可以点「新建文件夹」现建一个）', D, True) then
+  begin
+    D := RemoveBackslashUnlessRoot(D);
+    if D <> '' then
+    begin
+      { 写回输入框；WizardDirValue 读的就是这个字段，下一页的校验
+        （是不是文件、能不能写）都会按新路径走。 }
+      WizardForm.DirEdit.Text := D;
+      WizardForm.DirEdit.SelStart := Length(D);
+    end;
+  end;
+end;
+
+procedure InitializeWizard();
+var
+  BtnW: Integer;
+begin
+  { 原来的按钮只写了「浏览」，而且宽度是固定的 75；换成系统对话框后文案要
+    说清楚它能建目录。按钮加宽后把输入框相应收窄，免得两者重叠。 }
+  BtnW := ScaleX(104);
+  WizardForm.DirBrowseButton.Caption := '浏览 / 新建...';
+  WizardForm.DirEdit.Width := WizardForm.DirEdit.Width - (BtnW - WizardForm.DirBrowseButton.Width);
+  WizardForm.DirBrowseButton.Width := BtnW;
+  WizardForm.DirBrowseButton.Left := WizardForm.DirEdit.Left + WizardForm.DirEdit.Width + ScaleX(8);
+  WizardForm.DirBrowseButton.OnClick := @DirBrowseClick;
 end;
 
 function InitializeSetup(): Boolean;

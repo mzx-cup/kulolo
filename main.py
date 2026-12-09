@@ -1205,7 +1205,7 @@ SCENARIOS = [
         "id": "train_gate_change",
         "title": "火车检票口变更",
         "tag": "train · ticket gate · change · 变更",
-        "desc": "车次和出发站留空时优先查上海出发，随后扩大到全国铁路枢纽，查找正点且已公布检票口的班次，再写入短信并观察检票口变更。正式环境使用实际发布的变更。",
+        "desc": "一键运行会在缺少原子化模拟器时自动下载安装，再打开调试功能切换到测试环境。确认后才会查车、写短信和改口，运行结束后恢复原云环境。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1213,7 +1213,7 @@ SCENARIOS = [
         "card_keywords": scenario_train_gate.CARD_KEYWORDS,
         "params": [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
-             "options": [{"v": "real", "t": "短信与检票口更新（推荐）"},
+             "options": [{"v": "real", "t": "短信与测试接口改口（推荐）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "train_no", "type": "text", "label": "车次", "value": "", "placeholder": "留空自动选车"},
             {"key": "train_station", "type": "text", "label": "出发站", "value": "", "placeholder": "随车次自动选择"},
@@ -2408,7 +2408,7 @@ for _train_sce in SCENARIOS:
     for _train_param in _train_params:
         if _train_param["key"] == "mode":
             for _option in _train_param["options"]:
-                if _option["v"] == "real":
+                if _option["v"] == "real" and _train_sce["id"] != "train_gate_change":
                     _option["t"] = "短信模拟写入（推荐）"
         if _train_param["key"] == "wait_sec":
             _train_param.update(value=120, min=60)
@@ -4069,7 +4069,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 if float(_stash.get("at") or 0) >= _loc_at - 0.001:
                     _session(serial).locale_stash = None
         quota_params = {}
-        if _check_train_quota:
+        if _check_train_quota and scenario_id != "train_gate_change":
             quota_params = train_quota.prepare_run(
                 dev, scenario_id, kwargs, lambda msg: emit({"t": "log", "no": 0, "msg": msg}), ctrl)
             if quota_params:

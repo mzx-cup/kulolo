@@ -42,7 +42,7 @@ r"""火车出行卡片（含「检票口变更」黄色小方块）。
 真实短信与接口链路（需国内火车管线）
 ----------------------------------
 ``mode=real`` 的变更卡由 scenario_train_gate_api 自动查询车次、写短信、修改
-服务端检票口，再调时等待。非 FANS ROM 的四条路径被属性门控：
+测试服务端检票口，再调时等待。非 FANS ROM 的四条路径被属性门控：
 ``updateTrainInfo:skip not fans rom.``、``refreshTrainStatus:skip not fans rom.``、
 ``saveTrainData:not fans rom,but 12306 train.``、
 ``transferRide:skip later fans trip trainNo=``。这些设备只能使用 mock 调试模式。
@@ -164,8 +164,7 @@ def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
     """按真实短信或直投触发火车检票口卡。
 
     ``mode=real`` 走 12306 短信入库与火车规则；``mode=mock`` 走 pageId 直投。
-    检票口“变更”页只有在设备收到真实检票口更新状态时才会由规则切换，
-    纯短信只能稳定验证常态检票口页。
+    变更卡场景通过测试接口临时覆盖检票口，手机收到更新后由原生规则切页。
     """
     mode = (mode or "mock").strip().lower()
     if mode in ("real", "sms"):

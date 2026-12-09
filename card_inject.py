@@ -49,7 +49,9 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 
 from card_probe import card_box, find_widget, match_any
@@ -508,7 +510,7 @@ def _find_demo_host_apk() -> str:
 
 
 def ensure_demo_host(dev: Device, r: Runner | None = None) -> None:
-    """确保 DemoHost（com.example.tpk.client）在位 —— 没有就从共享盘装。
+    """确保 DemoHost 在位，缺包时从共享盘下载到本机后安装。
 
     为什么要它：17.00.00.119 之后的 release 包把 atomicbrain 的
     `.debug.DebugService` 裁掉了，直投唯一还能走的入口就是 DemoHost 里的
@@ -525,15 +527,24 @@ def ensure_demo_host(dev: Device, r: Runner | None = None) -> None:
 
     log = (r.log if r is not None else (lambda *_a, **_k: None))
     apk = _find_demo_host_apk()
-    log(f'设备上没有 {DEMO_HOST_PKG}（DemoHost），从共享盘装：{apk}')
-    problem = _zip_broken(apk)
-    if problem:
-        raise UiError(f'DemoHost 安装包 {apk} 不能用：{problem}。')
-    pkg = package_of(apk)
-    if pkg != DEMO_HOST_PKG:
-        raise UiError(f'DemoHost 安装包 {apk} 的包名应为 {DEMO_HOST_PKG}，'
-                      f'实际为 {pkg or "无法读取"}。')
-    rc, out = _adb(dev, 'install', '-r', '-t', '-d', apk)
+    log(f'从共享目录下载原子化模拟器：{os.path.basename(apk)}')
+    with tempfile.TemporaryDirectory(prefix='phone_remote_demohost_') as folder:
+        local = os.path.join(folder, os.path.basename(apk))
+        try:
+            shutil.copyfile(apk, local)
+        except OSError as exc:
+            raise UiError(f'无法从共享目录下载原子化模拟器 {apk}：{exc}') from exc
+        problem = _zip_broken(local)
+        if problem:
+            raise UiError(f'下载的原子化模拟器安装包不能用：{problem}。安装源 {apk}。')
+        pkg = package_of(local)
+        if pkg != DEMO_HOST_PKG:
+            raise UiError(f'DemoHost 安装包 {apk} 的包名应为 {DEMO_HOST_PKG}，'
+                          f'实际为 {pkg or "无法读取"}。')
+        if r is not None:
+            r.check()
+        log('已下载并校验原子化模拟器，正在安装到手机')
+        rc, out = _adb(dev, 'install', '-r', '-t', '-d', local)
     if not _pkg_installed(dev, DEMO_HOST_PKG):
         raise UiError(
             f'从共享盘安装 DemoHost 失败（adb 退出码 {rc}）：{out.strip()[:400]}；'

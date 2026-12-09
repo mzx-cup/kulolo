@@ -1220,7 +1220,13 @@ def _video_renderer_failure(dev: Device) -> str | None:
         if f"intentId={VIDEO_INTENT}" not in line:
             continue
         if "filter by service not found" in line:
-            return f"规则 10102 已下发视频建议，但原子卡片服务缺少视频模板（服务 {VIDEO_TPK_SERVICE}）。"
+            return (
+                f"规则 10102 已下发视频建议，但原子卡片服务缺少视频模板（服务 {VIDEO_TPK_SERVICE}）。\n"
+                "请在电脑终端按顺序执行以下命令。它们会清除手机原子感知和原子卡片服务的本地数据。\n"
+                "1. adb shell pm clear com.transsion.atomicbrain\n"
+                "2. adb shell pm clear com.transsion.atomiccore\n"
+                "3. 看到两条命令均返回 Success 后，等待原子卡片服务重新加载模板，再触发通用视频卡。"
+            )
         if "filter by intentDefinition" in line:
             return "规则 10102 已下发视频建议，但原子卡片服务缺少视频意图定义。"
     return None

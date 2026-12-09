@@ -1,5 +1,9 @@
 import unittest
 import datetime as dt
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 from unittest.mock import patch, Mock
 from types import SimpleNamespace
 
@@ -8,6 +12,11 @@ from phone_ctl import UiError
 
 
 class TrainGateApiTest(unittest.TestCase):
+    def setUp(self):
+        quota = patch("train_quota.prepare_run", return_value={})
+        self.prepare_quota = quota.start()
+        self.addCleanup(quota.stop)
+
     def test_cached_trip_enters_main_window_without_waiting_for_sms_refetch(self):
         response = {"code": 0, "data": {"status": "SUCCESS", "trains": [
             {"train": "G796", "schDeptime": "2026-11-26 14:40", "ticketChecker": "检票口12A12B"}]}}
@@ -18,14 +27,15 @@ class TrainGateApiTest(unittest.TestCase):
         counter = 0
         early = '1.00 parseTrainStatus: data={"train_no":"G796","gate":"12A12B","shown_gate":"12A12B"}'
         refreshed = early + "\n2.00 refreshTrainStatus:trainNo=G796 departTime=1795675200000"
-        observations = iter((early, early, refreshed))
+        prior = early.replace('"gate":', '"sch_dep":"2026-11-26 14:40","gate":')
+        observations = iter((prior, early, early, refreshed))
         def shell(cmd):
             nonlocal counter
             if "getCloudEnv" in cmd:
                 return "Bundle[{cloud_environment_type=1}]"
             if "-v epoch" in cmd:
                 return next(observations)
-            if "TAB.TrainChinaUtils" in cmd:
+            if "grep 'TAB.TrainChinaUtils'" in cmd:
                 counter += 1
                 if counter == 1:
                     return "saveTrainData:has cache trainNo=G796 departTime=1795675200000"
@@ -34,7 +44,8 @@ class TrainGateApiTest(unittest.TestCase):
         dev.shell.side_effect = shell
         hit = SimpleNamespace(texts=("G796", "14A14B", "变更"), text="G796 14A14B 变更")
         waits = []
-        with patch.object(api, "require_device_network"), \
+        with patch.object(api, "_gate_test_cloud", return_value=nullcontext()), \
+             patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
              patch.object(api.card_inject, "resolve_channel"), patch.object(api, "dispatch") as dispatch, \
              patch.object(api, "ensure_fans_pipeline"), \
@@ -47,8 +58,9 @@ class TrainGateApiTest(unittest.TestCase):
             result = api.run(dev, train_no="G796", train_station="上海虹桥", new_gate="检票口14A14B")
         self.assertTrue(result["ok"])
         self.assertEqual([c.args[3:] for c in clock.call_args_list],
-                         [(11, 39), (11, 40), (13, 9, 50), (13, 9, 35)])
-        self.assertEqual(waits, [17, 32], "只等两次自然分钟广播；已有缓存时无需等待短信重新查询")
+                         [(11, 37), (11, 40), (13, 9, 0), (13, 9, 35)])
+        self.assertEqual(waits, [67, 32], "已确认缓存有原检票口，无需等待短信重新查询")
+        self.assertTrue(all(not call.kwargs.get("production") for call in poster.call_args_list))
         self.assertEqual(dispatch.call_count, 2, "刷新阶段交给系统分钟广播")
         self.assertFalse(any("CLEAR_TRAIN" in str(c) for c in dev.shell.call_args_list))
         # 覆盖必须同时写 dep 与 ALL 两个缓存键，否则手机用另一个键时读不到新检票口。
@@ -57,25 +69,86 @@ class TrainGateApiTest(unittest.TestCase):
         self.assertEqual(writes[0].get("status"), "dep")
         self.assertNotIn("status", writes[1])
 
-    def test_production_uses_read_only_train_status(self):
-        day = dt.date(2026, 11, 26)
-        response = {"code": 0, "data": {"status": "SUCCESS", "trains": [
-            {"train": "G796", "schDeptime": "2026-11-26 14:40", "ticketChecker": "12A"}]}}
-        with patch.object(api, "post", return_value=response) as post:
-            trip = api.select_gate_trip(day, Mock(), number="G796", station="上海虹桥", production=True)
-        self.assertEqual(trip.gate, "12A")
-        post.assert_called_once_with("/api/train/status", trip.query, production=True)
+    def test_production_cloud_is_restored_when_scenario_stops(self):
+        dev = Mock(control={"stop": False})
+        events = []
+        startup = []
+        nodes = {"rb_prod": SimpleNamespace(attrs={"checked": "true"}),
+                 "rb_test": SimpleNamespace(attrs={"checked": "false"})}
+        dev.wait_nodes.return_value = nodes
+        dev.find.side_effect = lambda nodes, rid: nodes[rid]
 
-    def test_production_watcher_uses_a_changed_gate_from_device_logs(self):
-        hit = SimpleNamespace(texts=("G796", "14A", "变更"))
-        logs = 'parseTrainStatus: data={"train_no":"G796","gate":"14A","shown_gate":"12A"}'
-        with patch.object(api, "_change_logcat", return_value=""), patch.object(api, "_cross_refresh_window"), \
-             patch.object(api, "_new_change_logs", return_value=logs), patch.object(api, "post") as post, \
-             patch.object(api.card_probe, "find_card_fast", return_value=hit):
-            result = api._watch_live_gate_change(Mock(), Mock(), "G796", dt.datetime(2026, 11, 26, 14, 40),
-                                                 "12A", 60)
-        self.assertEqual(result, (hit, "14A"))
-        post.assert_not_called()
+        def select(node):
+            if node is nodes["rb_prod"]:
+                self.assertIsNone(dev.control)
+            for option in nodes.values():
+                option.attrs["checked"] = "true" if option is node else "false"
+
+        def shell(cmd):
+            if cmd == "pidof com.transsion.atomicbrain":
+                return "1234"
+            self.assertEqual(cmd, f"am start -W -n {api.card_inject.DEMO_HOST_ACTIVITY}")
+            self.assertEqual(startup[0], "install")
+            startup.append("debug")
+            return "Status: ok"
+
+        def stop_during_lookup(*args, **kwargs):
+            self.assertEqual(nodes["rb_test"].attrs["checked"], "true")
+            self.assertEqual(startup, ["install", "debug", "restart"])
+            self.prepare_quota.assert_called_once()
+            self.assertTrue(any(event.get("title") == "切换到测试环境" for event in events))
+            dev.control["stop"] = True
+            raise UiError("用户结束场景")
+
+        dev.tap_node.side_effect = select
+        dev.shell.side_effect = shell
+        def prepare_quota(*args):
+            self.assertEqual(nodes["rb_test"].attrs["checked"], "true")
+            return {}
+
+        self.prepare_quota.side_effect = prepare_quota
+        with patch.object(api.card_inject, "ensure_demo_host", side_effect=lambda *_: startup.append("install")), \
+             patch.object(api, "device_date", return_value=dt.date(2026, 12, 9)), \
+             patch.object(api, "_prepare"), patch.object(api, "ensure_fans_pipeline"), \
+             patch.object(api, "require_device_network"), \
+             patch.object(api, "restart_brain", side_effect=lambda *_a, **_kw: startup.append("restart")), \
+             patch.object(api, "select_gate_trip", side_effect=stop_during_lookup), \
+             patch.object(api, "cloud_environment_type",
+                          side_effect=lambda _dev: int(nodes["rb_test"].attrs["checked"] == "true")):
+            with self.assertRaisesRegex(UiError, "用户结束场景"):
+                api.run(dev, emit=events.append, control=dev.control)
+        self.assertEqual(nodes["rb_prod"].attrs["checked"], "true")
+        self.assertEqual(dev.control, {"stop": True})
+        self.assertEqual(startup, ["install", "debug", "restart", "debug", "restart"])
+
+    def test_missing_simulator_is_copied_to_local_storage_before_install(self):
+        with TemporaryDirectory() as share:
+            source = Path(share) / "DemoHost.apk"
+            with ZipFile(source, "w") as apk:
+                apk.writestr("AndroidManifest.xml", b"fixture")
+            installed = []
+
+            def adb(dev, *args):
+                self.assertEqual(args[:-1], ("install", "-r", "-t", "-d"))
+                local = Path(args[-1])
+                self.assertNotEqual(local, source)
+                self.assertEqual(local.read_bytes(), source.read_bytes())
+                installed.append(local)
+                return 0, "Success"
+
+            with patch.object(api.card_inject, "_pkg_installed", side_effect=[False, True]), \
+                 patch.object(api.card_inject, "_find_demo_host_apk", return_value=str(source)), \
+                 patch.object(api.card_inject, "_adb", side_effect=adb), \
+                 patch("apk_share.package_of", return_value=api.card_inject.DEMO_HOST_PKG):
+                api.card_inject.ensure_demo_host(Mock(), Mock())
+            self.assertEqual(len(installed), 1)
+            self.assertFalse(installed[0].exists())
+
+    def test_production_client_rejects_override_without_making_request(self):
+        with patch.object(api.urllib.request, "urlopen") as request:
+            with self.assertRaises(UiError):
+                api.post("/internal/test-data/train", {}, production=True)
+        request.assert_not_called()
 
     def test_gate_read_and_trip_dropped_parse_device_logs(self):
         logs = "\n".join([
@@ -116,7 +189,8 @@ class TrainGateApiTest(unittest.TestCase):
         def monotonic():
             ticks[0] += 1.0
             return ticks[0]
-        with patch.object(api, "require_device_network"), \
+        with patch.object(api, "_gate_test_cloud", return_value=nullcontext()), \
+             patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
              patch.object(api.card_inject, "resolve_channel"), patch.object(api, "dispatch"), \
              patch.object(api, "ensure_fans_pipeline"), \
@@ -130,7 +204,7 @@ class TrainGateApiTest(unittest.TestCase):
             with self.assertRaisesRegex(UiError, "没有观察到手机重新查询 G796"):
                 api.run(dev, train_no="G796", train_station="上海虹桥", new_gate="检票口14A14B")
         self.assertEqual([c.args[3:] for c in clock.call_args_list[-3:]],
-                         [(13, 9, 50), (13, 9, 35), (13, 24, 50)])
+                         [(13, 9, 0), (13, 9, 35), (13, 24, 50)])
 
     def test_departure_must_match_requested_date(self):
         response = {"data": {"status": "SUCCESS", "trains": [
@@ -190,6 +264,7 @@ class TrainGateApiTest(unittest.TestCase):
 
     def test_running_without_an_eligible_trip_does_not_write_sms(self):
         with patch.object(api, "device_date", return_value=dt.date(2026, 12, 3)), \
+             patch.object(api, "_prepare"), patch.object(api, "_gate_test_cloud", return_value=nullcontext()), \
              patch.object(api, "ensure_fans_pipeline"), patch.object(api, "require_device_network"), \
              patch.object(api.train_routes, "NATIONAL_ROUTES", (("甲", "乙"),)), \
              patch.object(api.train_routes, "search", return_value=[]), \
@@ -237,6 +312,40 @@ class TrainGateApiTest(unittest.TestCase):
         self.assertGreaterEqual(elapsed[0], 125)
         runner.ok.assert_called_once()
 
+    def test_missing_initial_gate_never_enters_main_window_or_writes_to_server(self):
+        depart = dt.datetime(2026, 12, 9, 8)
+        query = {"trainNumber": "G245", "trainStation": "上海虹桥"}
+        trip = api.GateTrip(query, {}, depart, "检票口4A4B")
+        dev = Mock()
+        # 同车次前一天的记录不能给本轮无检票口的缓存当基线。
+        dev.shell.side_effect = lambda cmd: (
+            'parseTrainStatus: data={"train_no":"G245","sch_dep":"2026-12-08 08:00","gate":"4A4B"}'
+            if "-v epoch" in cmd else "saveTrainData:has cache trainNo=G245 departTime=1796774400000")
+        elapsed = [0.0]
+
+        def sleep(seconds):
+            elapsed[0] += seconds
+
+        with patch.object(api, "device_date", return_value=depart.date()), \
+             patch.object(api, "select_gate_trip", return_value=trip), \
+             patch.object(api, "_gate_test_cloud", return_value=nullcontext()), \
+             patch.object(api, "require_device_network"), patch.object(api, "ensure_fans_pipeline"), \
+             patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
+             patch.object(api.card_inject, "resolve_channel"), patch.object(api, "_clear_stale_trip"), \
+             patch.object(api, "set_system_datetime") as clock, patch.object(api, "insert_sms"), \
+             patch.object(api, "dispatch"), patch.object(api, "post") as post, \
+             patch.object(api, "time", SimpleNamespace(monotonic=lambda: elapsed[0], sleep=sleep)):
+            with self.assertRaisesRegex(UiError, "主卡触发前未确认原检票口 4A4B"):
+                api.run(dev, train_no="G245", train_station="上海虹桥")
+        self.assertEqual([call.args[3:] for call in clock.call_args_list], [(4, 57)])
+        post.assert_not_called()
+
+    def test_cached_trip_with_matching_prior_gate_can_enter_main_window(self):
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = "saveTrainData:has cache trainNo=G245 departTime=1796774400000"
+        api._wait_for_initial_gate(dev, runner, "G245", dt.datetime(2026, 12, 9, 8), "检票口4A4B", "4A4B")
+        runner.ok.assert_called_once()
+
     def test_delayed_trip_is_skipped_when_picking_a_gate_change_trip(self):
         rows = [
             {"no": "D2208", "from_station": "重庆北", "to_station": "成都东", "dep_t": "10:08"},
@@ -264,7 +373,8 @@ class TrainGateApiTest(unittest.TestCase):
             {"train": "D2208", "schDeptime": "2026-12-02 10:08",
              "estDeptime": "2026-12-02 10:17", "ticketChecker": "检票口2B3B"}]}}
         dev = Mock()
-        with patch.object(api, "require_device_network"), \
+        with patch.object(api, "_prepare"), patch.object(api, "_gate_test_cloud", return_value=nullcontext()), \
+             patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_fans_pipeline"), \
              patch.object(api, "device_date", return_value=dt.date(2026, 12, 2)), \
              patch.object(api, "post", return_value=response) as poster:
@@ -284,10 +394,12 @@ class TrainGateApiTest(unittest.TestCase):
         def shell(cmd):
             if "getCloudEnv" in cmd:
                 return "Bundle[{cloud_environment_type=1}]"
+            if "-v epoch" in cmd:
+                return ""
             if "TAB.TrainChinaUtils" in cmd:
                 calls["n"] += 1
                 if calls["n"] == 1:
-                    return "saveTrainData:has cache trainNo=G796 departTime=1795675200000"
+                    return 'parseTrainStatus: data={"train_no":"G796","gate":"12A12B","shown_gate":""}'
                 if calls["sent"] < 2:
                     calls["sent"] += 1
                     return "checkTrain:replayMain sent trainNo=G796 departTime=1795675200000"
@@ -295,7 +407,8 @@ class TrainGateApiTest(unittest.TestCase):
             return ""
         dev.shell.side_effect = shell
         hit = SimpleNamespace(texts=("G796", "14A14B", "变更"), text="G796 14A14B 变更")
-        with patch.object(api, "require_device_network"), \
+        with patch.object(api, "_gate_test_cloud", return_value=nullcontext()), \
+             patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
              patch.object(api.card_inject, "resolve_channel"), patch.object(api, "dispatch"), \
              patch.object(api, "ensure_fans_pipeline"), \

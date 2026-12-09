@@ -31,13 +31,14 @@ def preserves_sms_frequency(scenario_id, params):
             and params.get("mode", "sms" if scenario_id == "flight_reminder" else "real") != "mock")
 
 
-def require_device_network(dev, r):
-    """只检查当前环境的网络和 DNS，不改设备云环境。"""
+def require_device_network(dev, r, *, test_cloud=None):
+    """检查手机网络及目标云域名解析，默认读取设备当前环境。"""
     r.step("检查手机联网与当前云服务域名解析")
     connectivity = dev.shell("dumpsys connectivity | grep 'Active default network:'") or ""
     if not re.search(r"Active default network:\s*\d+", connectivity):
         raise UiError("手机没有可用默认网络，原子感知无法查询出行业务。请连接可上网的 Wi-Fi 或移动网络。")
-    host = (TEST_URL if uses_test_cloud(dev) else PRODUCTION_URL).split("://", 1)[1]
+    test_cloud = uses_test_cloud(dev) if test_cloud is None else test_cloud
+    host = (TEST_URL if test_cloud else PRODUCTION_URL).split("://", 1)[1]
     dns = dev.shell(f"ping -c 1 -W 2 {host}") or ""
     if not re.search(r"PING\s+\S+\s+\(", dns):
         raise UiError(f"手机无法解析云服务域名 {host}，请检查手机网络或 DNS。")

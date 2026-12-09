@@ -144,10 +144,13 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
                                  dep_city=dep_city, arr_city=arr_city) as plan:
         number, depart, arrive, row = (plan["query"]["flightNo"], plan["depart"],
                                        plan["arrive"], plan["row"])
-        trigger = arrive + dt.timedelta(minutes=ARRIVE_OFFSET_MIN)
+        simulated = plan["business_simulation"]
+        trigger = arrive + dt.timedelta(minutes=ARRIVE_OFFSET_MIN if simulated else 1)
         if trigger.date() != device_date(dev):
             raise UiError("到达后窗口跨日，停止触发，不调整手机日期")
-        write_at = depart - dt.timedelta(hours=LEAD_HOURS, minutes=1)
+        # 正式接口已经是抵达态。入库时就进入真实抵达窗口，让原生状态机在
+        # 到达节点处理这条 PUSH，避免在起飞前接收抵达态后跨过整个行程。
+        write_at = depart - dt.timedelta(hours=LEAD_HOURS, minutes=1) if simulated else trigger
         r.step(f"在 {write_at:%H:%M} 写入航班短信（保留行程和频控）")
         set_system_datetime(dev, r, write_at.date(), write_at.hour, write_at.minute)
         dev.shell("logcat -c")
@@ -156,7 +159,7 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
             row.get("FlightHTerminal") or "", row.get("FlightArrAirport") or row.get("FlightArr", ""),
             row.get("FlightTerminal") or "", depart)
         insert_sms(dev, r, sender=scenario_flight.DEFAULT_SENDER, body=text, writer=sms_writer)
-        if plan["business_simulation"]:
+        if simulated:
             r.step("等待手机感知到航班并采纳计划态 PUSH")
             # 窗口给足 75 秒起：固件收到短信后先自己 queryOnce 一次，偶尔会先拿到一版
             # QUERY 数据并判 Stale(source=QUERY) 拒收，隔十几秒重查才接纳 PUSH。
@@ -187,7 +190,7 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
             flight_api.post("/internal/test-data/flight", arrived)
             if flight_api._business(flight_api.post("/api/flight/detail", plan["query"])) != flight_api._business(arrived):
                 raise UiError("已到达业务数据回读不一致")
-        set_system_datetime(dev, r, trigger.date(), trigger.hour, trigger.minute)
+            set_system_datetime(dev, r, trigger.date(), trigger.hour, trigger.minute)
         ensure_home_before_confirm(dev, r)
         r.step("等待原生抵达规则生成接驳建议卡")
         deadline = time.monotonic() + max(60, int(wait_sec))
@@ -259,7 +262,7 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         day = device_date(dev)
         if travel_date and dt.date.fromisoformat(travel_date) != day:
             raise UiError("不自动换日，请使用手机当前测试日期")
-        page = transfer_apps.resolve(dev, r, trigger_app, drop_other)
+        page = transfer_apps.ensure_real(dev, r, trigger_app, drop_other)
         manual = _manual(from_city=from_city, from_code=from_code, from_terminal=from_terminal,
                          to_city=to_city, to_code=to_code, to_terminal=to_terminal,
                          checkin_table=checkin_table, depart_hour=depart_hour,

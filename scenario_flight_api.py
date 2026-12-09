@@ -7,10 +7,13 @@ import json
 import os
 import re
 import threading
+import time
+import urllib.error
 import urllib.request
 import uuid
 from collections import deque
 from contextlib import contextmanager
+from http.client import RemoteDisconnected
 
 import flight_routes
 from phone_ctl import UiError
@@ -72,7 +75,8 @@ class FlightLookupError(UiError):
 
 
 def post(path, body, *, production=False):
-    if production and path != "/api/flight/detail":
+    querying = path == "/api/flight/detail"
+    if production and not querying:
         raise UiError("正式环境的航班客户端只允许查询业务数据")
     base_url = PRODUCTION_URL if production else TEST_URL
     headers = {"Content-Type": "application/json"}
@@ -81,13 +85,23 @@ def post(path, body, *, production=False):
         headers["Authorization"] = token if token.startswith("Bearer ") else "Bearer " + token
     request = urllib.request.Request(base_url + path, method="POST", headers=headers,
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"))
-    try:
-        with urllib.request.urlopen(request, timeout=25) as response:
-            result = json.load(response)
-    except (OSError, ValueError) as exc:
-        raise UiError(f"航班接口 {path} 请求失败：{exc}") from exc
+    backoff = (0.5, 1.0, 0) if querying else (0,)
+    for delay in backoff:
+        try:
+            with urllib.request.urlopen(request, timeout=12 if querying else 25) as response:
+                result = json.load(response)
+            break
+        except (OSError, ValueError) as exc:
+            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            transient = (isinstance(cause, (RemoteDisconnected, TimeoutError, ConnectionResetError,
+                                             ConnectionAbortedError))
+                         or isinstance(exc, urllib.error.HTTPError) and exc.code in (502, 503, 504))
+            if not (delay and transient):
+                suffix = "（已重试 2 次）" if querying and transient else ""
+                raise UiError(f"航班接口 {path} 请求失败{suffix}：{exc}") from exc
+            time.sleep(delay)
     if not isinstance(result, dict) or result.get("code") != 0:
-        error = FlightLookupError if path == "/api/flight/detail" else UiError
+        error = FlightLookupError if querying else UiError
         raise error(f"航班接口 {path} 返回失败：{str(result)[:400]}")
     return result
 
@@ -169,6 +183,7 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
     if source == "manual" and not number:
         raise UiError("手动填写必须提供航班号")
     errors = []
+    closed_trips = {row.get("id") for row in (records or ()) if row.get("closed")}
     dep_key = flight_routes.normalize_city(dep_city)
     arr_key = flight_routes.normalize_city(arr_city)
     candidates = ([(number, "", "")] if source == "manual"
@@ -178,6 +193,12 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
     for candidate, start_city, end_city in candidates:
         if runner:
             runner.check()
+        if production and phase == "transfer" and f"{candidate}_{day.isoformat()}" in closed_trips:
+            reason = f"{candidate} 的抵达行程已被手机关闭，重复写短信无法重建"
+            if candidate == number:
+                raise UiError(reason + "。请更换航班或留空自动选班。")
+            errors.append(reason)
+            continue
         query = {"flightNo": candidate, "flightDate": day.isoformat()}
         try:
             if candidate not in looked_up:
@@ -258,12 +279,17 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
             if arrive <= depart:
                 errors.append(candidate + " 实际抵达时间无效")
                 continue
-        start = (arrive - dt.timedelta(minutes=1) if phase == "baggage"
-                 else effective_depart - dt.timedelta(hours=lead_hours, minutes=1))
+        if production and phase == "transfer":
+            start = arrive + dt.timedelta(minutes=1)
+        elif phase == "baggage":
+            start = arrive - dt.timedelta(minutes=1)
+        else:
+            start = effective_depart - dt.timedelta(hours=lead_hours, minutes=1)
         if start.date() != (window_day or day):
             errors.append(candidate + " 提醒窗口不在手机当前日期")
             continue
-        if phase in ("baggage", "transfer") and (arrive + dt.timedelta(minutes=6)).date() != (window_day or day):
+        if (phase in ("baggage", "transfer") and not (production and phase == "transfer")
+                and (arrive + dt.timedelta(minutes=6)).date() != (window_day or day)):
             errors.append(candidate + " 抵达后触发窗口不在手机当前日期")
             continue
         if records is not None and phase in ("checkin", "delay"):
@@ -325,6 +351,10 @@ def prepared_data(dev, r, *, day, number, source, lead_hours, manual, window_day
         raise UiError("另一个航班场景正在运行，请等待结束")
     try:
         production = not uses_test_cloud(dev)
+        if production and phase == "transfer" and records is None:
+            from flight_state import read_trips
+
+            records = read_trips(dev)
         r.step("查询正式环境真实航班" if production else "查询并保存测试环境航班原始数据")
         plan = prepare(day, number, source, lead_hours, manual, window_day, phase, records, delay_minutes,
                        dep_city, arr_city, runner=r, production=production)

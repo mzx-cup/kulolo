@@ -1,18 +1,18 @@
 """航班值机提醒：短信入库 → 原子化感知 → 航班业务规则 → 桌面卡片。
 
-默认 sms：先查询/接收手填行程，保存并准备测试 PUSH/计划态，结束后恢复服务端。
+默认 sms：正式环境查询真实航班；设备已在测试环境时可模拟业务状态并在结束后恢复。
 优先通过本机 sms-mock skill 的 UTF-8 BodyFile 写入；没有 skill 时
 可使用 SmsMock 同源内置写入。选择 skill 后执行失败不会再重复写入。
 保留收件箱、原行程、服务进程和频控；只按明确的同日业务窗口调时，
 失败不清缓存、不换日、不回退卡片直投。旧 auto 参数兼容为 sms。
 
-需要 root 与测试环境；国内出行管线 persist.sys.fans.support 在 root 机上由
+沿用设备当前云环境。国内出行管线 persist.sys.fans.support 在 root 机上由
 trip_environment.ensure_fans_pipeline() 自动 setprop 打开（不要求出厂 FANS 版）。
 默认在起飞前6小时的前一分钟写短信，息屏跨过节点后解锁、检查值机卡。
 24小时前窗口需明确填写起飞日期，使触发窗口仍在手机当前测试日。
 
 mock 仅供明确选择的卡面调试，绕过短信和业务规则，不用于频控验收；
-延误通过测试 PUSH 模拟延误状态及预计时间，不会从 sms 切换到 mock。
+正式环境使用航班已公布的延误，测试环境可模拟延误状态及预计时间。
 """
 from __future__ import annotations
 

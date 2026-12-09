@@ -1,4 +1,4 @@
-"""通过短信感知与当前云环境的检票口更新触发变更卡。"""
+"""通过短信感知与测试云的临时检票口覆盖触发变更卡。"""
 from __future__ import annotations
 
 import copy
@@ -9,22 +9,26 @@ import re
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from typing import NamedTuple
 
 import card_inject
 import card_probe
 from phone_ctl import Device, KEY_HOME, UiError
-from scenario_birthday import Runner, _prepare, set_system_datetime, device_date
+from scenario_birthday import Runner, _prepare, set_system_datetime, device_date, restart_brain
 from scenario_courier import ensure_write_sms
 from sms_mock import insert_sms
 import scenario_train_card as train
 import train_routes
-from trip_environment import PRODUCTION_URL, TEST_URL, ensure_fans_pipeline, require_device_network, uses_test_cloud
+from trip_environment import PRODUCTION_URL, TEST_URL, cloud_environment_type, ensure_fans_pipeline, require_device_network
 
 # 常态卡（主卡）从下发到把展示过的检票口回写进行程，正常车次约 1~2 分钟；
 # 之前这里只等 40 秒，稍慢一点就报「常态卡尚未建立」，把本来能跑的趟次判死。
 MAIN_CARD_WAIT_SEC = 180
 MAIN_CARD_PROBE_SEC = 15
+MAIN_CARD_LEAD_MINUTES = 180
+GATE_SMS_LEAD_MINUTES = 183
+INITIAL_GATE_WAIT_SEC = 90
 
 
 def post(path: str, body: dict, *, production=False) -> dict:
@@ -95,17 +99,16 @@ class GateTrip(NamedTuple):
     gate: str
 
 
-def _gate_trip(number, station, day, new_gate, *, production=False):
+def _gate_trip(number, station, day, new_gate):
     query = {"trainStation": station, "depdate": day.isoformat(), "trainNumber": number, "status": "dep"}
-    response = (post("/api/train/status", query, production=True) if production
-                else post("/api/train/status", query))
+    response = post("/api/train/status", query)
     item, depart = select_train(response, number, day.isoformat())
     delayed, when = trip_delay(item)
     if delayed:
         raise UiError(f"{number} 当前晚点（{when}），无法建立原检票口卡")
     if item.get("trainCancelled") is True or item.get("train_cancelled") is True:
         raise UiError(f"{number} 已取消")
-    if (depart - dt.timedelta(minutes=181)).date() != day:
+    if (depart - dt.timedelta(minutes=GATE_SMS_LEAD_MINUTES)).date() != day:
         raise UiError(f"{number} 发车 {depart:%H:%M}，写短信窗口跨日")
     gate = published_gate(item)
     if not gate:
@@ -115,7 +118,7 @@ def _gate_trip(number, station, day, new_gate, *, production=False):
     return GateTrip(query, response, depart, gate)
 
 
-def _pick_gate_trip(rows, day, r, new_gate="", tried=None, *, production=False):
+def _pick_gate_trip(rows, day, r, new_gate="", tried=None):
     tried = tried if tried is not None else set()
     for row in rows:
         r.check()
@@ -124,22 +127,22 @@ def _pick_gate_trip(rows, day, r, new_gate="", tried=None, *, production=False):
             continue
         tried.add(pair)
         try:
-            return _gate_trip(*pair, day, new_gate, production=production)
+            return _gate_trip(*pair, day, new_gate)
         except UiError as exc:
             r.log(f"跳过 {pair[0]} {pair[1]}，{exc}")
     return None
 
 
-def select_gate_trip(day, r, *, number="", station="", origin="", destination="", new_gate="", production=False):
+def select_gate_trip(day, r, *, number="", station="", origin="", destination="", new_gate=""):
     """Resolve the trip before writing SMS or changing the test service."""
     if not (origin or destination) and (number or station):
         if not (number and station):
             raise UiError("请同时填写车次和出发站，或留空自动选车。")
         r.step(f"查询 {day} {number} {station} 的检票口")
-        return _gate_trip(number, station, day, new_gate, production=production)
+        return _gate_trip(number, station, day, new_gate)
     tried = set()
     for rows in train_routes.candidate_batches(day, r, number=number, origin=origin, destination=destination):
-        trip = _pick_gate_trip(rows, day, r, new_gate, tried, production=production)
+        trip = _pick_gate_trip(rows, day, r, new_gate, tried)
         if trip:
             return trip
     scope = (f"{origin or '任意出发地'} → {destination or '任意目的地'}"
@@ -164,7 +167,7 @@ def pause(r, seconds):
         time.sleep(min(1, max(0, deadline - time.monotonic())))
 
 
-def gate_read(logs: str, number: str) -> tuple[str, str]:
+def gate_read(logs: str, number: str, *, scheduled_depart: str = "") -> tuple[str, str]:
     """从 logcat 里取手机最近一次解析到的 gate / shown_gate（空串=没解析过）。"""
     gate = shown = ""
     for line in (logs or "").splitlines():
@@ -174,9 +177,37 @@ def gate_read(logs: str, number: str) -> tuple[str, str]:
             data = json.loads(line.split("parseTrainStatus: data=", 1)[1].strip())
         except ValueError:
             continue
+        if scheduled_depart and data.get("sch_dep") != scheduled_depart:
+            continue
         gate = str(data.get("gate") or "").strip()
         shown = str(data.get("shown_gate") or "").strip()
     return gate, shown
+
+
+def _gate_value(gate):
+    return gate.removeprefix("检票口").strip(" :：")
+
+
+def _wait_for_initial_gate(dev, r, number, depart, old_gate, prior_gate):
+    """Keep the clock outside the main-card window until the phone has the old gate."""
+    deadline = time.monotonic() + INITIAL_GATE_WAIT_SEC
+    old_gate = _gate_value(old_gate)
+    cached_trip = f"saveTrainData:has cache trainNo={number} "
+    logs = ""
+    gate = ""
+    while time.monotonic() < deadline:
+        r.check()
+        logs = dev.shell("logcat -d | grep 'TAB.TrainChinaUtils' | grep -v adbd | tail -160")
+        gate, _ = gate_read(logs, number)
+        if _gate_value(gate) == old_gate:
+            r.ok(f"手机已拉取 {number} 的原检票口 {old_gate}")
+            return
+        if not gate and cached_trip in logs and _gate_value(prior_gate) == old_gate:
+            r.ok(f"手机复用了 {number} {depart:%H:%M} 的行程，最近一次记录的检票口为 {old_gate}")
+            return
+        pause(r, min(2, max(0, deadline - time.monotonic())))
+    raise UiError(f"{number} 在主卡触发前未确认原检票口 {old_gate}（手机拉取={gate or '无'}）。"
+                  "本次已停止推进主卡时间窗口。\n" + logs[-1500:])
 
 
 def main_card_read(logs: str, number: str) -> tuple[str, str]:
@@ -247,7 +278,7 @@ def _has_trip_event(logs, number, event):
 def _cross_refresh_window(dev, r, number, depart, baseline, deadline):
     logs = ""
     # G796 在 90 分钟节点可以只发接驳卡，实机在 75 分钟节点仍会刷新车次。
-    for minutes, lead in ((90, 10), (90, 25), (75, 10)):
+    for minutes, lead in ((90, 60), (90, 25), (75, 10)):
         if deadline - time.monotonic() < lead + 7:
             break
         refresh_at = depart - dt.timedelta(minutes=minutes)
@@ -268,7 +299,7 @@ def _cross_refresh_window(dev, r, number, depart, baseline, deadline):
                 or _has_trip_event(logs, number, "gateChangeCard=true")):
             r.ok(f"已观察到 {number} 的检票口刷新")
             return logs
-        if minutes == 90 and lead == 10:
+        if minutes == 90 and lead == 60:
             r.log(f"{number} 首次跨过节点未发起查询，再等一次系统分钟广播")
         elif minutes == 90:
             r.log(f"{number} 在 90 分钟节点没有查询，继续等 75 分钟节点")
@@ -328,7 +359,7 @@ def _clear_stale_trip(dev, r, number, gate, depart):
 
 
 def wait_for_main_card(dev, r, number, old_gate, wait_sec):
-    old_gate = old_gate.removeprefix("检票口")
+    old_gate = _gate_value(old_gate)
     started = time.monotonic()
     deadline = started + max(MAIN_CARD_WAIT_SEC, int(wait_sec))
     next_probe = started + MAIN_CARD_PROBE_SEC
@@ -340,7 +371,7 @@ def wait_for_main_card(dev, r, number, old_gate, wait_sec):
         if state == "delay":
             raise UiError(f"{number} 已进入晚点分支（{detail}）。请选一趟正点车验证检票口变更。\n"
                           + logs[-1500:])
-        if state == "ready" and detail.removeprefix("检票口") == old_gate:
+        if state == "ready" and _gate_value(detail) == old_gate:
             r.ok(f"已确认原检票口 {old_gate}（行程展示记录）")
             return
         if time.monotonic() >= next_probe:
@@ -359,35 +390,77 @@ def wait_for_main_card(dev, r, number, old_gate, wait_sec):
     gate, shown = gate_read(logs, number)
     overlap = re.search(rf"checkTrain:skip later fans trip trainNo={re.escape(number)}\b", logs)
     hint = " 手机仍优先显示更早发车的行程，请选一个展示窗口不重叠的车次。" if overlap else ""
-    if shown and shown.removeprefix("检票口") != old_gate:
+    if shown and _gate_value(shown) != old_gate:
         hint += (f" 行程里记着的展示检票口是 {shown}，与这趟车的原检票口不同，"
                  "多半是上一轮残留；重跑会先清掉残留行程与同车次短信。")
     raise UiError(f"{number} 等待 {max(MAIN_CARD_WAIT_SEC, int(wait_sec))} 秒后仍未确认常态卡"
                   f"显示原检票口 {old_gate}（手机拉取={gate or '无'}，展示记录={shown or '无'}）。"
-                  f"{hint} 尚未修改测试服务端。\n" + logs[-1500:])
+                  f"{hint}\n" + logs[-1500:])
 
 
-def _watch_live_gate_change(dev, r, number, depart, old_gate, wait_sec):
-    baseline = set(_change_logcat(dev).splitlines())
-    _cross_refresh_window(dev, r, number, depart, baseline, time.monotonic() + 120)
-    deadline = time.monotonic() + max(60, int(wait_sec))
-    r.step(f"等待正式环境公布 {number} 的新检票口")
-    old_gate = old_gate.removeprefix("检票口").strip()
-    new_gate = ""
-    while time.monotonic() < deadline:
-        r.check()
-        logs = _new_change_logs(dev, baseline)
-        read_gate, _ = gate_read(logs, number)
-        if read_gate and read_gate != old_gate:
-            new_gate = read_gate
-        if new_gate:
-            candidate = card_probe.find_card_fast(dev, (new_gate,), log=r.log)
-            if candidate and is_changed_card(candidate, number, new_gate):
-                return candidate, new_gate
-        time.sleep(1)
-    if new_gate:
-        raise UiError(f"正式环境已发布 {number} 的新检票口 {new_gate}，等待期间未识别到变更卡。")
-    raise UiError(f"{number} 的原检票口是 {old_gate}，观察窗口内未收到正式环境发布的检票口变更。")
+def _open_cloud_options(dev):
+    out = dev.shell(f"am start -W -n {card_inject.DEMO_HOST_ACTIVITY}")
+    if re.search(r"(?m)^\s*(?:Error\b|Exception\b|SecurityException\b)", out or ""):
+        raise UiError(f"原子化模拟器的调试功能打不开：{out.strip()[-400:]}")
+    return dev.wait_nodes(rid="rb_test", timeout=12, settle=0.5)
+
+
+def _select_cloud(dev, nodes, environment):
+    rid = ("rb_prod", "rb_test")[environment]
+    node = dev.find(nodes=nodes, rid=rid)
+    if node.attrs.get("checked") != "true":
+        dev.tap_node(node)
+        nodes = dev.wait_nodes(rid=rid, timeout=8, settle=0.5)
+        if dev.find(nodes=nodes, rid=rid).attrs.get("checked") != "true":
+            raise UiError("原子化模拟器未选中目标云环境")
+    for _ in range(4):
+        if cloud_environment_type(dev) in (environment, None):
+            return
+        time.sleep(0.5)
+    raise UiError("云环境接口仍未返回目标环境")
+
+
+@contextmanager
+def _gate_test_cloud(dev, r):
+    r.step("准备原子化模拟器（缺少时自动下载安装）")
+    card_inject.ensure_demo_host(dev, r)
+    r.ok("原子化模拟器已就绪")
+    r.step("切换到测试环境")
+    original = cloud_environment_type(dev)
+    nodes = _open_cloud_options(dev)
+    if original is None:
+        for environment, rid in enumerate(("rb_prod", "rb_test")):
+            node = dev.find_opt(nodes=nodes, rid=rid)
+            if node and node.attrs.get("checked") == "true":
+                original = environment
+                break
+    if original not in (0, 1):
+        raise UiError("无法确认设备原云环境，无法在检票口变更完成后恢复")
+    try:
+        _select_cloud(dev, nodes, 1)
+        dev.key(KEY_HOME)
+        r.ok("调试功能已确认测试环境")
+        # 云设置已切换时，运行中的火车客户端仍可能复用原环境的网络连接。
+        restart_brain(dev, r, step_title="重启原子感知进程以加载测试云连接")
+        if not dev.shell("pidof com.transsion.atomicbrain").strip():
+            raise UiError("原子感知进程未能启动，停止检票口变更")
+        dev.key(KEY_HOME)
+        yield
+    finally:
+        if original == 0:
+            control = dev.control
+            dev.control = None  # 停止场景后仍需通过模拟器恢复云环境。
+            try:
+                _select_cloud(dev, _open_cloud_options(dev), original)
+                restart_brain(dev)
+                if not dev.shell("pidof com.transsion.atomicbrain").strip():
+                    raise UiError("正式云环境已选中，但原子感知进程未能重新启动")
+                dev.key(KEY_HOME)
+                r.log("已恢复设备原来的正式云环境")
+            except Exception as exc:
+                raise UiError(f"检票口变更流程结束后恢复正式云环境失败：{exc}") from exc
+            finally:
+                dev.control = control
 
 
 def run(dev=None, emit=None, *, train_no="", train_station="",
@@ -405,130 +478,129 @@ def run(dev=None, emit=None, *, train_no="", train_station="",
         raise UiError("出发日期应为 YYYY-MM-DD，留空使用实际当天") from exc
     if date != device_date(dev).isoformat():
         raise UiError("短信频控验证不自动换日，请使用手机当前测试日期")
-    production = not uses_test_cloud(dev)
-    if production and (new_gate or "").strip():
-        raise UiError("正式环境使用车站实际发布的检票口，请将新检票口留空。")
-    ensure_fans_pipeline(dev, r)
-    require_device_network(dev, r)
-    query, response, depart, old_gate = select_gate_trip(
-        day, r, number=(train_no or "").strip().upper(), station=(train_station or "").strip(),
-        origin=(dep_city or "").strip(), destination=(arr_city or "").strip(),
-        new_gate=(new_gate or "").strip(), production=production)
-    number, station = query["trainNumber"], query["trainStation"]
-    gate = (new_gate or "").strip() or ("检票口13A13B" if "13A13B" not in old_gate else "检票口14A14B")
-    target = "等待实际变更" if production else f"目标 {gate}"
-    r.ok(f"选中 {number} {station} {depart:%Y-%m-%d %H:%M} 发车，原检票口 {old_gate}，{target}")
-    ensure_write_sms(dev, r)
     _prepare(dev, r)
+    with _gate_test_cloud(dev, r):
+        ensure_fans_pipeline(dev, r)
+        require_device_network(dev, r, test_cloud=True)
+        # 额度顺延也会查车、调时并触发 TIME_TICK，必须在确认测试环境后执行。
+        from train_quota import prepare_run
+
+        quota_params = prepare_run(
+            dev, "train_gate_change",
+            dict(train_no=train_no, train_station=train_station, travel_date=travel_date,
+                 new_gate=new_gate, dep_city=dep_city, arr_city=arr_city),
+            r.log, r.control,
+        )
+        if quota_params:
+            day = dt.date.fromisoformat(quota_params["travel_date"])
+            r.emit({"t": "log", "no": r._no, "msg": f"手机已切换到 {day}",
+                    "train_rollover_date": day.isoformat(), "requested_travel_date": travel_date})
+            train_no, train_station = quota_params["train_no"], quota_params["train_station"]
+            dep_city, arr_city = quota_params["dep_city"], quota_params["arr_city"]
+        trip = select_gate_trip(
+            day, r, number=(train_no or "").strip().upper(), station=(train_station or "").strip(),
+            origin=(dep_city or "").strip(), destination=(arr_city or "").strip(),
+            new_gate=(new_gate or "").strip())
+        gate = (new_gate or "").strip() or ("检票口13A13B" if "13A13B" not in trip.gate else "检票口14A14B")
+        return _run_gate_change(dev, r, trip, gate, wait_sec)
+
+
+def _run_gate_change(dev, r, trip, gate, wait_sec):
+    query, response, depart, old_gate = trip
+    date = depart.date().isoformat()
+    number, station = query["trainNumber"], query["trainStation"]
+    r.ok(f"选中 {number} {station} {depart:%Y-%m-%d %H:%M} 发车，原检票口 {old_gate}，目标 {gate}")
+    ensure_write_sms(dev, r)
     card_inject.resolve_channel(dev, r)
     r.log("保留火车行程及频控，不清理测试缓存")
-    write_at = depart - dt.timedelta(minutes=181)
+    write_at = depart - dt.timedelta(minutes=GATE_SMS_LEAD_MINUTES)
     if write_at.date() != device_date(dev):
         raise UiError("当前车次触发窗口跨日，已停止，不自动换日")
-    if not production:
-        _clear_stale_trip(dev, r, number, gate, depart)
+    _clear_stale_trip(dev, r, number, gate, depart)
     r.step(f"手机时间设为 {write_at:%Y-%m-%d %H:%M}，写入真实行程短信")
     set_system_datetime(dev, r, write_at.date(), write_at.hour, write_at.minute)
+    prior_gate, _ = gate_read(_change_logcat(dev), number, scheduled_depart=depart.strftime("%Y-%m-%d %H:%M"))
     dev.shell("logcat -c")
     body = (f"【12306】莓兔冻购票成功，{depart.month}月{depart.day}日{number}次06车11C二等座，"
             f"{station}站{depart:%H:%M}开。详情点击】s.12306.cn/s/y/CFshrT")
     insert_sms(dev, r, sender="12306", body=body, when=write_at, restricted=True)
     r.step("等待短信解析并获取原检票口")
     dispatch(dev, r, "TIME_TICK")
-    # 必须确认手机拉到了原检票口，不能只凭短信/车次日志认定基线完成。
-    baseline_logs = ""
-    baseline_deadline = time.monotonic() + 45
-    while time.monotonic() < baseline_deadline:
-        r.check()
-        baseline_logs = dev.shell("logcat -d | grep 'TAB.TrainChinaUtils' | grep -v adbd | tail -160")
-        if gate_read(baseline_logs, number)[0].removeprefix("检票口") == old_gate.removeprefix("检票口"):
-            break
-        if f"saveTrainData:has cache trainNo={number}" in baseline_logs:
-            # 旧短信行程不会再次发起网络请求；首次请求可能恰好断网。
-            # 不删缓存，正常进入 -180 分钟节点，由 checkTrain 自己刷新基线。
-            r.log("检测到已有行程；进入3小时业务节点等待原生刷新，不清行程或频控")
-            break
-        pause(r, 2)
-    else:
-        r.log("初次查询未确认原检票口，进入发车前3小时节点继续等待原生刷新")
-    # 等到 -180 分钟主卡先记录 shown_gate，否则在 -90 分钟异步拉取先返回
-    # 新值时，它会被当成首次检票口，导致只出现普通卡，无法判成“变更”。
-    normal_at = depart - dt.timedelta(minutes=180)
+    _wait_for_initial_gate(dev, r, number, depart, old_gate, prior_gate)
+    # 原生主卡只在首次发布时记录检票口，先等手机取得原检票口再进入窗口。
+    normal_at = depart - dt.timedelta(minutes=MAIN_CARD_LEAD_MINUTES)
     set_system_datetime(dev, r, normal_at.date(), normal_at.hour, normal_at.minute)
     dev.key(KEY_HOME)
     dispatch(dev, r, "TIME_TICK")
     r.step(f"等待原检票口卡（最多 {max(MAIN_CARD_WAIT_SEC, int(wait_sec))} 秒）")
     wait_for_main_card(dev, r, number, old_gate, wait_sec)
-    if production:
-        hit, gate = _watch_live_gate_change(dev, r, number, depart, old_gate, wait_sec)
-    else:
-        changed = copy.deepcopy(response)
-        changed.update(trainNumber=number, status="dep")
-        changed["data"]["cacheHit"] = False
-        for row in changed["data"]["trains"]:
-            if row.get("train", "").upper() == number:
-                row["ticketChecker"] = gate
-        r.step(f"调用测试接口修改检票口：{old_gate} → {gate}（有效期 300 秒）")
-        # 覆盖是按查询缓存键落盘的：带 status=dep 是 ...:dep 键，不带 status 是 ...:ALL 键。
-        # 手机端用哪个键不确定（原生 fetchTrainStatus 的入参不固定），只写一个可能完全看不到，
-        # 所以两个键都写；实测写 99Z99Z 后 150 秒内两键都稳定返回覆盖值。
-        all_query = {k: v for k, v in query.items() if k != "status"}
-        changed_all = copy.deepcopy(changed)
-        changed_all.pop("status", None)
-        post("/internal/test-data/train", changed)
-        post("/internal/test-data/train", changed_all)
-        updated_at = time.monotonic()
-        # 再查询，确认覆盖实际生效，不能仅凭 HTTP 200 就认定改成功。
-        for label, q in (("dep", query), ("ALL", all_query)):
-            verified, _ = select_train(post("/api/train/status", q), number, date)
-            if verified.get("ticketChecker") != gate:
-                raise UiError(f"测试接口已返回，但按 {label} 键查询没有读到新检票口，停止触发")
-        baseline = set(_change_logcat(dev).splitlines())
-        logs = _cross_refresh_window(dev, r, number, depart, baseline, updated_at + 290)
-        r.step("检查智慧建议中的检票口变更卡")
-        new_gate_short = gate.removeprefix("检票口")
-        deadline = min(updated_at + 290, time.monotonic() + max(60, int(wait_sec)))
-        hit = None
-        seen_new = sent = False
-        while time.monotonic() < deadline:
-            r.check()
-            candidate = card_probe.find_card_fast(dev, (new_gate_short,), log=r.log)
-            if candidate and is_changed_card(candidate, number, gate):
-                hit = candidate
-                break
-            # 卡片轮播和日志是两条独立证据：日志能证明手机到底拉没拉到新口、
-            # 原生有没有真的下发变更卡，避免把「手机还在用旧口」报成「卡没识别到」。
-            logs = _new_change_logs(dev, baseline)
-            read_gate, _ = gate_read(logs, number)
-            if read_gate and read_gate == new_gate_short:
-                seen_new = True
-            # republishIfChanged 的日志带 trainNo，可以确认是这趟车的变更卡；
-            # sendGateTrainIntent 里的车次是打码的（G***），只能当旁证。
-            if _has_trip_event(logs, number, "gateChangeCard=true"):
-                seen_new = sent = True
-            time.sleep(1)
-        if hit is None:
-            if sent:
-                raise UiError("手机已确认新检票口并下发检票口变更卡（日志见 gateChangeCard=true / "
-                              "sendGateTrainIntent），但首页「智慧建议」轮播里没识别到这张卡。"
-                              "多半被其它行程卡占用槽位或被频控挡住，不是接口问题。设备日志：\n" + logs[-3000:])
-            if seen_new:
-                raise UiError(f"手机已读到 {number} 的新检票口 {new_gate_short}，"
-                              "在等待窗口内未观察到变更卡下发。设备日志：\n" + logs[-3000:])
-            last_gate, last_shown = gate_read(logs, number)
-            if last_gate or last_shown:
-                raise UiError(f"覆盖生效后手机重新查询了 {number}，返回检票口 {last_gate or '无'}"
-                              f"（已展示 {last_shown or '无'}），测试接口回读为 {new_gate_short}。设备日志：\n"
-                              + logs[-3000:])
-            if trip_dropped(logs, number):
-                raise UiError(f"手机侧这趟 {number} 的行程已被原生窗口清理（outside window / removeTripByKey），"
-                              "它不会再请求车次接口，检票口覆盖自然读不到。请重跑一次让短信重新写入行程，"
-                              "或换一趟在当前测试日内的车次。设备日志：\n" + logs[-3000:])
-            if _has_trip_event(logs, number, "refreshTrainStatus:"):
-                message = f"手机已请求刷新 {number} 的检票口，等待期间未收到该车次的新查询结果。"
-            else:
-                message = f"测试覆盖已生效，但没有观察到手机重新查询 {number} 的检票口。"
-            raise UiError(message + "设备日志：\n" + logs[-3000:])
+    changed = copy.deepcopy(response)
+    changed.update(trainNumber=number, status="dep")
+    changed["data"]["cacheHit"] = False
+    for row in changed["data"]["trains"]:
+        if row.get("train", "").upper() == number:
+            row["ticketChecker"] = gate
+    r.step(f"调用测试接口修改检票口：{old_gate} → {gate}（有效期 300 秒）")
+    # 覆盖是按查询缓存键落盘的：带 status=dep 是 ...:dep 键，不带 status 是 ...:ALL 键。
+    # 手机端用哪个键不确定（原生 fetchTrainStatus 的入参不固定），只写一个可能完全看不到，
+    # 所以两个键都写；实测写 99Z99Z 后 150 秒内两键都稳定返回覆盖值。
+    all_query = {k: v for k, v in query.items() if k != "status"}
+    changed_all = copy.deepcopy(changed)
+    changed_all.pop("status", None)
+    updated_at = time.monotonic()
+    post("/internal/test-data/train", changed)
+    post("/internal/test-data/train", changed_all)
+    # 再查询，确认覆盖实际生效，不能仅凭 HTTP 200 就认定改成功。
+    for label, q in (("dep", query), ("ALL", all_query)):
+        verified, _ = select_train(post("/api/train/status", q), number, date)
+        if verified.get("ticketChecker") != gate:
+            raise UiError(f"测试接口已返回，但按 {label} 键查询没有读到新检票口，停止触发")
+    baseline = set(_change_logcat(dev).splitlines())
+    logs = _cross_refresh_window(dev, r, number, depart, baseline, updated_at + 290)
+    r.step("检查智慧建议中的检票口变更卡")
+    new_gate_short = gate.removeprefix("检票口")
+    deadline = min(updated_at + 290, time.monotonic() + max(60, int(wait_sec)))
+    hit = None
+    seen_new = sent = False
+    while time.monotonic() < deadline:
+        r.check()
+        candidate = card_probe.find_card_fast(dev, (new_gate_short,), log=r.log)
+        if candidate and is_changed_card(candidate, number, gate):
+            hit = candidate
+            break
+        # 卡片轮播和日志是两条独立证据：日志能证明手机到底拉没拉到新口、
+        # 原生有没有真的下发变更卡，避免把「手机还在用旧口」报成「卡没识别到」。
+        logs = _new_change_logs(dev, baseline)
+        read_gate, _ = gate_read(logs, number)
+        if read_gate and read_gate == new_gate_short:
+            seen_new = True
+        # republishIfChanged 的日志带 trainNo，可以确认是这趟车的变更卡；
+        # sendGateTrainIntent 里的车次是打码的（G***），只能当旁证。
+        if _has_trip_event(logs, number, "gateChangeCard=true"):
+            seen_new = sent = True
+        time.sleep(1)
+    if hit is None:
+        if sent:
+            raise UiError("手机已确认新检票口并下发检票口变更卡（日志见 gateChangeCard=true / "
+                          "sendGateTrainIntent），但首页「智慧建议」轮播里没识别到这张卡。"
+                          "多半被其它行程卡占用槽位或被频控挡住，不是接口问题。设备日志：\n" + logs[-3000:])
+        if seen_new:
+            raise UiError(f"手机已读到 {number} 的新检票口 {new_gate_short}，"
+                          "在等待窗口内未观察到变更卡下发。设备日志：\n" + logs[-3000:])
+        last_gate, last_shown = gate_read(logs, number)
+        if last_gate or last_shown:
+            raise UiError(f"覆盖生效后手机重新查询了 {number}，返回检票口 {last_gate or '无'}"
+                          f"（已展示 {last_shown or '无'}），测试接口回读为 {new_gate_short}。设备日志：\n"
+                          + logs[-3000:])
+        if trip_dropped(logs, number):
+            raise UiError(f"手机侧这趟 {number} 的行程已被原生窗口清理（outside window / removeTripByKey），"
+                          "它不会再请求车次接口，检票口覆盖自然读不到。请重跑一次让短信重新写入行程，"
+                          "或换一趟在当前测试日内的车次。设备日志：\n" + logs[-3000:])
+        if _has_trip_event(logs, number, "refreshTrainStatus:"):
+            message = f"手机已请求刷新 {number} 的检票口，等待期间未收到该车次的新查询结果。"
+        else:
+            message = f"测试覆盖已生效，但没有观察到手机重新查询 {number} 的检票口。"
+        raise UiError(message + "设备日志：\n" + logs[-3000:])
     r.pre_hit = hit
     r.shot("火车检票口变更")
     if not r.confirm():
