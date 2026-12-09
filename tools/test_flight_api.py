@@ -1,6 +1,7 @@
 import copy
 import datetime as dt
 import json
+import ssl
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -23,10 +24,10 @@ def original():
 
 
 class FlightApiTest(unittest.TestCase):
-    def test_flight_query_retries_disconnect_and_timeout(self):
+    def test_flight_query_retries_disconnect_and_ssl_eof(self):
         response = BytesIO(b'{"code": 0, "data": {}}')
         with patch.object(api.urllib.request, "urlopen",
-                          side_effect=[RemoteDisconnected("no response"), URLError(TimeoutError()), response]) as open_url, \
+                          side_effect=[RemoteDisconnected("no response"), URLError(ssl.SSLEOFError()), response]) as open_url, \
              patch.object(api.time, "sleep") as sleep:
             self.assertEqual(api.post("/api/flight/detail", {"flightNo": "CA1502"}, production=True)["code"], 0)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.5, 1.0])

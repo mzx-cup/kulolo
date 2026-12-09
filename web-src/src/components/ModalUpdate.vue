@@ -6,7 +6,7 @@ import { updateInfo, checkUpdate, applyUpdate, fmtBytes } from "@/actions/update
 
 /** 检查更新。
  *
- *  安装版：显示当前/最新版本、差集大小（「只需下载 7.2 MB」），一键更新。
+ *  安装版：显示 GitHub 的当前版本、最新版本和安装包大小。
  *  源码直跑：只显示版本号并说明「自动更新只在安装版可用」—— 免得开发时
  *  点了之后后端 409、用户以为坏了。
  */
@@ -56,7 +56,7 @@ export default defineComponent({
           <path d="M4.5 15.5v2.2a2.3 2.3 0 0 0 2.3 2.3h10.4a2.3 2.3 0 0 0 2.3-2.3v-2.2" />
         </svg>
       </span>
-      <span class="eyebrow">update&nbsp;·&nbsp;in&nbsp;place</span>
+      <span class="eyebrow">GitHub Releases</span>
       <h3 id="upd-title">检查更新</h3>
 
       <!-- 版本行 -->
@@ -77,8 +77,7 @@ export default defineComponent({
 
       <!-- 渠道未配置 -->
       <p v-if="updateInfo.check && !updateInfo.check.configured" class="v-detail upd-msg">
-        {{ updateInfo.check.message || "没有连上更新渠道。" }}<br />
-        安装版程序会从共享盘读取更新；连不上时请联系维护者。
+        {{ updateInfo.check.message || "没有连上 GitHub。" }}
       </p>
 
       <!-- 已是最新 -->
@@ -87,16 +86,13 @@ export default defineComponent({
         class="v-detail upd-msg"
       >
         已经是最新版本，不需要更新。
-        <br /><span class="upd-sub">改代码的小版本只替换主程序那 7 MB，不会重下整个安装包。</span>
       </p>
 
       <!-- 有新版本 -->
       <template v-else-if="updateInfo.check?.newer">
         <p class="v-detail upd-msg">
-          发现 <b>v{{ updateInfo.check.latest }}</b>，本次只需下载
-          <b>{{ fmtBytes(updateInfo.check.bytes || 0) }}</b>
-          （{{ updateInfo.check.files || 0 }} 个文件）——
-          <span class="upd-sub">不是整个 260 MB 的安装包。</span>
+          发现 <b>v{{ updateInfo.check.latest }}</b>，Windows 安装包
+          <b>{{ fmtBytes(updateInfo.check.bytes || 0) }}</b>。
         </p>
         <pre v-if="updateInfo.check.notes" class="upd-notes">{{ updateInfo.check.notes }}</pre>
       </template>
@@ -104,7 +100,6 @@ export default defineComponent({
       <!-- 还没查过 -->
       <p v-else-if="!updateInfo.check && !updateInfo.checking && !updateInfo.error" class="v-detail upd-msg">
         点下面的「检查更新」看看有没有新版本。
-        <br /><span class="upd-sub">已装用户日常升级只下变化的几 MB，不用重下安装包。</span>
       </p>
 
       <!-- 源码模式提示 -->
@@ -134,7 +129,7 @@ export default defineComponent({
           :disabled="busy"
           @click="applyUpdate"
         >
-          {{ busy ? "正在更新…" : "立即更新并重启" }}
+          {{ busy ? "正在更新…" : "下载并安装" }}
         </button>
         <button
           v-else

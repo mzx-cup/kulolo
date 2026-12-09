@@ -57,6 +57,7 @@ SETUP_OUT = DIST / "release"           # ISCC 输出目录
 
 ISCC_CANDIDATES = (
     Path(os.environ.get("ISCC", "")) if os.environ.get("ISCC") else None,
+    Path(os.environ["LOCALAPPDATA"]) / "Programs/Inno Setup 6/ISCC.exe" if os.environ.get("LOCALAPPDATA") else None,
     Path(r"D:\Users\admin\AppData\Local\Programs\Inno Setup 6\ISCC.exe"),
     Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
     Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
@@ -176,19 +177,19 @@ def find_iscc() -> Path:
          "或用环境变量 ISCC 指定编译器路径。")
 
 
-def build_setup(version: str) -> Path:
+def build_setup(version: str, source_dir: Path = BUILD_DIR, base: str | None = None) -> Path:
     import app_version
     iscc = find_iscc()
     out = SETUP_OUT
     out.mkdir(parents=True, exist_ok=True)
-    base = f"setup_v{version}"
+    base = base or f"setup_v{version}"
     cmd = [
         str(iscc),
         f"/DAppVersion={version}",
         # Inno 的 VersionInfoVersion 必须纯数字，`1.7.3beta` 直接编译失败；
         # 另外传一份 `1.7.3.0` 专门喂给版本资源。AppVersion（展示用）保持原文。
         f"/DAppVersionNumeric={app_version.numeric_version(version)}",
-        f"/DSourceDir={BUILD_DIR}",
+        f"/DSourceDir={source_dir}",
         f"/DOutputDir={out}",
         f"/DSetupBaseName={base}",
         str(ROOT / "installer" / "phone-remote.iss"),
@@ -200,6 +201,20 @@ def build_setup(version: str) -> Path:
         fail(f"Inno Setup 编译失败（rc={r.returncode}），看上面的 ISCC 输出")
     say(f"安装包：{exe} ({exe.stat().st_size / 1e6:.1f} MB)")
     return exe
+
+
+def write_github_manifest(version: str, setup: Path) -> Path:
+    """GitHub API 限流时，从同一条正式 Release 读取这个附件。"""
+    out = setup.with_name("phone-remote-update.json")
+    data = {
+        "version": version,
+        "sha256": sha256_of(setup),
+        "size": setup.stat().st_size,
+        "notes": changelog_notes(version),
+    }
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    say(f"GitHub 更新清单：{out}")
+    return out
 
 
 # ---------------------------------------------------------------- 渠道

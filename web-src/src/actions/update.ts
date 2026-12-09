@@ -54,8 +54,7 @@ const AUTO_GAP_MS = 6 * 60 * 60 * 1000;
 
 /** 启动时静默查一次（6 小时内只查一次），有新版本就在顶栏按钮上点一个红点。
  *
- *  之所以要节流：渠道在共享盘上，断网/在家办公时 SMB 读清单要等超时（几十秒）。
- *  每次刷新页面都去读一遍会把服务端的请求线程占满。存在 sessionStorage 而不是
+ *  节流可以避免重复查询 GitHub。存在 sessionStorage 而不是
  *  localStorage：新开浏览器算一次新的，够用了。
  */
 export async function autoCheckUpdate(): Promise<void> {
@@ -71,7 +70,7 @@ export async function autoCheckUpdate(): Promise<void> {
     updateInfo.current = v.version;
     updateInfo.frozen = v.frozen;
     updateInfo.installRoot = v.install_root;
-    if (!v.frozen) return;      // 源码直跑没有更新渠道，别去读共享盘
+    if (!v.frozen) return;      // 源码模式不做自动更新检查
     updateInfo.check = await api.updateCheck();
   } catch {
     /* 静默失败：只是一个提示红点，不该打扰用户 */

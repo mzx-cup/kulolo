@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import urllib.error
@@ -93,7 +94,7 @@ def post(path, body, *, production=False):
             break
         except (OSError, ValueError) as exc:
             cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
-            transient = (isinstance(cause, (RemoteDisconnected, TimeoutError, ConnectionResetError,
+            transient = (isinstance(cause, (RemoteDisconnected, TimeoutError, ssl.SSLEOFError, ConnectionResetError,
                                              ConnectionAbortedError))
                          or isinstance(exc, urllib.error.HTTPError) and exc.code in (502, 503, 504))
             if not (delay and transient):

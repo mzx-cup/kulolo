@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+declare const process: { env: Record<string, string | undefined> };
 
 /* 构建产物直接写进 ../web/，main.py 原样当静态目录发出去，
    所以 clone 下来仍然只要「构建一次 + python main.py」就能跑。
@@ -31,9 +32,10 @@ export default defineConfig({
     },
   },
   server: {
+    host: "127.0.0.1",
     port: 5273,
     proxy: {
-      "/api": "http://127.0.0.1:8765",
+      "/api": process.env.PHONE_REMOTE_DEV_API || "http://127.0.0.1:8765",
     },
   },
 });

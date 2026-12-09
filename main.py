@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import io
 import json
 import os
@@ -21,12 +22,14 @@ import threading
 import time
 import traceback
 import webbrowser
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import adbutils
 import app_version
+import github_update
 import updater
 import card_gallery
 import run_history
@@ -75,6 +78,7 @@ from phone_ctl import Device, UiError
 
 HOST = "127.0.0.1"
 PORT = 8765
+FALLBACK_PORT = 18765
 _START_TIME = time.time()
 SCENARIO_MAX_SEC = 40 * 60  # 看门狗：场景最长跑 40 分钟（闹钟卡需等 20 分钟出卡）
 # 前端产物是只读资源：源码直跑时在工作目录，打包后在 exe 的解包目录里。
@@ -4460,9 +4464,7 @@ class Handler(BaseHTTPRequestHandler):
                                "frozen": runtime_paths.is_frozen(),
                                "install_root": str(updater.install_root())})
         if path == "/api/update/check":
-            # 会去读共享盘/HTTP 清单，网络慢时可能几秒；前端点按钮才调，
-            # 不是启动轮询，所以这里同步做就行。
-            return self._json(updater.check())
+            return self._json(github_update.check())
         if path == "/api/update/status":
             return self._json(updater.snapshot())
         if path == "/api/health":
@@ -4935,16 +4937,14 @@ class Handler(BaseHTTPRequestHandler):
 
         有设备正在跑场景时拒绝更新：替换 exe/资源会打断正在跑的卡。
         """
-        if any(s.run["running"] for s in _all_sessions()):
-            return self._json({"error": "有场景正在运行，等它跑完再更新"}, 409)
-        body = self._body()
-        restart = body.get("restart", True)
-        cur = updater.snapshot()
-        if cur.get("state") in ("downloading", "applying", "restarting"):
-            return self._json({"error": "更新已经在进行了"}, 409)
-        threading.Thread(
-            target=updater.apply_update, kwargs={"restart": bool(restart)},
-            name="updater", daemon=True).start()
+        self._body()
+        with _lock:
+            if any(s.run["running"] for s in _all_sessions()):
+                return self._json({"error": "有场景正在运行，等它跑完再更新"}, 409)
+            rejection = github_update.reserve()
+            if rejection:
+                return self._json({"error": rejection}, 409)
+        threading.Thread(target=github_update.apply, name="github-updater", daemon=True).start()
         self._json({"ok": True, "started": True})
 
     def _start(self, scenario_id: str):
@@ -4956,6 +4956,8 @@ class Handler(BaseHTTPRequestHandler):
         serial = _resolve_serial(want)
         sess = _session(serial)
         with _lock:
+            if updater.snapshot()["state"] in github_update.UPDATE_BUSY:
+                return self._json({"error": "正在更新，请更新完成后再运行场景"}, 409)
             if sess.run["running"]:
                 return self._json({"error": "已有任务在运行"}, 409)
             sess.run.update(running=True, result=None, error=None,
@@ -4990,12 +4992,54 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"launched": exe})
 
 
+def _phone_remote_is_listening(host: str, port: int) -> bool:
+    conn = HTTPConnection(host, port, timeout=0.5)
+    try:
+        conn.request("GET", "/api/version")
+        response = conn.getresponse()
+        if response.status != 200:
+            return False
+        info = json.loads(response.read(8192))
+        return (
+            isinstance(info, dict)
+            and isinstance(info.get("version"), str)
+            and info.get("frozen") is runtime_paths.is_frozen()
+            and isinstance(info.get("install_root"), str)
+            and Path(info["install_root"]) == updater.install_root()
+        )
+    except (OSError, ValueError, HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def _open_remote_browser(url: str) -> None:
+    try:
+        if webbrowser.open(url, new=2):
+            return
+    except (OSError, webbrowser.Error):
+        pass
+    print(f"未能自动打开浏览器，请在浏览器中访问 {url}", flush=True)
+
+
+def _open_when_ready(host: str, port: int) -> None:
+    url = f"http://{host}:{port}"
+    for _ in range(25):
+        if _phone_remote_is_listening(host, port):
+            _open_remote_browser(url)
+            return
+        time.sleep(0.1)
+    print(f"未能确认网页已就绪，请在浏览器中访问 {url}", flush=True)
+
+
 def main():
     global _scrcpy
     ap = argparse.ArgumentParser(description="手机遥控台")
-    ap.add_argument("--host", default=HOST)
-    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--host", choices=(HOST,), default=HOST)
+    ap.add_argument("--port", type=int, default=None,
+                    help=f"指定端口（默认 {PORT}，不可用时尝试 {FALLBACK_PORT}）")
     ap.add_argument("--no-open", action="store_true", help="不自动打开浏览器")
+    ap.add_argument("--desktop-child", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--scrcpy", default=None, help="手动指定 scrcpy.exe 路径")
     args = ap.parse_args()
 
@@ -5005,39 +5049,70 @@ def main():
         else:
             print(f"警告：--scrcpy 指定的路径不存在，改为自动查找：{args.scrcpy}")
 
-    url = f"http://{args.host}:{args.port}"
+    if args.port is not None and not 0 <= args.port <= 65535:
+        ap.error("--port 必须在 0 到 65535 之间")
 
     # 更新重启时旧进程还没完全退出，新进程抢端口会直接失败，而旧进程随后
     # 也退出了 —— 结果是「更新完程序就没了」。所以带 PHONE_REMOTE_RESTARTING
     # 启动时先等旧进程放手（最多 20 秒）；正常双击启动不等待。
     wait_s = 20.0 if os.environ.get("PHONE_REMOTE_RESTARTING") else 0.0
-    deadline = time.time() + wait_s
+    deadline = time.monotonic() + wait_s
+    port = PORT if args.port is None else args.port
     while True:
         try:
-            srv = Server((args.host, args.port), Handler)
+            srv = Server((args.host, port), Handler)
             break
-        except OSError:
-            if time.time() < deadline:
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRINUSE, errno.EACCES) and getattr(
+                exc, "winerror", None
+            ) not in (10013, 10048):
+                raise
+            if time.monotonic() < deadline:
                 time.sleep(0.4)
                 continue
-            print(f"端口 {args.port} 已被占用 —— 大概率是另一个遥控台实例正在跑。")
-            print(f"直接打开 {url} 即可（重复实例无需再启动）。")
-            if not args.no_open:
-                webbrowser.open(url)
-            return
+            if port and _phone_remote_is_listening(args.host, port):
+                url = f"http://{args.host}:{port}"
+                print(f"手机遥控台已在运行: {url}")
+                if args.desktop_child:
+                    print(f"PHONE_REMOTE_REUSE {url}", flush=True)
+                elif not args.no_open:
+                    _open_remote_browser(url)
+                return
+            if args.port is None and port == PORT:
+                port = FALLBACK_PORT
+                # 更新前的实例也可能正在释放备用端口。
+                deadline = time.monotonic() + wait_s
+                continue
+            if args.port is None and port == FALLBACK_PORT:
+                port = 0
+                continue
+            raise OSError(f"无法绑定端口 {port}（{exc}），请用 --port 指定其他本地端口。") from exc
+
+    url = f"http://{args.host}:{srv.server_port}"
 
     # 上一次更新可能留下 手机遥控台.exe.old-<pid> 之类的备份；现在新的已经
     # 跑起来了，把它们清掉（占用中的文件删不掉会静默跳过，不影响启动）。
     updater.cleanup_old()
+    github_update.restore_result()
 
-    print(f"手机遥控台 v{app_version.VERSION} 已启动: {url}")
+    print(f"手机遥控台 v{app_version.VERSION} 已启动: {url}", flush=True)
     print(f"scrcpy: {_find_scrcpy() or '未找到（网页上对应按钮会置灰）'}")
     print(f"adb: {_ADB or '未找到（请确认已安装 adb 并在 PATH 里）'}")
     print(f"状态目录: {runtime_paths.state_dir()}")
     print("只监听 127.0.0.1，局域网不可访问。Ctrl+C 退出。")
 
-    if not args.no_open:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    if args.desktop_child:
+        # 桌面宿主独占 stdin 写端。宿主退出时读到 EOF，后台不留孤儿进程。
+        print(f"PHONE_REMOTE_READY {url}", flush=True)
+
+        def stop_on_host_exit():
+            sys.stdin.read()
+            srv.shutdown()
+
+        threading.Thread(target=stop_on_host_exit, name="desktop-lifetime", daemon=True).start()
+    elif not args.no_open:
+        threading.Thread(target=_open_when_ready, args=(args.host, srv.server_port),
+                         name="open-browser", daemon=True).start()
 
     # 缩略图预热：场景中心首屏要几十张小图，冷启动时现缩大约 10ms/张。
     # 丢进后台线程慢慢烧，不挡启动、也不挡第一次请求（谁先到谁先算）。
@@ -5063,7 +5138,7 @@ if __name__ == "__main__":
     # --version / --check-update：给安装器和「命令行查更新」用，不起服务器
     if "--version" in sys.argv or "--check-update" in sys.argv:
         if "--check-update" in sys.argv:
-            print(json.dumps(updater.check(), ensure_ascii=False))
+            print(json.dumps(github_update.check(), ensure_ascii=False))
         else:
             print(app_version.VERSION)
         raise SystemExit(0)

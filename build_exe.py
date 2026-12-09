@@ -114,9 +114,23 @@ def stage_adb() -> None:
             src_dir = Path(which).parent
             have = {p.name.lower(): p for p in src_dir.glob("*")}
             missing = [n for n in ADB_FILES if n.lower() not in have]
-        if missing:
-            fail(f"找不到 adb 文件 {missing}（在 {src_dir}）。"
-                 f"用 ADB_SRC 环境变量指定 adb 所在目录。")
+    if missing:
+        # 再退一步：adbutils 自带一份 adb（它本来就是运行依赖），
+        # 机器上没单独装 platform-tools 时这里一定能拿到。
+        try:
+            import adbutils
+            bundled = Path(adbutils.__file__).parent / "binaries"
+        except ImportError:
+            bundled = None
+        if bundled is not None and bundled.is_dir():
+            candidate = {p.name.lower(): p for p in bundled.glob("*")}
+            if all(n.lower() in candidate for n in ADB_FILES):
+                src_dir = bundled
+                have = candidate
+                missing = []
+    if missing:
+        fail(f"找不到 adb 文件 {missing}（在 {src_dir}）。"
+             f"用 ADB_SRC 环境变量指定 adb 所在目录。")
 
     out = STAGE / "adb"
     out.mkdir(parents=True, exist_ok=True)

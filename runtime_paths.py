@@ -119,9 +119,8 @@ def adb_temp_dir() -> Path | None:
 def find_adb() -> str | None:
     """定位 adb 可执行文件。
 
-    顺序：环境变量 ADBUTILS_ADB_PATH > PATH > 资源目录里的内置副本。
-    找到资源目录里的副本时顺手设好 ADBUTILS_ADB_PATH，这样 adbutils
-    和我们自己 `subprocess.run(["adb", ...])` 的调用都能命中同一份。
+    顺序：环境变量 ADBUTILS_ADB_PATH > PATH > 资源目录 > adbutils 自带的 adb。
+    两条调用链都使用同一份可执行文件，即使源码环境的 PATH 没有 adb。
     """
     env = os.environ.get("ADBUTILS_ADB_PATH")
     if env and Path(env).is_file():
@@ -129,7 +128,7 @@ def find_adb() -> str | None:
 
     found = shutil.which("adb")
     if found:
-        os.environ.setdefault("ADBUTILS_ADB_PATH", found)
+        os.environ["ADBUTILS_ADB_PATH"] = found
         return found
 
     # macOS 上的 adb 基本都来自 Homebrew，而 Homebrew 的 bin 不一定在 PATH 里：
@@ -140,7 +139,7 @@ def find_adb() -> str | None:
     if os.name != "nt":
         for cand in ("/opt/homebrew/bin/adb", "/usr/local/bin/adb"):
             if Path(cand).is_file():
-                os.environ.setdefault("ADBUTILS_ADB_PATH", cand)
+                os.environ["ADBUTILS_ADB_PATH"] = cand
                 return cand
 
     exe = "adb.exe" if os.name == "nt" else "adb"
@@ -148,7 +147,16 @@ def find_adb() -> str | None:
         if cand.is_file():
             os.environ["ADBUTILS_ADB_PATH"] = str(cand)
             return str(cand)
-    return None
+    import adbutils
+
+    if env:
+        os.environ.pop("ADBUTILS_ADB_PATH", None)
+    try:
+        found = adbutils.adb_path()
+    except (adbutils.AdbError, OSError):
+        return None
+    os.environ["ADBUTILS_ADB_PATH"] = found
+    return found
 
 
 def bootstrap() -> str | None:

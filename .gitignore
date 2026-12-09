@@ -61,6 +61,10 @@ web-src/dist/
 web-src/.vitetmp/
 web-src/.tmp-build/
 web-src/.build-temp/
+desktop/bin/
+desktop/obj/
+# WebView2 用户数据目录：开发预览的兜底位置就在仓库里，缓存几百 MB，不能进版本库
+.webview2/
 *.tsbuildinfo
 
 # OS/editor noise

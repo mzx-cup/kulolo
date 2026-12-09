@@ -105,7 +105,7 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 ; 默认文案只说了「点浏览」。这里把「新建文件夹」也讲清楚 —— 见下面 [Code] 里
 ; 把「浏览」换成了系统原生的文件夹选择框，它工具栏里带「新建文件夹」。
 SelectDirBrowseLabel=点击“下一步”继续。要换位置或当场建个新目录，点右边的“浏览 / 新建...”。
-WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n装好后，在电脑网页上点按钮就能自动操控插着的安卓手机；以后有新版本，程序里点「检查更新」只下变化的那几 MB，不用重装。%n%n建议继续前先关掉其他正在运行的程序。
+WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n装好后，双击手机遥控台打开桌面窗口。以后可以在窗口内检查 GitHub 上的新版本并安装更新。%n%n建议继续前先关掉其他正在运行的程序。
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
