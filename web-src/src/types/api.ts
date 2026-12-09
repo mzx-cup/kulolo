@@ -399,3 +399,45 @@ export interface ScenariosResponse {
 
 /** POST /api/scenario/<id> 的请求体：参数 + 重试附加项 */
 export type RunRequestBody = Record<string, string | number>;
+
+/** ── 版本与更新 ────────────────────────────────────────────────
+ *  对应 main.py 的 /api/version、/api/update/check、/api/update/status。
+ *  安装版（onedir + Inno Setup）才有意义；源码直跑也能查，但 apply 会拒绝。 */
+
+export interface VersionResponse {
+  version: string;
+  /** 是否跑在打包后的 exe 里（源码直跑为 false） */
+  frozen: boolean;
+  install_root: string;
+}
+
+export interface UpdateCheckResponse {
+  ok: boolean;
+  configured: boolean;
+  current: string;
+  /** configured=false 时的说明（渠道连不上） */
+  message?: string;
+  /** 渠道上最新版本 */
+  latest?: string;
+  /** latest 是否比 current 新 */
+  newer?: boolean;
+  notes?: string;
+  published?: string;
+  /** 需要下载的文件数 / 字节数（差集，不是整包） */
+  files?: number;
+  bytes?: number;
+  /** 需要删除的文件数 */
+  removals?: number;
+  channel?: "http" | "file";
+}
+
+/** 更新进度：前端轮询 /api/update/status */
+export interface UpdateStatusResponse {
+  state: "idle" | "checking" | "downloading" | "applying" | "restarting" | "done" | "error";
+  detail: string;
+  done: number;
+  total: number;
+  bytes_done: number;
+  bytes_total: number;
+  target: string;
+}

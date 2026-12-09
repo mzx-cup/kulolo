@@ -538,3 +538,35 @@
   .theme-menu { right: 12px; top: calc(var(--topbar-h) + 10px); }
   .theme-menu-grid { grid-template-columns: 1fr 1fr; }
 }
+
+/* ── 「更新」按钮 ──────────────────────────────────────────────────
+   平时和其它 ghost 按钮一样低调；查到新版本时描边变亮、右上角点一个
+   呼吸的小圆点，不弹窗打扰。 */
+.update-btn { position: relative; }
+.update-btn.has-new {
+  color: var(--jade);
+  border-color: color-mix(in srgb, var(--jade) 44%, transparent);
+  background: color-mix(in srgb, var(--jade) 9%, transparent);
+}
+.update-btn.has-new:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--jade) 15%, transparent);
+  border-color: color-mix(in srgb, var(--jade) 60%, transparent);
+}
+.update-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--jade);
+  box-shadow: 0 0 0 2px var(--panel-2), 0 0 8px var(--jade);
+  animation: updPulse 1.9s var(--ease-out) infinite;
+}
+@keyframes updPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .45; transform: scale(.78); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-dot { animation: none; }
+}

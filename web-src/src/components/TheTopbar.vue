@@ -5,6 +5,7 @@ import { recheckDevice, launchScrcpy, deviceLabel } from "@/actions/device";
 import { toggleTheme, THEMES } from "@/actions/theme";
 import { isMultiSelected } from "@/actions/multi";
 import { openTour } from "@/actions/tour";
+import { openUpdate, updateInfo } from "@/actions/update";
 
 export default defineComponent({
   name: "TheTopbar",
@@ -63,6 +64,8 @@ export default defineComponent({
       launchScrcpy,
       toggleTheme,
       openTour,
+      openUpdate,
+      updateInfo,
       chipTitle,
       isMultiSelected,
       deviceLabel,
@@ -173,6 +176,25 @@ export default defineComponent({
           <path d="M12 17.2h.01" />
         </svg>
         <span class="txt">新手引导</span>
+      </button>
+      <button
+        id="btn-update"
+        class="btn ghost update-btn"
+        type="button"
+        :class="{ 'has-new': updateInfo.check?.newer }"
+        :title="updateInfo.check?.newer
+          ? `发现新版本 v${updateInfo.check.latest}（只需下载 ${((updateInfo.check.bytes || 0) / 1048576).toFixed(1)} MB）`
+          : updateInfo.current ? `当前 v${updateInfo.current}，检查更新` : '检查更新'"
+        aria-label="检查更新"
+        @click="openUpdate"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3.5v9.5" />
+          <path d="M8.4 9.6 12 13.2l3.6-3.6" />
+          <path d="M5 15.5v2.2a2.3 2.3 0 0 0 2.3 2.3h9.4a2.3 2.3 0 0 0 2.3-2.3v-2.2" />
+        </svg>
+        <span class="txt">更新</span>
+        <i v-if="updateInfo.check?.newer" class="update-dot" aria-hidden="true" />
       </button>
       <button
         id="btn-scrcpy"

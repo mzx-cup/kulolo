@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -25,6 +26,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import adbutils
+import app_version
+import updater
 import card_gallery
 import run_history
 import card_probe
@@ -4452,6 +4455,16 @@ class Handler(BaseHTTPRequestHandler):
                 thumb_w = card_thumbs.DEFAULT_WIDTH
         if path == "/api/status":
             return self._status()
+        if path == "/api/version":
+            return self._json({"version": app_version.VERSION,
+                               "frozen": runtime_paths.is_frozen(),
+                               "install_root": str(updater.install_root())})
+        if path == "/api/update/check":
+            # 会去读共享盘/HTTP 清单，网络慢时可能几秒；前端点按钮才调，
+            # 不是启动轮询，所以这里同步做就行。
+            return self._json(updater.check())
+        if path == "/api/update/status":
+            return self._json(updater.snapshot())
         if path == "/api/health":
             # scenario 只在真正跑着的时候才回填：run["scenario"] 跑完不清，
             # 直接把原值返回会让「场景是否收尾」的判断永远为假。
@@ -4781,6 +4794,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._restore_time()
         if path == "/api/device/restore-locale":
             return self._restore_locale()
+        if path == "/api/update/apply":
+            return self._apply_update()
         self._json({"error": "not found"}, 404)
 
     def _ctrl_action(self, action: str):
@@ -4909,6 +4924,29 @@ class Handler(BaseHTTPRequestHandler):
         sess.locale_stash = None
         self._json({"serial": serial, **out})
 
+    def _apply_update(self):
+        """开始更新：立刻返回，真正的下载/替换在后台线程里做。
+
+        为什么不在请求里同步做完
+        ------------------------
+        更新要下载几 MB 再重启进程，同步做的话前端那条 fetch 会一直挂着，
+        而且重启会把连接掐断、前端只看到网络错误、不知道到底成没成。所以
+        这里立刻回 `{"started": true}`，进度由前端轮询 /api/update/status。
+
+        有设备正在跑场景时拒绝更新：替换 exe/资源会打断正在跑的卡。
+        """
+        if any(s.run["running"] for s in _all_sessions()):
+            return self._json({"error": "有场景正在运行，等它跑完再更新"}, 409)
+        body = self._body()
+        restart = body.get("restart", True)
+        cur = updater.snapshot()
+        if cur.get("state") in ("downloading", "applying", "restarting"):
+            return self._json({"error": "更新已经在进行了"}, 409)
+        threading.Thread(
+            target=updater.apply_update, kwargs={"restart": bool(restart)},
+            name="updater", daemon=True).start()
+        self._json({"ok": True, "started": True})
+
     def _start(self, scenario_id: str):
         sce = SCENARIOS_BY_ID.get(scenario_id)
         if sce is None:
@@ -4968,16 +5006,31 @@ def main():
             print(f"警告：--scrcpy 指定的路径不存在，改为自动查找：{args.scrcpy}")
 
     url = f"http://{args.host}:{args.port}"
-    try:
-        srv = Server((args.host, args.port), Handler)
-    except OSError:
-        print(f"端口 {args.port} 已被占用 —— 大概率是另一个遥控台实例正在跑。")
-        print(f"直接打开 {url} 即可（重复实例无需再启动）。")
-        if not args.no_open:
-            webbrowser.open(url)
-        return
 
-    print(f"手机遥控台已启动: {url}")
+    # 更新重启时旧进程还没完全退出，新进程抢端口会直接失败，而旧进程随后
+    # 也退出了 —— 结果是「更新完程序就没了」。所以带 PHONE_REMOTE_RESTARTING
+    # 启动时先等旧进程放手（最多 20 秒）；正常双击启动不等待。
+    wait_s = 20.0 if os.environ.get("PHONE_REMOTE_RESTARTING") else 0.0
+    deadline = time.time() + wait_s
+    while True:
+        try:
+            srv = Server((args.host, args.port), Handler)
+            break
+        except OSError:
+            if time.time() < deadline:
+                time.sleep(0.4)
+                continue
+            print(f"端口 {args.port} 已被占用 —— 大概率是另一个遥控台实例正在跑。")
+            print(f"直接打开 {url} 即可（重复实例无需再启动）。")
+            if not args.no_open:
+                webbrowser.open(url)
+            return
+
+    # 上一次更新可能留下 手机遥控台.exe.old-<pid> 之类的备份；现在新的已经
+    # 跑起来了，把它们清掉（占用中的文件删不掉会静默跳过，不影响启动）。
+    updater.cleanup_old()
+
+    print(f"手机遥控台 v{app_version.VERSION} 已启动: {url}")
     print(f"scrcpy: {_find_scrcpy() or '未找到（网页上对应按钮会置灰）'}")
     print(f"adb: {_ADB or '未找到（请确认已安装 adb 并在 PATH 里）'}")
     print(f"状态目录: {runtime_paths.state_dir()}")
@@ -5007,6 +5060,13 @@ def main():
 
 
 if __name__ == "__main__":
+    # --version / --check-update：给安装器和「命令行查更新」用，不起服务器
+    if "--version" in sys.argv or "--check-update" in sys.argv:
+        if "--check-update" in sys.argv:
+            print(json.dumps(updater.check(), ensure_ascii=False))
+        else:
+            print(app_version.VERSION)
+        raise SystemExit(0)
     try:
         main()
     except Exception:

@@ -10,6 +10,7 @@ import ModalVerify from "@/components/ModalVerify.vue";
 import ModalRetry from "@/components/ModalRetry.vue";
 import ModalStop from "@/components/ModalStop.vue";
 import ModalWidgetSetup from "@/components/ModalWidgetSetup.vue";
+import ModalUpdate from "@/components/ModalUpdate.vue";
 import ShotLightbox from "@/components/ShotLightbox.vue";
 import CardZoom from "@/components/CardZoom.vue";
 import ResultFx from "@/components/ResultFx.vue";
@@ -27,6 +28,7 @@ import { oobeBlockReason } from "@/actions/oobe";
 import { capsOf, multiTargets } from "@/actions/multi";
 import { toast } from "@/actions/toast";
 import { openTour, tourSeen } from "@/actions/tour";
+import { autoCheckUpdate, updateInfo } from "@/actions/update";
 
 export default defineComponent({
   name: "App",
@@ -41,6 +43,7 @@ export default defineComponent({
     ModalRetry,
     ModalStop,
     ModalWidgetSetup,
+    ModalUpdate,
     ShotLightbox,
     CardZoom,
     ResultFx,
@@ -123,6 +126,11 @@ export default defineComponent({
              没有共享状态可查，只能看 DOM 里还有没有 .sel-menu。 */
           if (document.querySelector(".sel-menu")) return;
           state.paramsOpen = false;
+          return;
+        }
+        if (state.updateOpen) {
+          /* 正在替换文件时不让 Esc 关掉 —— 关了就看不到进度和报错了 */
+          if (!updateInfo.applying) state.updateOpen = false;
           return;
         }
         if (state.stopOpen) {
@@ -355,6 +363,11 @@ export default defineComponent({
         if (!document.hidden) void poll();
       }, 600);
 
+      /* 静默查一次更新（6 小时内最多一次）：安装版有新版本时顶栏「更新」
+         按钮点红点，不弹窗、不打断。排在这里而不是首屏之前，是因为它要
+         读共享盘，慢的时候不能拖住场景列表。 */
+      void autoCheckUpdate();
+
       /* 第一次进站自动放一遍引导。等一拍再弹：卡片目录、设备状态这些
          要等首屏数据回来才量得准，太早弹会指到空位。 */
       if (!tourSeen()) {
@@ -436,6 +449,7 @@ export default defineComponent({
   <ModalRetry />
   <ModalStop />
   <ModalWidgetSetup />
+  <ModalUpdate />
   <ShotLightbox />
   <CardZoom />
   <ResultFx />

@@ -3048,16 +3048,82 @@ python main.py
 `--scrcpy <路径>` 手动指定 scrcpy.exe。
 若端口已被占用（说明已有一个实例在跑），会提示并直接打开那个地址。
 
-## 打包成 exe
+## 打包 / 发版 / 升级
+
+### 构建产物
 
 ```
-python build_exe.py
+python build_exe.py            # 目录式：dist/手机遥控台/（推荐）
+python build_exe.py --onefile  # 单文件：dist/手机遥控台.exe（旧方式，~200 MB）
 ```
 
-产物是 `dist/手机遥控台.exe`（单文件，双击即用，目标机不需要装 Python）。
+目录式的 `手机遥控台.exe` 只有 ~8 MB，其余都在 `_internal/`。**这是增量升级的前提**：
+改代码时只有 exe（和 `_internal/web`）变字节，ffmpeg / adb / scrcpy 那些大文件
+一个字节都不动，升级时不用重下。
 
 图标取自 `assets/app.ico`（库洛米，9 个尺寸 16~256）；想换图标就把新图存成
 `assets/icon-source.jpg` 后跑 `python tools/make_icon.py` 重新生成。
+
+### 发版（一条命令）
+
+```
+python release.py
+```
+
+按顺序做四件事：
+
+1. 校验 `app_version.VERSION` 在 `CHANGELOG.md` 里有对应的 `### v<版本>` 小节
+   （没有就拒绝发版，防止忘了写更新日志）；
+2. 如果 `web-src/` 的源码比 `web/` 的产物新，自动跑一次 `npm run build`
+   （改完前端忘了构建，否则会带着旧界面发出去）；
+3. `python build_exe.py` 重新构建 onedir，并写出 `_manifest.json`（每个文件的 sha256）；
+4. 用 Inno Setup 编译 `installer/phone-remote.iss` → `dist/release/setup_v<版本>.exe`；
+5. 推到共享盘渠道 `phone-remote-release/`：
+   ```
+   update.json            最新清单（版本 / 更新日志 / 相对路径 → sha256）
+   blobs/<sha256>         按内容寻址的文件块，只上传本地还没有的
+   setup_v<版本>.exe      这一版的完整安装包
+   setup.exe              最新安装包的稳定链接（首次安装用）
+   history/update-<版本>.json
+   ```
+
+因为 blobs 按 sha256 存，**相邻版本里没变的文件一个字节都不上传**：第一次推
+265 MB，之后每次通常只有 7~10 MB（exe + 前端产物）。
+
+常用开关：
+
+```
+python release.py --skip-build        # 已构建过，只重打安装包/重推清单（也不检查前端）
+python release.py --no-setup          # 只更新增量渠道，不重打安装包
+python release.py --dry-run           # 只打印这次会上传哪些 blob，不写文件
+python release.py --prune             # 清掉没有清单引用的旧 blob（保留最近 5 版）
+python release.py --to D:\tmp\rel     # 推到别的目录（本地测更新用）
+```
+
+渠道默认是共享盘，可用环境变量 `PHONE_REMOTE_UPDATE_URL` 覆盖（http/https
+开头按 HTTP 渠道读，否则当本地/UNC 目录）。
+
+### 首次安装 vs 日常更新
+
+- **第一次装**：双击渠道目录里的 `setup.exe`，按用户目录装到
+  `%LOCALAPPDATA%\Programs\手机遥控台`，不弹 UAC。也可以直接用
+  `setup_v<版本>.exe`（某一版的固定安装包）。
+- **以后升级**：打开程序 → 右上角「更新」→「检查更新」。只下载 sha256 变了的
+  文件（通常几 MB），校验后原地替换并自动重启。**不需要重下 100 MB 安装包。**
+  - 正在被进程占用的 dll/pyd 无法原地替换时，会写一个 `.update-plan.json`，
+    交给一个后台 PowerShell 等主进程退出后完成替换再拉起新版本；
+  - 下次启动时会清理 `.old-*` / `.new-*` 残留。
+
+设备记录、截图、卡片库都在 `%APPDATA%\phone-remote`，升级和卸载都不动它们。
+
+### 已知坑：从 `D:\代码\...` 里直接跑安装包会失败
+
+这台机器上 `D:\代码` 有一条企业安全策略写的显式 ACL
+（`Everyone:(CI)(DENY)(DC)` + 一个未映射 SID 的写权限），安装包从该目录启动时，
+Inno 的 setup loader 自解压阶段报
+`Setup was unable to create the directory "...\Temp\is-XXXX.tmp" / Error 5: 拒绝访问`。
+**安装包本身没问题** —— 从共享盘（UNC）或普通目录（`D:\xxx`）启动都正常。
+要测安装就先把 setup.exe 拷到共享盘或 `D:\` 下的随便一个目录再双击。
 
 ## 依赖
 

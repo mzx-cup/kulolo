@@ -4,6 +4,9 @@ import type {
   RunRequestBody,
   ScenariosResponse,
   StatusResponse,
+  UpdateCheckResponse,
+  UpdateStatusResponse,
+  VersionResponse,
 } from "@/types/api";
 
 /** 所有请求都走这里：统一错误语义，调用方只需要判断返回值。 */
@@ -158,6 +161,21 @@ export const api = {
       serial ? `/api/screenshot?serial=${encodeURIComponent(serial)}` : "/api/screenshot",
       signal ? { signal } : undefined,
     ),
+
+  /** ── 版本 / 更新（安装版） ──────────────────────────────────
+   *  check 会去读共享盘或 HTTP 清单，网络慢时几秒才回，所以不重试、不轮询，
+   *  只在用户点「检查更新」时调一次。status 是自己进程里的内存快照，很快。 */
+
+  version: () => request<VersionResponse>("/api/version", { cache: "no-store" }),
+
+  updateCheck: () => request<UpdateCheckResponse>("/api/update/check", { cache: "no-store" }),
+
+  updateStatus: () => request<UpdateStatusResponse>("/api/update/status", { cache: "no-store" }),
+
+  /** 开始更新：后端立刻返回 started，进度靠 updateStatus 轮询。
+   *  restart 默认 true —— 更新完自动重启到新版本。 */
+  updateApply: (restart = true) =>
+    postJSON<{ ok?: boolean; started?: boolean; error?: string }>("/api/update/apply", { restart }),
 
   /** 卡片库索引：scenario id → 实拍图记录。
    *  图本身是 /api/cards/<id>.png，见 lib/cardArt.ts 的 shotUrl()。 */

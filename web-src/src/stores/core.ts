@@ -118,6 +118,8 @@ export const state = reactive({
   widgetSetupDetail: "",
   retryOpen: false,
   stopOpen: false,
+  /** 「检查更新」浮层（安装版才有内容；源码直跑时只显示版本号） */
+  updateOpen: false,
   lightboxOpen: false,
   pendingConfirm: false,
   pendingAsk: false,

@@ -1,6 +1,22 @@
-"""打包成单文件 exe：`python build_exe.py`。
+"""打包：`python build_exe.py`（默认目录式）或 `python build_exe.py --onefile`。
 
-产物：`dist/手机遥控台.exe`（单文件，双击即用，目标机不需要装 Python）。
+两种产物
+--------------------------------------------------
+**目录式（默认，推荐）**
+    dist/手机遥控台/
+        手机遥控台.exe           ~7 MB   ← 全部 Python 代码 + 依赖
+        _internal/web/           ~45 MB  ← 前端产物 + 卡片图
+        _internal/adb/           ~6 MB
+        _internal/scrcpy/        ~10 MB
+        _internal/imageio_ffmpeg ~105 MB ← 造视频素材用的 ffmpeg
+
+    好处：改代码时只有那 7 MB 的 exe 会变，其它文件字节不变。配合
+    `release.py` + 程序内「检查更新」，日常升级只下几 MB 而不是 200 MB。
+    代价：一个文件夹，首次安装用 `release.py` 打出来的 setup.exe 更省事。
+
+**单文件（`--onefile`，旧方式）**
+    dist/手机遥控台.exe         ~200 MB
+    双击即用、只有一个文件，但每次升级都得整包重下。
 
 打进去的东西
 --------------------------------------------------
@@ -12,9 +28,16 @@
 * `scrcpy/`（可选）—— 本机找到 scrcpy 就一起塞进去，找不到就不塞，
   网页上对应按钮会自动置灰。
 
-不打的：`fixtures.json`、`boomplay_music_state.json` 这类状态文件。
-它们现在全部落在 `%APPDATA%\\phone-remote`（见 runtime_paths.py），
-升级 exe 不会丢设备记录。
+不打的状态文件：`fixtures.json`、`boomplay_music_state.json` 这类都落在
+`%APPDATA%\\phone-remote`（见 runtime_paths.py），升级不会丢设备记录。
+
+裁剪无用依赖
+--------------------------------------------------
+本项目的 Python 环境里装了不少跟运行无关的包（scipy/pandas/matplotlib/
+IPython/jedi 是工具脚本或间接依赖带进来的），PyInstaller 会把它们整个
+打进产物。实测它们占 ~110 MB 且运行时一个都不 import，所以 `EXCLUDES`
+里显式排除。**如果以后某个场景真的用上了其中某个包，打包会正常成功、
+但运行时才 ImportError** —— 所以新增这类依赖时记得到这里去掉对应名字。
 
 图标
 --------------------------------------------------
@@ -23,6 +46,9 @@
 """
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -37,6 +63,21 @@ APP_NAME = "手机遥控台"
 
 ADB_SRC_DEFAULT = r"C:\Program Files\ADB"
 ADB_FILES = ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")
+
+# 运行时用不到的大包。数字是实测占用（onedir）：
+#   scipy 48 + scipy.libs 20 + pandas 13 + matplotlib 15 + jedi 13 + IPython ~8
+# 全部来自工具脚本 / 间接依赖，主程序从不 import。
+# `--exclude-module` 只是告诉 PyInstaller「别分析这些」，源码里真有 import
+# 时会照样打进去，所以排除是安全的 —— 唯一风险是「只在异常分支里 import」，
+# 那种情况本仓库没有（make_card_art 的 scipy 是 try/except ImportError 降级）。
+EXCLUDES = (
+    "scipy", "pandas", "matplotlib", "IPython", "jedi", "traitlets",
+    "ipykernel", "ipywidgets", "notebook", "jupyter_client", "jupyter_core",
+    "PyQt5", "PyQt6", "PySide2", "PySide6", "wx",
+    "pytest", "_pytest", "unittest2", "nose",
+)
+
+HIDDEN_IMPORTS = ("adbutils", "PIL.Image", "retry", "deprecation")
 
 
 def say(msg: str) -> None:
@@ -170,6 +211,20 @@ def check_deps() -> None:
     say(f"依赖 OK：{'、'.join(required.values())} + PyInstaller（{sys.executable}）")
 
 
+def _build_env() -> dict:
+    """给 PyInstaller 一个确定可写的 TMP。
+
+    本机 `%TEMP%` 被 ACL 拒过（见 README 里 PyInstaller/bootstrap 那段的
+    踩坑记录），PyInstaller 在 clean 阶段要删自己的临时目录，写不了就整包
+    失败。固定指到仓库下的 .dsh-tmp（已 gitignore），和手工构建时一致。
+    """
+    tmp = ROOT / ".dsh-tmp" / "exetmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    env["TMP"] = env["TEMP"] = str(tmp)
+    return env
+
+
 def find_icon() -> Path | None:
     for name in ("assets/app.ico", "app.ico"):
         p = ROOT / name
@@ -178,20 +233,27 @@ def find_icon() -> Path | None:
     return None
 
 
-def run_pyinstaller(with_scrcpy: bool) -> Path:
-    BUILD.mkdir(parents=True, exist_ok=True)
-    DIST.mkdir(parents=True, exist_ok=True)
+def run_pyinstaller(with_scrcpy: bool, onefile: bool, dist: Path, work: Path,
+                    spec: Path) -> Path:
+    """跑 PyInstaller，返回 exe 路径。
+
+    onefile=True 时产物是 `dist/手机遥控台.exe`；否则是
+    `dist/手机遥控台/手机遥控台.exe`（资源在旁边的 `_internal/`）。
+    """
+    dist.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
+    spec.mkdir(parents=True, exist_ok=True)
 
     sep = ";" if os.name == "nt" else ":"
     cmd: list[str] = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm", "--clean",
-        "--onefile",
+        "--onefile" if onefile else "--onedir",
         "--console",
         "--name", APP_NAME,
-        "--distpath", str(DIST),
-        "--workpath", str(BUILD / "work"),
-        "--specpath", str(BUILD),
+        "--distpath", str(dist),
+        "--workpath", str(work),
+        "--specpath", str(spec),
         # web/ 与 adb/ 是只读资源，由 runtime_paths.resource_path() 找
         "--add-data", f"{ROOT / 'web'}{sep}web",
         "--add-data", f"{STAGE / 'adb'}{sep}adb",
@@ -212,23 +274,76 @@ def run_pyinstaller(with_scrcpy: bool) -> Path:
     # 注意 `retry2` 这个包（0.9.5）装下来的**模块名是 `retry`**，不是 retry2
     # —— 写 `--hidden-import retry2` 会报 not found（不致命，但会少打模块，
     # 而 adbutils.shell / screenrecord 里 `from retry import retry` 就要用到它）。
-    for hidden in ("adbutils", "PIL.Image", "retry", "deprecation"):
+    for hidden in HIDDEN_IMPORTS:
         cmd += ["--hidden-import", hidden]
+
+    for mod in EXCLUDES:
+        cmd += ["--exclude-module", mod]
 
     cmd.append(str(ROOT / "main.py"))
     say("开始打包（首次约 1~3 分钟）…")
-    r = subprocess.run(cmd, cwd=ROOT)
+    r = subprocess.run(cmd, cwd=ROOT, env=_build_env())
     if r.returncode != 0:
         fail(f"PyInstaller 返回 {r.returncode}")
 
-    exe = DIST / f"{APP_NAME}.exe"
+    exe = dist / f"{APP_NAME}.exe" if onefile else dist / APP_NAME / f"{APP_NAME}.exe"
     if not exe.is_file():
         fail(f"没有生成 {exe}")
     return exe
 
 
+def sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_manifest(agg: Path) -> Path:
+    """在产物根目录写 `_manifest.json`：版本 + 每个文件的 sha256。
+
+    这个文件是给 `release.py` 用的（生成 update.json 时直接读它，省得再哈希
+    一遍 264 MB）。它自己也进清单 —— 版本号变了它必然变，属于正常差集。
+    """
+    import app_version
+
+    files = {}
+    for p in sorted(agg.rglob("*")):
+        if not p.is_file():
+            continue
+        if p.name == "_manifest.json":
+            continue
+        rel = p.relative_to(agg).as_posix()
+        files[rel] = {"size": p.stat().st_size, "sha256": sha256_file(p)}
+    man = {
+        "app": APP_NAME,
+        "version": app_version.VERSION,
+        "files": files,
+    }
+    out = agg / "_manifest.json"
+    out.write_text(json.dumps(man, ensure_ascii=False, indent=1), encoding="utf-8")
+    total = sum(v["size"] for v in files.values())
+    say(f"清单：{out} （{len(files)} 个文件, {total / 1e6:.1f} MB）")
+    return out
+
+
 def main() -> None:
+    ap = argparse.ArgumentParser(description="打包手机遥控台")
+    ap.add_argument("--onefile", action="store_true",
+                    help="打成单个 200MB 的 exe（旧方式；默认是目录式）")
+    ap.add_argument("--out", default=None,
+                    help="产物所在目录（默认 dist；预览版自己指定一个）")
+    args = ap.parse_args()
+
+    import app_version
+    dist_root = Path(args.out).resolve() if args.out else DIST
+    onefile = args.onefile
+    work = BUILD / ("work_onefile" if onefile else "work_onedir")
+    spec = BUILD / ("spec_onefile" if onefile else "spec_onedir")
+
     say(f"项目根目录：{ROOT}")
+    say(f"版本：v{app_version.VERSION}   形态：{'单文件' if onefile else '目录式'}")
     check_deps()
     check_web()
     if STAGE.exists():
@@ -237,10 +352,19 @@ def main() -> None:
     stage_adb()
     with_scrcpy = stage_scrcpy()
 
-    exe = run_pyinstaller(with_scrcpy)
-    size = exe.stat().st_size
-    say(f"完成：{exe} ({size / 1e6:.1f} MB)")
-    say("双击即可运行；首次启动约 2~5 秒（单文件要解压到临时目录）。")
+    exe = run_pyinstaller(with_scrcpy, onefile, dist_root, work, spec)
+
+    if onefile:
+        size = exe.stat().st_size
+        say(f"完成：{exe} ({size / 1e6:.1f} MB)")
+        say("双击即可运行；首次启动约 2~5 秒（单文件要解压到临时目录）。")
+    else:
+        agg = exe.parent           # dist/手机遥控台/
+        write_manifest(agg)
+        total = sum(p.stat().st_size for p in agg.rglob("*") if p.is_file())
+        say(f"完成：{agg} ({total / 1e6:.1f} MB)")
+        say(f"主程序：{exe.name} ({exe.stat().st_size / 1e6:.1f} MB) —— 改代码只会动它")
+        say("下一步：python release.py  生成安装包 + update.json")
 
 
 if __name__ == "__main__":

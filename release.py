@@ -1,0 +1,393 @@
+"""发版一条龙：校验版本 → 构建 → 打安装包 → 推增量清单。
+
+用法
+--------------------------------------------------
+    python release.py                 # 构建 + 安装包 + 推到共享盘（默认）
+    python release.py --skip-build    # 已 build 过，只重打安装包/重推清单
+    python release.py --no-setup      # 不重打安装包（只更新增量渠道）
+    python release.py --dry-run       # 只算差集，不写任何文件
+    python release.py --to D:\\tmp\\rel # 推到别的目录（本地测更新用）
+
+它做的事，按顺序
+--------------------------------------------------
+1. **校版本**：读 `app_version.VERSION`，到 CHANGELOG 里找 `### v<版本>` 标题；
+   找不到就拒绝发版（防止「改了代码忘了加更新日志」）。
+2. **构建**：`python build_exe.py` → `dist/手机遥控台/`，同时写出
+   `_manifest.json`（每个文件的 sha256）。
+3. **打安装包**：调 Inno Setup 的 ISCC 编译 `installer/phone-remote.iss`
+   → `dist/release/setup_v<版本>.exe`。
+4. **推渠道**（默认共享盘 `phone-remote-release/`）：
+       update.json              ← 新清单（版本 / 更新日志 / 路径→sha256）
+       blobs/<sha256>           ← 只上传本地还没有的 blob（增量！）
+       setup_v<版本>.exe        ← 安装包
+       setup.exe                ← 最新安装包的稳定链接（首次安装用）
+       history/update-<版本>.json
+
+为什么渠道按 sha256 存 blob
+--------------------------------------------------
+每个版本完整打出来是 264 MB，但相邻版本 99% 的文件字节完全一样。按内容
+寻址后，发一次版只往共享盘写真正变了的 7~10 MB；老版本清单引用的 blob
+不动，随时可以回滚。`--prune` 按最近 N 个清单清掉没人引用的 blob。
+
+首次安装 vs 日常更新
+--------------------------------------------------
+* 新同事：装一次的 `setup_v<版本>.exe`（或者 `setup.exe`），264 MB 来自
+  局域网共享盘，几秒钟。
+* 老用户：程序里点「检查更新」，只下变化的几个文件（通常 7 MB 左右），
+  校验后在原目录替换并自动重启。**不需要重下 264 MB。**
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+DIST = ROOT / "dist"
+APP_NAME = "手机遥控台"
+BUILD_DIR = DIST / APP_NAME            # build_exe.py 的 onedir 产物
+MANIFEST = BUILD_DIR / "_manifest.json"
+SETUP_OUT = DIST / "release"           # ISCC 输出目录
+
+ISCC_CANDIDATES = (
+    Path(os.environ.get("ISCC", "")) if os.environ.get("ISCC") else None,
+    Path(r"D:\Users\admin\AppData\Local\Programs\Inno Setup 6\ISCC.exe"),
+    Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
+    Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
+)
+
+# 清单声明「归我管」的路径前缀：只在这里面的多余文件才会被更新时删除，
+# 绝不碰用户自己放进安装目录的东西。
+MANAGED_PREFIXES = ["_internal/"]
+
+HISTORY_KEEP = 5     # 保留最近几个版本的清单（--prune 用）
+
+
+def say(msg: str) -> None:
+    print(f"[release] {msg}", flush=True)
+
+
+def fail(msg: str) -> None:
+    print(f"[release] 失败：{msg}", file=sys.stderr, flush=True)
+    raise SystemExit(1)
+
+
+# ---------------------------------------------------------------- 版本 / 日志
+
+def read_version() -> str:
+    import app_version
+    return app_version.VERSION
+
+
+def changelog_notes(version: str) -> str:
+    """从 CHANGELOG.md 截取 `### v<版本>` 那一节，作为更新说明。
+
+    只取到下一个 `## ` 级标题为止；返回纯文本（保留 `- ` 列表）。
+    找不到返回空串 —— 调用方决定是报错还是 Warning。
+    """
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    pat = re.compile(rf"^###\s+v{re.escape(version)}\b.*$", re.M)
+    m = pat.search(text)
+    if not m:
+        return ""
+    start = m.end()
+    nxt = re.search(r"^##\s+", text[start:], re.M)
+    body = text[start: start + nxt.start()] if nxt else text[start:]
+    lines = [ln.rstrip() for ln in body.strip().splitlines()]
+    return "\n".join(lines).strip()
+
+
+# ---------------------------------------------------------------- 构建
+
+WEB_SRC = ROOT / "web-src"
+WEB_OUT = ROOT / "web"
+
+
+def web_is_stale() -> bool:
+    """`web/` 里的产物比 `web-src/` 的源码旧（或没有产物）就该重编前端。
+
+    build_exe.py 只检查「web/ 存在」，所以漏跑 npm run build 时不会报错，
+    打出来的 exe 里是旧界面 —— 发出去以后才发现，得再发一版。这里把
+    「改完前端忘了构建」变成一个自动动作。
+    """
+    js = list((WEB_OUT / "assets").glob("index-*.js")) if (WEB_OUT / "assets").is_dir() else []
+    if not js:
+        return True
+    newest_out = max(p.stat().st_mtime for p in js)
+    # node_modules 动辄几万个文件，用 os.walk 在目录层就剪掉，别进去枚举。
+    skip = {"node_modules", ".build-temp", "dist"}
+    src_suffixes = (".ts", ".vue", ".scss", ".css", ".html", ".json")
+    newest_src = 0.0
+    for dirpath, dirnames, filenames in os.walk(WEB_SRC):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        for name in filenames:
+            if name.endswith(src_suffixes):
+                try:
+                    newest_src = max(newest_src, os.path.getmtime(os.path.join(dirpath, name)))
+                except OSError:
+                    pass
+    return newest_src > newest_out
+
+
+def build_web() -> None:
+    """跑 `npm run build`。TMP/TEMP 指到 web-src 下的临时目录：
+    项目在 D:\\代码 下，默认 %TEMP% 的可写性在这台机器上不一定可靠。"""
+    npm = shutil.which("npm") or shutil.which("npm.cmd")
+    if not npm:
+        fail("找不到 npm。改了 web-src/ 就必须重新构建前端，请先装 Node.js")
+    say("前端源码有更新，先构建 web/（vue-tsc + vite）…")
+    env = dict(os.environ)
+    tmp = WEB_SRC / ".build-temp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env["TMP"] = env["TEMP"] = str(tmp)
+    r = subprocess.run([npm, "run", "build"], cwd=WEB_SRC, env=env, shell=(os.name == "nt"))
+    if r.returncode != 0:
+        fail("npm run build 失败")
+
+
+def build() -> None:
+    if web_is_stale():
+        build_web()
+    else:
+        say("前端产物是最新的，跳过 npm run build")
+    say("构建 onedir（约 1~3 分钟）…")
+    env = dict(os.environ)
+    tmp = ROOT / ".dsh-tmp" / "exetmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env["TMP"] = env["TEMP"] = str(tmp)
+    r = subprocess.run([sys.executable, str(ROOT / "build_exe.py")], cwd=ROOT, env=env)
+    if r.returncode != 0:
+        fail("build_exe.py 失败")
+    if not MANIFEST.is_file():
+        fail(f"没有生成 {MANIFEST}")
+
+
+def find_iscc() -> Path:
+    for p in ISCC_CANDIDATES:
+        if p and p.is_file():
+            return p
+    fail("找不到 ISCC.exe（Inno Setup 6）。装上 Inno Setup 6，"
+         "或用环境变量 ISCC 指定编译器路径。")
+
+
+def build_setup(version: str) -> Path:
+    import app_version
+    iscc = find_iscc()
+    out = SETUP_OUT
+    out.mkdir(parents=True, exist_ok=True)
+    base = f"setup_v{version}"
+    cmd = [
+        str(iscc),
+        f"/DAppVersion={version}",
+        # Inno 的 VersionInfoVersion 必须纯数字，`1.7.3beta` 直接编译失败；
+        # 另外传一份 `1.7.3.0` 专门喂给版本资源。AppVersion（展示用）保持原文。
+        f"/DAppVersionNumeric={app_version.numeric_version(version)}",
+        f"/DSourceDir={BUILD_DIR}",
+        f"/DOutputDir={out}",
+        f"/DSetupBaseName={base}",
+        str(ROOT / "installer" / "phone-remote.iss"),
+    ]
+    say(f"编译安装包：{iscc.name} → {base}.exe")
+    r = subprocess.run(cmd, cwd=ROOT)
+    exe = out / f"{base}.exe"
+    if r.returncode != 0 or not exe.is_file():
+        fail(f"Inno Setup 编译失败（rc={r.returncode}），看上面的 ISCC 输出")
+    say(f"安装包：{exe} ({exe.stat().st_size / 1e6:.1f} MB)")
+    return exe
+
+
+# ---------------------------------------------------------------- 渠道
+
+def channel_root(override: str | None) -> Path:
+    if override:
+        return Path(override)
+    env = (os.environ.get("PHONE_REMOTE_UPDATE_URL") or "").strip()
+    if env and not env.lower().startswith(("http://", "https://")):
+        return Path(env)
+    import updater
+    return Path(updater.DEFAULT_SHARED_ROOT)
+
+
+def sha256_of(p: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def make_manifest(version: str, notes: str) -> dict:
+    data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    files = data.get("files") or {}
+    if not files:
+        fail("_manifest.json 里没有文件列表")
+    return {
+        "app": APP_NAME,
+        "version": version,
+        "published": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "notes": notes,
+        "files": files,
+        "managed_prefixes": MANAGED_PREFIXES,
+    }
+
+
+def publish(root: Path, manifest: dict, setup: Path | None, dry: bool) -> None:
+    """把清单 + 缺失的 blob + 安装包推到渠道目录。只写增量。"""
+    version = manifest["version"]
+    blob_dir = root / "blobs"
+    hist_dir = root / "history"
+
+    new_blobs: list[tuple[str, Path, int]] = []
+    missing_local = []
+    for rel, meta in manifest["files"].items():
+        sha = meta["sha256"]
+        src = BUILD_DIR / rel
+        if not src.is_file():
+            missing_local.append(rel)
+            continue
+        dst = blob_dir / sha
+        if dst.exists() and dst.stat().st_size == meta["size"]:
+            continue                      # 共享盘上已经有了，跳过
+        new_blobs.append((sha, src, meta["size"]))
+    if missing_local:
+        fail(f"产物里缺少清单声明的文件：{missing_local[:3]}")
+
+    new_bytes = sum(sz for _, _, sz in new_blobs)
+    total_bytes = sum(m["size"] for m in manifest["files"].values())
+    say(f"清单 {len(manifest['files'])} 个文件 / {total_bytes / 1e6:.1f} MB；"
+        f"本次需新增 {len(new_blobs)} 个 blob / {new_bytes / 1e6:.1f} MB")
+    if dry:
+        for sha, src, sz in new_blobs[:20]:
+            say(f"  + {sha[:12]}  {sz / 1e6:7.2f} MB  {src.relative_to(BUILD_DIR)}")
+        if len(new_blobs) > 20:
+            say(f"  … 另外 {len(new_blobs) - 20} 个")
+        say("--dry-run：未写任何文件")
+        return
+
+    root.mkdir(parents=True, exist_ok=True)
+    blob_dir.mkdir(parents=True, exist_ok=True)
+    hist_dir.mkdir(parents=True, exist_ok=True)
+
+    for i, (sha, src, _sz) in enumerate(new_blobs, 1):
+        dst = blob_dir / sha
+        part = blob_dir / (sha + ".part")
+        shutil.copy2(src, part)
+        part.replace(dst)
+        if i % 20 == 0 or i == len(new_blobs):
+            say(f"  blob {i}/{len(new_blobs)}")
+
+    hist = hist_dir / f"update-{version}.json"
+    hist.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    if setup is not None:
+        shutil.copy2(setup, root / setup.name)
+        shutil.copy2(setup, root / "setup.exe")   # 首次安装的稳定链接
+        say(f"安装包已推到渠道：{setup.name} / setup.exe")
+
+    # 清单最后写：中途失败时老清单仍然可用，不会把用户指到还没传完的版本。
+    tmp = root / "update.json.part"
+    tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(root / "update.json")
+    say(f"清单已发布：{root / 'update.json'}（v{version}）")
+
+
+def prune(root: Path, keep: int = HISTORY_KEEP, dry: bool = False) -> None:
+    """按 history 里最近 keep 个清单，删掉没人引用的 blob。"""
+    hist_dir = root / "history"
+    if not hist_dir.is_dir():
+        return
+    manifests = sorted(hist_dir.glob("update-*.json"), key=lambda p: p.stat().st_mtime,
+                       reverse=True)[:keep]
+    alive: set[str] = set()
+    for p in manifests:
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        for meta in (data.get("files") or {}).values():
+            if meta.get("sha256"):
+                alive.add(meta["sha256"])
+    blob_dir = root / "blobs"
+    if not blob_dir.is_dir():
+        return
+    dead = [p for p in blob_dir.iterdir()
+            if p.is_file() and p.name not in alive and not p.name.endswith(".part")]
+    freed = sum(p.stat().st_size for p in dead)
+    say(f"清理：保留 {len(manifests)} 个版本的 {len(alive)} 个 blob，"
+        f"可删 {len(dead)} 个 / {freed / 1e6:.1f} MB")
+    if dry:
+        return
+    for p in dead:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- 入口
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="发版：构建 + 安装包 + 增量清单")
+    ap.add_argument("--skip-build", action="store_true", help="跳过构建，直接用现有 dist")
+    ap.add_argument("--no-setup", action="store_true", help="不重打安装包")
+    ap.add_argument("--no-publish", action="store_true", help="只在本地产出，不推渠道")
+    ap.add_argument("--dry-run", action="store_true", help="只算差集，不写文件")
+    ap.add_argument("--prune", action="store_true", help="清理渠道上没人引用的旧 blob")
+    ap.add_argument("--keep", type=int, default=HISTORY_KEEP, help="--prune 保留几个版本")
+    ap.add_argument("--to", default=None, help="渠道目录（默认共享盘 / PHONE_REMOTE_UPDATE_URL）")
+    args = ap.parse_args()
+
+    version = read_version()
+    say(f"版本：v{version}")
+
+    notes = changelog_notes(version)
+    if not notes:
+        fail(f"CHANGELOG.md 里没有 `### v{version}` 这一节 —— 先补更新日志再发版")
+    say(f"更新日志：{len(notes)} 字（取自 CHANGELOG v{version}）")
+
+    if not args.skip_build:
+        build()
+    elif not MANIFEST.is_file():
+        fail(f"--skip-build 但 {MANIFEST} 不存在，先跑 python build_exe.py")
+
+    man_ver = json.loads(MANIFEST.read_text(encoding="utf-8")).get("version")
+    if man_ver != version:
+        fail(f"产物版本 {man_ver} 与 app_version.VERSION={version} 不一致，重新构建")
+
+    setup: Path | None = None
+    if not args.no_setup:
+        setup = build_setup(version)
+    else:
+        say("跳过安装包")
+
+    if args.no_publish:
+        say("--no-publish：只产出本地文件")
+        return
+
+    root = channel_root(args.to)
+    manifest = make_manifest(version, notes)
+    if not args.dry_run:
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            fail(f"渠道不可写：{root}（{exc}）")
+    publish(root, manifest, setup, args.dry_run)
+    if args.prune:
+        prune(root, args.keep, args.dry_run)
+
+    if not args.dry_run:
+        say("")
+        say("完成。同事的机器上：")
+        say("  · 首次安装：双击渠道目录里的 setup.exe")
+        say("  · 已装用户：打开程序 → 右上角「检查更新」→ 一键更新（只下变化的几 MB）")
+
+
+if __name__ == "__main__":
+    main()
