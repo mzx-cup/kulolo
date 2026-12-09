@@ -3062,6 +3062,83 @@ python main.py
 `--scrcpy <路径>` 手动指定 scrcpy.exe。
 若端口已被占用（说明已有一个实例在跑），会提示并直接打开那个地址。
 
+## Windows 桌面宿主（C# / .NET + WebView2）
+
+从 v1.7.4 起，装好的程序不再拉浏览器，而是开一个自己的窗口。分成了三层：
+
+```
+desktop/（C# 宿主，管窗口和进程）  →  Python 后端（管手机）  →  Vue 前端（管界面）
+```
+
+**C# 宿主只做三件事**，一行手机逻辑都不碰：
+
+1. 双击开窗 → 拉起 Python 后端 → 轮询 `/api/health` 等它就绪 → 加载页面；
+2. 重复双击不再弹「已打开」，而是靠命名互斥量 `Local\PhoneRemoteDesktop`
+   认出已开着的进程（开发预览用 `…Preview` 后缀，两者可同时开），
+   再 Set 命名事件 `<同一个名字>Activate`，把窗口抬到最前；
+3. 关窗时收尾自己拉起来的 Python 和 adb 子进程（只杀自己启动的，不动用户另开的）。
+
+后端除了 index 页面之外还有 `/api/health` 和 `/api/update/*` 两组宿主专用路由。
+安装版和源码版走同一套本地 API，区别只有两处：安装版在窗口内打开、源码版可选浏览器；
+安装版的更新走 GitHub。
+
+### 源码版：一键开发预览
+
+改前端时不用手敲命令，直接双击仓库根目录的 `dev-preview.cmd`：
+
+```
+dev-preview.cmd          # 优先用 pwsh，没有就回退 powershell
+```
+
+它等价于 `powershell -NoProfile -File desktop\run.ps1 -Dev`，会做三件可重复执行的事：
+`npm ci`（首次）、`npx vite --host 127.0.0.1 --strictPort`（起热更新）、`dotnet run`（开窗口）。
+窗口里的页面指向 Vite 的 5273，`/api` 由 Vite 代理到 8765，改前端存盘即刷新。
+
+只想要原生后端 + 不用 Vue 热更新时：
+
+```
+desktop\run.ps1                      # 生产路径：起后端，窗口指 http://127.0.0.1:8765
+desktop\run.ps1 -Dev                 # 开发路径：先起 Vite，窗口指 5273
+```
+
+### 打独立 exe 的分工
+
+| 命令 | 产物 | 说明 |
+|---|---|---|
+| `desktop\build.ps1` | `desktop\bin\Release\net10.0-windows\手机遥控台.exe` | 只编译 C# 宿主，约 330 KB |
+| `python build_exe.py` | `dist\手机遥控台\`（目录式，~264 MB） | 含 Python 后端与 ffmpeg/adb/scrcpy |
+| `python release.py` | `dist\release\phone-remote-setup-v<版本>.exe` | 把上面两者拼成安装包 |
+
+`build_exe.py` 会把 C# 宿主连同 `app.ico` 复制到 onedir 根目录，Python 后端进
+`_internal/`，装完双击根目录那个 333 KB 的 exe 就是桌面窗口。
+
+宿主读图标按「exe 同目录 `app.ico` → 内嵌资源 → 系统默认」三级回退，
+所以任务栏、窗口标题和快捷方式用的都是同一张库洛米图。
+
+### 启动失败怎么查
+
+宿主在启动链路上任何一步失败，都会把原因写进 exe 同目录的
+`last-startup-error.log`，同时窗口里显示可读的中文说明而不是只给一个 HRESULT：
+
+- `0x8000FFFF (E_UNEXPECTED)` 是 WebView2 的兜底错误码，真正原因常常是
+  **用户数据目录不可写**。宿主按四级候选逐个试——
+  `%LOCALAPPDATA%\PhoneRemoteDesktop\WebView2` →
+  同上 `-fallback` 后缀 → `%TEMP%\PhoneRemoteDesktop\WebView2` →
+  程序目录 `.webview2\`——每级都先自己写一个探针文件确认可写，全失败时
+  把**每个候选的异常类型和消息**一起报出来，不再只剩一个 HRESULT；
+- `.webview2/` 是第四个候选的落点（已被 `.gitignore` 排除）。它一出现，
+  说明前三级全不可用，本身就是一条诊断信息——正常用户机器上不该生成。
+
+### 只改 C# 宿主时的验证闭环
+
+```
+dotnet build desktop\PhoneRemote.Desktop.csproj -c Release
+powershell -NoProfile -ExecutionPolicy Bypass -File desktop\build.ps1   # 会顺带拷 app.ico
+```
+
+改完用 `dev-preview.cmd` 开一次窗口确认能加载页面，再跑 `python release.py --skip-build`
+只重打安装包。**不要手改 `dist/` 里的产物**，它们下次构建就被覆盖了。
+
 ## 打包 / 发版 / 升级
 
 ### 构建产物

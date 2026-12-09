@@ -177,6 +177,40 @@ def find_iscc() -> Path:
          "或用环境变量 ISCC 指定编译器路径。")
 
 
+DESKTOP_PS1 = ROOT / "desktop" / "build.ps1"
+
+
+def build_desktop(reuse_backend: bool = False) -> Path:
+    """用 C# 桌面宿主把 onedir 包一层，返回它的 app 目录。
+
+    build_exe.py 单独跑出来的是「Python 后端 onedir」，双击还是开浏览器；
+    安装版要的是「C# 窗口 + 后端」，入口再 build_exe.py 之上叠一层 publish。
+    这里复用 desktop/build.ps1 -StageOnly，避免 PowerShell 和 Python 各维护一份拼装逻辑。
+    """
+    if not DESKTOP_PS1.is_file():
+        fail(f"没有 {DESKTOP_PS1}，桌面宿主源码不见了")
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if not shell:
+        fail("找不到 pwsh / powershell，无法构建 WPF 桌面宿主")
+    say("构建 C# 桌面宿主（publish win-x64，约 1 分钟）…")
+    switches = ["-StageOnly", "-SkipWeb"]
+    if reuse_backend:
+        switches.append("-SkipBackend")
+    r = subprocess.run(
+        [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(DESKTOP_PS1)] + switches,
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    stage = None
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("STAGE="):
+            stage = Path(line[len("STAGE="):].strip())
+    if r.returncode != 0 or stage is None or not stage.is_dir():
+        detail = "\n".join((r.stdout or "").splitlines()[-15:] + (r.stderr or "").splitlines()[-15:])
+        fail(f"desktop/build.ps1 失败（rc={r.returncode}）：\n{detail}")
+    say(f"桌面宿主暂存目录：{stage}")
+    return stage
+
+
 def build_setup(version: str, source_dir: Path = BUILD_DIR, base: str | None = None) -> Path:
     import app_version
     iscc = find_iscc()
@@ -215,6 +249,26 @@ def write_github_manifest(version: str, setup: Path) -> Path:
     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     say(f"GitHub 更新清单：{out}")
     return out
+
+
+def prepare_github_asset(version: str, setup: Path) -> Path:
+    """把安装包改成 github_update.py 认得的名字，并写出配套的清单。
+
+    客户端（github_update.py）按 `phone-remote-setup-<tag>.exe` 硬匹配 asset 名，
+    Inno 的默认产物叫 `setup_v<版本>.exe`，两者对不上就永远「没有可用更新」。
+    改名 + 同目录放 `phone-remote-update.json`（API 限流时的退路）一次做完，
+    传 GitHub Release 时把这两个文件一起拖上去即可。
+    """
+    target = setup.with_name(f"phone-remote-setup-v{version}.exe")
+    if target != setup:
+        if target.exists():
+            target.unlink()
+        setup.replace(target)
+        say(f"安装包改名为 GitHub asset 约定名：{target.name}")
+    write_github_manifest(version, target)
+    say("上传提示：Release tag 用 `v" + version + "`，assets 需同时包含 "
+        f"{target.name} 与 phone-remote-update.json")
+    return target
 
 
 # ---------------------------------------------------------------- 渠道
@@ -352,6 +406,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="发版：构建 + 安装包 + 增量清单")
     ap.add_argument("--skip-build", action="store_true", help="跳过构建，直接用现有 dist")
     ap.add_argument("--no-setup", action="store_true", help="不重打安装包")
+    ap.add_argument("--python-only", action="store_true",
+                    help="安装包里只放 Python 后端（旧的会开浏览器的形态），调试用")
     ap.add_argument("--no-publish", action="store_true", help="只在本地产出，不推渠道")
     ap.add_argument("--dry-run", action="store_true", help="只算差集，不写文件")
     ap.add_argument("--prune", action="store_true", help="清理渠道上没人引用的旧 blob")
@@ -378,7 +434,16 @@ def main() -> None:
 
     setup: Path | None = None
     if not args.no_setup:
-        setup = build_setup(version)
+        if args.python_only:
+            say("--python-only：安装包只含 Python 后端，双击会开浏览器")
+            setup = build_setup(version)
+        else:
+            # 安装版要的是「C# 窗口 + 后端」，不是裸 onedir。
+            # 走到这里 dist\手机遥控台 必然刚建好（上面 build() 或 --skip-build 的 MANIFEST 校验），
+            # 所以后端直接复用，别让 PyInstaller 白跑第二遍。
+            stage = build_desktop(reuse_backend=True)
+            setup = build_setup(version, source_dir=stage)
+            setup = prepare_github_asset(version, setup)
     else:
         say("跳过安装包")
 

@@ -110,6 +110,16 @@ WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n装好后，双
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
 
+[InstallDelete]
+; 1.7.3 及更早是纯 Python onedir：可执行文件和 _internal\ 平铺在 {app} 根目录。
+; 1.7.4 改成 C# 宿主 + backend\ 子目录，整套布局都变了 —— 新版里没有 {app}\_internal，
+; 靠 [Files] 覆盖根本碰不到旧的那一份，不在这里显式删掉，升级完会留下约 250 MB 死文件。
+; 同理根上的 _manifest.json 也是旧布局的产物（新版在 backend\_manifest.json）。
+; 目录不存在时 Inno 会静默跳过，所以这几行对全新安装没有任何影响。
+Type: filesandordirs; Name: "{app}\_internal"
+Type: files; Name: "{app}\_manifest.json"
+Type: filesandordirs; Name: "{app}\.update-stage"
+
 [Files]
 ; 整个 onedir 全量铺进去。安装包本身走本地共享盘/局域网，264 MB 几秒钟；
 ; 日常小版本更新**不用**跑它，走程序里「检查更新」只下变化的几 MB。
@@ -128,6 +138,10 @@ Filename: "{app}\{#AppExe}"; Description: "立即运行 {#AppName}"; Flags: nowa
 [UninstallDelete]
 ; 升级过程留下的临时文件（Inno 只删它自己装进去的）
 Type: filesandordirs; Name: "{app}\.update-stage"
+; adb daemon 的兜底日志目录。路径跟着 PyInstaller 的 _MEIPASS 走：
+; 1.7.4 起后端在 backend\ 子目录里，所以是 backend\_internal\_adb_tmp；
+; 旧布局那份在根 _internal\_adb_tmp，两行都留着（不存在时静默跳过）。
+Type: filesandordirs; Name: "{app}\backend\_internal\_adb_tmp"
 Type: filesandordirs; Name: "{app}\_internal\_adb_tmp"
 Type: files; Name: "{app}\.update-plan.json"
 Type: files; Name: "{app}\.update.log"
