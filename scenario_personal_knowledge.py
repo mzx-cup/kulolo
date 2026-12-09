@@ -51,8 +51,6 @@ INTENT = "transsion.intent.aitips.AITIPS_Knowledge_Authorization"
 ATHENA = "Aitips_AITIPS_Knowledge_Authorization"
 SERVICE_ID = "66071"
 
-DEMO_PKG = "com.example.tpk.client"
-DEMO_MAIN = f"{DEMO_PKG}/.MainActivity"
 PK_ACT = ("com.transsion.atomiccore/"
           "com.transsion.atomiccore.settings.impl.activity."
           "PersonalKnowledgeActivity")
@@ -198,8 +196,9 @@ def _sample_blue(dev: Device, r: Runner, samples: int = 5,
 def _configure_demo(dev: Device, r: Runner) -> None:
     """DemoHost 云端配置：测试环境 + 感知服务Flag + 更新 TCS 配置/云端数据。"""
     r.step("DemoHost 调试功能：测试环境 + 感知服务Flag + 更新云端配置")
-    dev.shell(f"am force-stop {DEMO_PKG}")
-    dev.shell(f"am start -n {DEMO_MAIN}")
+    card_inject.ensure_demo_host(dev, r)
+    dev.shell(f"am force-stop {card_inject.DEMO_HOST_PKG}")
+    dev.shell(f"am start -n {card_inject.DEMO_HOST_MAIN}")
     time.sleep(4.0)
     ns = _dump_retry(dev)
     btn = _by_rid(ns, "client_cloud_demo")

@@ -78,7 +78,7 @@ def _read_clock(dev: Device) -> tuple[dt.date, int, int] | None:
 
 
 def set_datetime(dev: Device, target: dt.date, hour: int, minute: int,
-                 log=None, second: int = 0) -> bool:
+                 log=None, second: int = 0, *, pulse: bool = True) -> bool:
     """直接设置系统日期/时间；成功返回 True。
 
     调用后保持 auto_time=0（与旧流程一致，卡片触发期间时间不会被网络覆盖）。
@@ -96,11 +96,12 @@ def set_datetime(dev: Device, target: dt.date, hour: int, minute: int,
         # 先跳到前一天再跳回目标日：强制产生一次时间/日期变化广播。
         # 同一目标日期重复跑时，OEM 锁屏卡片可能复用上次的通知而不刷新；
         # 这一步只多两个几十毫秒的 shell 调用，可避免显示上一轮的旧卡片。
-        try:
-            dev.shell(f"cmd alarm set-time {epoch - 86400000}")
-            time.sleep(0.12)
-        except Exception:
-            pass
+        if pulse:
+            try:
+                dev.shell(f"cmd alarm set-time {epoch - 86400000}")
+                time.sleep(0.12)
+            except Exception:
+                pass
         out = dev.shell(f"cmd alarm set-time {epoch}")
         if any(x in out for x in ("Exception", "Error", "Permission denial", "SecurityException")):
             if log:

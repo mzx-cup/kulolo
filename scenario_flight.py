@@ -222,14 +222,14 @@ def _sms_failure_hint(logs: str) -> str:
     if "bulk-import skipped dispatch" in logs:
         return "系统将短信当作批量导入并跳过感知事件，尚未进入航班规则；保留收件箱和频控，不回退直投。"
     if "Stale(source=QUERY)" in logs:
-        return ("测试航班接口返回 dataUpdateSource=QUERY；本机固件只采纳 PUSH，"
+        return ("航班接口返回 dataUpdateSource=QUERY；本机固件只采纳 PUSH，"
                 "缺少对应航班号、起飞日期的订阅推送数据。"
-                "请检查测试服务的订阅回调和数据；重复写短信不会解决此条件。")
+                "请检查当前云环境的订阅回调和数据；重复写短信不会解决此条件。")
     if "source=PUSH" in logs:
         return ("已收到 PUSH 航班数据。还需检查起飞前24/6小时窗口、"
                 "首次入库时间、提醒开关、已有点击/关闭状态及渲染过滤；"
                 "本机固件不会补发首次入库晚于起飞前6小时的值机提醒。")
-    return "检查短信提取的航班号/日期、测试航班接口、业务窗口与设备频控。"
+    return "检查短信提取的航班号/日期、当前航班接口、业务窗口与设备频控。"
 
 
 # ── 备路：让 sms-mock 技能发短信 ─────────────────────────────────────
@@ -485,10 +485,9 @@ def run(dev: Device | None = None, emit=None, *,
     if mode == "sms":
         if day_offset:
             raise UiError("短信频控验证禁止自动顺延日期")
-        from trip_environment import ensure_fans_pipeline, ensure_test_environment, require_device_network
+        from trip_environment import ensure_fans_pipeline, require_device_network
         ensure_fans_pipeline(dev, r)
         require_device_network(dev, r)
-        ensure_test_environment(dev, r)
     lead_hours = max(1, min(72, int(lead_hours)))
     off_sec = max(10, min(300, int(off_sec)))
     wait_sec = max(5, min(180, int(wait_sec)))
@@ -512,8 +511,6 @@ def run(dev: Device | None = None, emit=None, *,
           f"{to_city}{to_terminal} / {depart_hour:02d}:{depart_minute:02d}"
           + ("（延误变体）" if delay else ""))
     delay_minutes = max(1, min(360, int(delay_minutes)))
-    if delay:
-        r.log(f"测试接口模拟延误 {delay_minutes} 分钟；短信保留原计划起飞时间，按预计起飞时间跨节点")
 
     mock = None
     real = None
@@ -543,7 +540,10 @@ def run(dev: Device | None = None, emit=None, *,
             flight_no = plan["query"]["flightNo"]
             depart_hour, depart_minute = depart.hour, depart.minute
             result.update(flight_no=flight_no, depart_at=depart.strftime("%Y-%m-%d %H:%M"),
-                          flight_source=flight_source, business_simulation=True)
+                          flight_source=flight_source, business_simulation=plan["business_simulation"])
+            effective_delay = (plan["effective_depart"] - depart) // dt.timedelta(minutes=1)
+            if delay:
+                r.log(f"采用{'测试' if plan['business_simulation'] else '正式'}环境延误 {effective_delay} 分钟")
             real = _run_real(
                 dev, r, lang=lang, target_day=depart.date(),
                 depart_hour=depart_hour, depart_minute=depart_minute,
@@ -553,8 +553,8 @@ def run(dev: Device | None = None, emit=None, *,
                 to_city=row.get("FlightArrAirport") or row.get("FlightArr", ""),
                 to_terminal=row.get("FlightTerminal") or "",
                 sender=sender, body=body, off_sec=off_sec, wait_sec=wait_sec, sms_writer=sms_writer,
-                delay=delay, delay_minutes=delay_minutes)
-        result["server_restored"] = True
+                delay=delay, delay_minutes=effective_delay)
+        result["server_restored"] = plan["server_restored"]
         result.update({k: v for k, v in real.items() if k != "card_texts"})
 
         if real and real.get("card_texts"):

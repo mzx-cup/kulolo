@@ -76,21 +76,16 @@ class TripFrequencyTest(unittest.TestCase):
             restore.assert_not_called()
         self.assertIn("quota retained", session.run["error"])
 
-    def test_environment_check_does_not_restart_or_init_brain(self):
-        dev, runner = Mock(), Mock()
-        dev.shell.return_value = "uid=0(root)"
-        node = Mock()
-        node.attrs = {"checked": "true"}
-        dev.find.return_value = node
-        with patch("scenario_birthday._prepare"), \
-             patch.object(trip_environment.card_inject, "ensure_demo_host"), \
-             patch.object(trip_environment.card_inject, "init_rules") as init, \
-             patch.object(trip_environment.time, "sleep"):
-            trip_environment.ensure_test_environment(dev, runner)
-            init.assert_not_called()
-        commands = "\n".join(str(c.args[0]) for c in dev.shell.call_args_list)
-        for forbidden in ("force-stop", "pm clear", "CLEAR_TRAIN", "INIT"):
-            self.assertNotIn(forbidden, commands)
+    def test_environment_check_only_reads_current_environment(self):
+        dev = Mock()
+        for response, expected in (("cloud_environment_type=0", False), ("cloud_environment_type=1", True),
+                                   ("SecurityException: Permission Denial", False)):
+            dev.reset_mock()
+            dev.shell.return_value = response
+            self.assertEqual(trip_environment.uses_test_cloud(dev), expected)
+            self.assertIn("--method getCloudEnv", dev.shell.call_args.args[0])
+            self.assertEqual(dev.shell.call_count, 1)
+            dev.tap_node.assert_not_called()
 
     def test_skill_failure_is_not_retried_with_builtin(self):
         dev, runner = Mock(), Mock()
@@ -140,10 +135,10 @@ class TripFrequencyTest(unittest.TestCase):
         with self.assertRaisesRegex(UiError, "默认网络"):
             trip_environment.require_device_network(dev, runner)
         self.assertEqual(dev.shell.call_count, 1)
-        dev.shell.side_effect = ["Active default network: 110", "ping: unknown host test-os-atomic.transsion-os.com"]
+        dev.shell.side_effect = ["Active default network: 110", "cloud_environment_type=0", "ping: unknown host os-atomic.transsion-os.com"]
         with self.assertRaisesRegex(UiError, "解析"):
             trip_environment.require_device_network(dev, runner)
-        dev.shell.side_effect = ["Active default network: 110", "PING nlb.example (8.222.247.159) 56(84) bytes\n100% packet loss"]
+        dev.shell.side_effect = ["Active default network: 110", "cloud_environment_type=0", "PING nlb.example (8.222.247.159) 56(84) bytes\n100% packet loss"]
         trip_environment.require_device_network(dev, runner)  # ICMP 被拦不能误报 DNS 失败。
 
     def test_failed_legacy_auto_never_calls_mock(self):
@@ -154,7 +149,6 @@ class TripFrequencyTest(unittest.TestCase):
              patch.object(flight, "fans_prop", return_value="1"), \
              patch.object(flight, "device_date", return_value=dt.date(2026, 11, 26)), \
              patch.object(flight.card_inject, "device_lang", return_value="zh"), \
-             patch.object(trip_environment, "ensure_test_environment"), \
              patch.object(trip_environment, "require_device_network"), \
              patch("flight_state.read_trips", return_value=[]), \
              patch("scenario_flight_api.prepared_data", return_value=nullcontext(dict(

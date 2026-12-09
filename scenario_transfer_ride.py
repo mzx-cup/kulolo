@@ -58,7 +58,7 @@ from phone_ctl import Device, UiError
 from scenario_birthday import (Runner, device_date, ensure_home_before_confirm,
                                 set_system_datetime)
 from sms_mock import insert_sms, require_root
-from trip_environment import ensure_fans_pipeline, ensure_test_environment, require_device_network
+from trip_environment import ensure_fans_pipeline, require_device_network
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Transfer_Ride"
 SERVICE_ID = "40503"
@@ -134,13 +134,13 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
     """短信 -> 计划态 PUSH -> 到达态 PUSH -> 调时等原生接驳卡。
 
     和行李转盘（scenario_baggage_carousel）同一套骨架：短信只负责把行程写进
-    手机，业务状态全部由测试接口准备，不直投、不改手机 FlightStore。
+    手机，正式环境按实际抵达状态运行。
     """
     number = ""
     hit = None
     with flight_api.prepared_data(dev, r, day=device_date(dev), number=flight_no,
                                  source=flight_source, lead_hours=LEAD_HOURS, manual=manual,
-                                 window_day=device_date(dev), phase="checkin",
+                                 window_day=device_date(dev), phase="transfer",
                                  dep_city=dep_city, arr_city=arr_city) as plan:
         number, depart, arrive, row = (plan["query"]["flightNo"], plan["depart"],
                                        plan["arrive"], plan["row"])
@@ -156,36 +156,37 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
             row.get("FlightHTerminal") or "", row.get("FlightArrAirport") or row.get("FlightArr", ""),
             row.get("FlightTerminal") or "", depart)
         insert_sms(dev, r, sender=scenario_flight.DEFAULT_SENDER, body=text, writer=sms_writer)
-        r.step("等待手机感知到航班并采纳计划态 PUSH")
-        # 窗口给足 75 秒起：固件收到短信后先自己 queryOnce 一次，偶尔会先拿到一版
-        # QUERY 数据并判 Stale(source=QUERY) 拒收，隔十几秒重查才接纳 PUSH。
-        # 只等 40 秒时实测会误报「尚未采纳航班 PUSH」（2026-12-01 真机）。
-        deadline = time.monotonic() + PUSH_WATCH_SEC
-        logs = ""
-        refreshed = False
-        while time.monotonic() < deadline:
-            r.check()
-            logs = dev.shell("logcat -d -s TAB.FlightApi:V TAB.FlightService:V")
-            if "source=PUSH" in logs:
-                break
-            # 被判 Stale 说明这一轮读到的不是我们写的 PUSH：把计划态覆盖再写一次刷 TTL。
-            if not refreshed and "Stale(source=QUERY)" in logs:
-                flight_api.post("/internal/test-data/flight", plan["payload"])
-                refreshed = True
-            time.sleep(1)
-        else:
-            raise UiError("短信已写入，手机尚未采纳航班 PUSH；不直投、不清缓存。\n"
-                          + scenario_flight._sms_failure_hint(logs) + "\n" + logs[-1800:])
-        # 必须等手机先把计划态行程记下来，再改服务端状态：先改的话短信里那条
-        # 计划航班已经「到达」，新行程不会被登记，抵达规则也就不触发。
-        arrived = copy.deepcopy(plan["payload"])
-        arrived["data"]["flights"][0].update(
-            FlightState="到达", FlightDeptimeDate=depart.isoformat(" "),
-            FlightArrtimeDate=arrive.isoformat(" "))
-        r.step(f"准备已到达状态，调至 {trigger:%H:%M}")
-        flight_api.post("/internal/test-data/flight", arrived)
-        if flight_api._business(flight_api.post("/api/flight/detail", plan["query"])) != flight_api._business(arrived):
-            raise UiError("已到达业务数据回读不一致")
+        if plan["business_simulation"]:
+            r.step("等待手机感知到航班并采纳计划态 PUSH")
+            # 窗口给足 75 秒起：固件收到短信后先自己 queryOnce 一次，偶尔会先拿到一版
+            # QUERY 数据并判 Stale(source=QUERY) 拒收，隔十几秒重查才接纳 PUSH。
+            # 只等 40 秒时实测会误报「尚未采纳航班 PUSH」（2026-12-01 真机）。
+            deadline = time.monotonic() + PUSH_WATCH_SEC
+            logs = ""
+            refreshed = False
+            while time.monotonic() < deadline:
+                r.check()
+                logs = dev.shell("logcat -d -s TAB.FlightApi:V TAB.FlightService:V")
+                if "source=PUSH" in logs:
+                    break
+                # 被判 Stale 说明这一轮读到的不是我们写的 PUSH：把计划态覆盖再写一次刷 TTL。
+                if not refreshed and "Stale(source=QUERY)" in logs:
+                    flight_api.post("/internal/test-data/flight", plan["payload"])
+                    refreshed = True
+                time.sleep(1)
+            else:
+                raise UiError("短信已写入，手机尚未采纳航班 PUSH；不直投、不清缓存。\n"
+                              + scenario_flight._sms_failure_hint(logs) + "\n" + logs[-1800:])
+            # 必须等手机先把计划态行程记下来，再改服务端状态：先改的话短信里那条
+            # 计划航班已经「到达」，新行程不会被登记，抵达规则也就不触发。
+            arrived = copy.deepcopy(plan["payload"])
+            arrived["data"]["flights"][0].update(
+                FlightState="到达", FlightDeptimeDate=depart.isoformat(" "),
+                FlightArrtimeDate=arrive.isoformat(" "))
+            r.step(f"准备已到达状态，调至 {trigger:%H:%M}")
+            flight_api.post("/internal/test-data/flight", arrived)
+            if flight_api._business(flight_api.post("/api/flight/detail", plan["query"])) != flight_api._business(arrived):
+                raise UiError("已到达业务数据回读不一致")
         set_system_datetime(dev, r, trigger.date(), trigger.hour, trigger.minute)
         ensure_home_before_confirm(dev, r)
         r.step("等待原生抵达规则生成接驳建议卡")
@@ -206,9 +207,9 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
             raise UiError("接驳建议卡入库确认失败")
     return dict(ok=True, mode="real", path="sms", page_used=page, flight_no=number,
                 flight_source=flight_source, depart_at=depart.strftime("%Y-%m-%d %H:%M"),
-                arrive_at=arrive.strftime("%Y-%m-%d %H:%M"), business_simulation=True,
-                server_restored=True, card_text=" / ".join(hit.texts),
-                summary=f"{number} 抵达后由原生规则发出接驳建议卡；服务端原数据已恢复，保留设备频控")
+                arrive_at=arrive.strftime("%Y-%m-%d %H:%M"), business_simulation=plan["business_simulation"],
+                server_restored=plan["server_restored"], card_text=" / ".join(hit.texts),
+                summary=f"{number} 抵达后由原生规则发出接驳建议卡；保留设备频控")
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
@@ -237,7 +238,7 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
     drop_other="0" 时，只装不改动另一个 App。
 
     mode="real"/"sms" 走真实链路：航班号/航线可自动查询也可手填，短信只负责把
-    行程写进手机，计划态与到达态由测试接口准备，结束时恢复服务端原数据。
+    行程写进手机，正式环境使用实际抵达时间。
     mode="mock" 走直投，用来单独看三种页面的样式。
     """
     mode = (mode or "mock").strip().lower()
@@ -258,7 +259,6 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         day = device_date(dev)
         if travel_date and dt.date.fromisoformat(travel_date) != day:
             raise UiError("不自动换日，请使用手机当前测试日期")
-        ensure_test_environment(dev, r)
         page = transfer_apps.resolve(dev, r, trigger_app, drop_other)
         manual = _manual(from_city=from_city, from_code=from_code, from_terminal=from_terminal,
                          to_city=to_city, to_code=to_code, to_terminal=to_terminal,

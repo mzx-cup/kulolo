@@ -52,6 +52,7 @@ from scenario_birthday import (
     ensure_home_before_confirm,
     set_system_datetime,
 )
+from trip_environment import cloud_environment_type
 
 # ---------------------------------------------------------------- 卡片定义 --
 
@@ -85,6 +86,8 @@ QQMUSIC_KEYWORDS = ("已播歌曲", "最近播放", "我喜欢", "喜欢",
 VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Videos for you", "Videos for",
                   "Watch videos", "Recommended videos",
                   "مقاطع فيديو", "فيديوهات موصى بها")
+VIDEO_INTENT = "transsion.intent.aitips.AITIPS_video_Recent"
+VIDEO_TPK_SERVICE = "84845"
 MUSIC_KEYWORDS = ("专属音乐", "为你推荐音乐", "Music for you", "Recommended music",
                   "موسيقى مخصصة", "موسيقى موصى بها")
 AUDIOBOOK_KEYWORDS = ("最近订阅", "暂无已订阅的专辑", "发现专辑",
@@ -217,6 +220,7 @@ CARDS: dict[str, dict] = {
 }
 
 COMMUTE_CARDS = frozenset(("navi", "tencent_navi", "baidu_navi"))
+TEST_CLOUD_CARDS = COMMUTE_CARDS | {"audiobook", "qqmusic"}
 MEDIA_CARDS = frozenset(("qqmusic", "music", "video"))
 RULE_CONTROLLED_CARDS = COMMUTE_CARDS | MEDIA_CARDS | {"audiobook"}
 
@@ -402,7 +406,8 @@ def _dispatch_ok(out: str) -> bool:
     return card_inject.dispatch_ok(out)
 
 
-def _dispatch(dev: Device, data_type: str, payload: dict | None) -> str:
+def _dispatch(dev: Device, data_type: str, payload: dict | None,
+              *, foreground_demo_host: bool = False) -> str:
     """投递一条 mock 事件。
 
     组件和 action 由 ``card_inject.resolve_channel`` 挑（老固件是 brain 的
@@ -412,7 +417,7 @@ def _dispatch(dev: Device, data_type: str, payload: dict | None) -> str:
     ForegroundServiceDidNotStartInTimeException 并弹框抢焦点。
     """
     data = json.dumps(payload or {}, separators=(",", ":"))
-    def send(component: str, action: str) -> str:
+    def send(component: str, action: str, *, foreground: bool = False) -> str:
         if data_type == "AppSuggestEvent":
             for key in COMMUTE_CARDS:
                 if CARDS[key]["app"] in (payload or {}).get("app_list", []):
@@ -431,9 +436,24 @@ def _dispatch(dev: Device, data_type: str, payload: dict | None) -> str:
             f'--es "action_type" "listener" '
             f"--es \"json_data\" '{data}'"
         )
-        return dev.shell(cmd)
+        if not foreground:
+            return dev.shell(cmd)
+
+        # am can report success before RuleMockService.onCreate fails under XOS's
+        # foreground-service restriction. Keep its activity visible through startup.
+        dev.log("把原子化模拟器切到前台，确保系统允许推荐事件服务启动")
+        try:
+            dev.shell(f"am start -W -n {card_inject.DEMO_HOST_MAIN}")
+            dev.wait_focus(card_inject.DEMO_HOST_PKG + "/", timeout=8)
+            out = dev.shell(cmd)
+            time.sleep(1)
+            return out
+        finally:
+            dev.key(KEY_HOME)
 
     component, action = card_inject.resolve_channel(dev)
+    if foreground_demo_host and component == card_inject.DEMO_HOST_SERVICE:
+        return send(component, action, foreground=True)
     out = send(component, action)
     if _dispatch_ok(out):
         return out
@@ -606,7 +626,8 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     if trigger == "headset":
         out = _dispatch(dev, "HEADSET_PLUG", {"state": 1, "type": 1})
     else:
-        out = _dispatch(dev, "AppSuggestEvent", {"app_list": [app]})
+        out = _dispatch(dev, "AppSuggestEvent", {"app_list": [app]},
+                        foreground_demo_host=rule_id == CARDS["video"]["rule_id"])
     time.sleep(settle)
     logs = _read_rule_logs(dev)
     # 只认本规则自己的那几段：brain 重启会把几十条规则一起重评，同窗口里
@@ -701,6 +722,74 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
 
 
 # ------------------------------------------------------------ 前置条件 --
+
+def _intent_config_replies(dev: Device) -> set[str]:
+    command = "logcat -d -v threadtime -s TACS-CloudIntentDefinitionDownloader:I | tail -40"
+    return {line for line in (dev.shell(command) or "").splitlines() if "getIntentDefinition response=" in line}
+
+
+def prepare_test_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_switch=True) -> None:
+    """Switch using DemoHost and confirm the setting before publishing a card event."""
+    r.step("切换并检查测试环境")
+    card_inject.ensure_demo_host(dev, r)
+    width, height = _prepare(dev, r)
+    dev.shell(f"am start -W -n {CLOUD_ACTIVITY}")
+    nodes = dev.wait_nodes(rid="tv_title", timeout=12, settle=0.5)
+    test = dev.find_opt(nodes=nodes, rid="rb_test")
+    if test is None:
+        dev.swipe(width // 2, height * 35 // 100, width // 2, height * 85 // 100)
+        nodes = dev.wait_nodes(rid="rb_test", timeout=8)
+        test = dev.find(nodes=nodes, rid="rb_test")
+    switched = test.attrs.get("checked") != "true"
+    if switched:
+        dev.tap_node(test)
+        nodes = dev.wait_nodes(rid="rb_test", timeout=8, settle=0.5)
+        test = dev.find(nodes=nodes, rid="rb_test")
+    if test.attrs.get("checked") != "true":
+        raise UiError("原子化模拟器未选中测试环境，停止触发卡片。")
+
+    env = cloud_environment_type(dev)
+    if switched and env not in (1, None):
+        for _ in range(3):
+            r.check()
+            time.sleep(0.5)
+            env = cloud_environment_type(dev)
+            if env == 1:
+                break
+    if env is not None and env != 1:
+        raise UiError(f"原子化模拟器已选中测试环境，但云环境接口仍返回 {env}，停止触发卡片。")
+    if env is None:
+        r.log("云环境接口未提供可读状态，已从原子化模拟器核对测试环境选中状态")
+    r.ok("测试环境已确认")
+
+    if refresh or (switched and refresh_on_switch):
+        r.step("请求刷新测试环境的 TCS 配置和云端数据")
+        before = _intent_config_replies(dev)
+        for rid in ("btn_update_tcs_config", "btn_update_tcs_cloud_data"):
+            r.check()
+            node = dev.find_opt(nodes=nodes, rid=rid)
+            if node is None or node.center[1] >= height * 94 // 100:
+                dev.swipe(width // 2, height * 85 // 100, width // 2, height * 35 // 100)
+                nodes = dev.wait_nodes(rid=rid, timeout=8, settle=0.3)
+                node = dev.find(nodes=nodes, rid=rid)
+            if node.center[1] >= height * 94 // 100:
+                raise UiError("更新按钮仍在系统导航栏内，无法刷新测试配置。")
+            dev.tap_node(node)
+            time.sleep(0.4)
+        for _ in range(8):
+            r.check()
+            replies = _intent_config_replies(dev) - before
+            if replies:
+                if any("IntentDefinitionResponse(code=0," in line for line in replies):
+                    r.ok("已收到测试环境意图定义配置的回复")
+                else:
+                    r.log("已收到意图定义回复，本次刷新未报告成功")
+                break
+            time.sleep(1)
+        else:
+            r.log("云端配置刷新已提交，等待期间未读到意图定义回复")
+    dev.key(KEY_HOME)
+
 
 def _country_is_cn(dev: Device) -> bool:
     oobe = dev.shell("getprop persist.tr_oobe.country").strip()
@@ -1124,6 +1213,19 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
 
 # --------------------------------------------------------------- 盯卡 --
 
+def _video_renderer_failure(dev: Device) -> str | None:
+    """Read the video renderer's decision from the current probe's log window."""
+    output = dev.shell("logcat -d -v brief -s TACS-ServiceDispatchManager:I") or ""
+    for line in reversed(output.splitlines()):
+        if f"intentId={VIDEO_INTENT}" not in line:
+            continue
+        if "filter by service not found" in line:
+            return f"规则 10102 已下发视频建议，但原子卡片服务缺少视频模板（服务 {VIDEO_TPK_SERVICE}）。"
+        if "filter by intentDefinition" in line:
+            return "规则 10102 已下发视频建议，但原子卡片服务缺少视频意图定义。"
+    return None
+
+
 def _card_visible(dev: Device, card: str, info: dict, r: Runner):
     if card in COMMUTE_CARDS:
         import datetime as dt
@@ -1158,6 +1260,10 @@ def _watch_card(dev: Device, r: Runner, card: str, info: dict,
     deadline = time.monotonic() + window_sec
     while True:
         r.check()
+        if card == "video":
+            failure = _video_renderer_failure(dev)
+            if failure:
+                raise UiError(failure)
         hit = _card_visible(dev, card, info, r)
         if hit is not None:
             return hit
@@ -1224,6 +1330,9 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+
+    if card in TEST_CLOUD_CARDS:
+        prepare_test_cloud(dev, r)
 
     result = {
         "card": card,

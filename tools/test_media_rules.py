@@ -5,6 +5,7 @@ import json
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,6 +13,38 @@ import scenario_life_card as life
 
 
 class MediaRuleTests(unittest.TestCase):
+    def test_only_requested_cards_require_test_cloud(self):
+        self.assertEqual(life.TEST_CLOUD_CARDS, {"navi", "tencent_navi", "baidu_navi", "audiobook", "qqmusic"})
+
+    def test_switch_and_refresh_test_cloud_before_going_home(self):
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = ""
+        prior = SimpleNamespace(attrs={"checked": "false"})
+        selected = SimpleNamespace(attrs={"checked": "true"})
+        config = SimpleNamespace(center=(250, 1800))
+        cloud = SimpleNamespace(center=(250, 1940))
+        dev.find_opt.side_effect = [prior, config, cloud]
+        dev.find.return_value = selected
+        with patch.object(life.card_inject, "ensure_demo_host"), \
+                patch.object(life, "_prepare", return_value=(1080, 2364)), \
+                patch.object(life, "cloud_environment_type", side_effect=[0, 1]), \
+                patch.object(life, "_intent_config_replies", side_effect=[set(), {"IntentDefinitionResponse(code=0,"}]), \
+                patch.object(life.time, "sleep"):
+            life.prepare_test_cloud(dev, runner)
+        self.assertEqual([call.args[0] for call in dev.tap_node.call_args_list], [prior, config, cloud])
+        dev.key.assert_called_once_with(life.KEY_HOME)
+
+    def test_mismatched_cloud_stops_before_publishing(self):
+        dev, runner = Mock(), Mock()
+        dev.find_opt.return_value = SimpleNamespace(attrs={"checked": "true"})
+        with patch.object(life.card_inject, "ensure_demo_host"), \
+                patch.object(life, "_prepare", return_value=(1080, 2364)), \
+                patch.object(life, "cloud_environment_type", return_value=0):
+            with self.assertRaisesRegex(life.UiError, "停止触发"):
+                life.prepare_test_cloud(dev, runner)
+        dev.tap_node.assert_not_called()
+        dev.key.assert_not_called()
+
     def test_music_video_windows_do_not_move_backwards(self):
         for key in ("music", "video"):
             for source, expected in (("2026-12-05 09:30:00", "2026-12-05 10:00:00"),

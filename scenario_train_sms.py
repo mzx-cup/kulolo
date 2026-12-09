@@ -7,15 +7,24 @@ import train_routes
 import transfer_apps
 from phone_ctl import Device, KEY_HOME, UiError
 from scenario_birthday import Runner, _prepare, set_system_datetime, device_date
-from scenario_train_gate_api import post, select_train, dispatch, pause
+from scenario_train_gate_api import post, select_train, dispatch, pause, trip_delay, published_gate
 from sms_mock import insert_sms, require_root
-from trip_environment import ensure_fans_pipeline, ensure_test_environment, is_fans_rom
+from trip_environment import ensure_fans_pipeline, is_fans_rom, uses_test_cloud
 
 
-def query_trip(number, station, day):
-    response = post("/api/train/status", {"trainStation": station, "depdate": day,
-                                         "trainNumber": number, "status": "dep"})
-    _, depart = select_train(response, number, day)
+def query_trip(number, station, day, *, needs_gate=False, production=False):
+    query = {"trainStation": station, "depdate": day, "trainNumber": number, "status": "dep"}
+    response = (post("/api/train/status", query, production=True) if production
+                else post("/api/train/status", query))
+    item, depart = select_train(response, number, day)
+    if item.get("trainCancelled") is True or item.get("train_cancelled") is True:
+        raise UiError(f"{number} 已取消")
+    if trip_delay(item)[0]:
+        raise UiError(f"{number} 当前晚点，无法按计划时刻验证出卡")
+    if needs_gate and not published_gate(item):
+        raise UiError(f"{number} 尚未公布检票口")
+    if (depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES)).date().isoformat() != day:
+        raise UiError(f"{number} 写短信窗口跨日")
     return depart
 
 
@@ -123,41 +132,58 @@ def watch(dev, r, number, wait_sec, transfer=False):
     raise UiError(f"短信已写入并调时，未在智慧建议中识别到 {number} {'接驳' if transfer else '出行'}卡")
 
 
-def _pick_trip(rows, day, r, after=None, window=None):
-    """从 12306 候选里挑一班测试接口认的、且写短信窗口不跨日的车次。
+def select_sms_trip(day, r, *, kind, number="", station="", other="", origin="", destination="", production=False):
+    window = dt.timedelta(hours=3)
+    day_text = day.isoformat()
+    if not (origin or destination) and (number or station):
+        if not (number and station):
+            raise UiError("请同时填写车次和出发站，或留空自动选车。")
+        depart = query_trip(number, station, day_text, needs_gate=kind == "gate", production=production)
+        if kind != "change":
+            return number, station, depart, "", None
+        if not other or other == number:
+            raise UiError("请填写不同的改签车次，或在按路线查询中填写出发地和目的地。")
+        new_depart = query_trip(other, station, day_text, production=production)
+        if not depart < new_depart <= depart + window:
+            raise UiError("请选择晚于第一班、且在第一班发车后3小时内的改签班次")
+        return number, station, depart, other, new_depart
 
-    12306 是公开余票库，测试服务只覆盖其中一部分车次（/api/train/status
-    查不到会抛错），所以必须逐个用测试接口验一遍，再按发车时刻挑第一条
-    满足窗口的。after 给改签用：必须晚于原车次；window 是最大间隔。
-    """
-    usable = []
-    for row in rows:
-        try:
-            depart = query_trip(row["no"], row["from_station"], day.isoformat())
-        except UiError as exc:
-            r.log(row['no'] + ' 测试接口没有当天计划，跳过：' + str(exc))
-            continue
-        if (depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES)).date() != day:
-            r.log(row['no'] + ' 发车 %02d:%02d 太早，写短信窗口会跨日，跳过' % (depart.hour, depart.minute))
-            continue
-        if after is not None:
-            if not depart > after:
+    checked = {}
+
+    def eligible(row):
+        pair = row["no"], row["from_station"]
+        if pair not in checked:
+            r.check()
+            try:
+                checked[pair] = query_trip(*pair, day_text, needs_gate=kind == "gate", production=production)
+            except UiError as exc:
+                r.log(f"跳过 {pair[0]} {pair[1]}，{exc}")
+                checked[pair] = None
+        return checked[pair]
+
+    for rows in train_routes.candidate_batches(day, r, number=number, origin=origin, destination=destination):
+        for row in rows:
+            depart = eligible(row)
+            if depart is None:
                 continue
-            if window is not None and depart > after + window:
-                continue
-        usable.append((row, depart))
-    if not usable:
-        return None, None
-    # 12306 的第一条常是 05:53 的早班，写短信要退到凌晨 02:52、出卡也在凌晨，
-    # 观测和频控都容易踩坑。优先挑 08:00~21:00 发车的，找不到再退回最早那条。
-    for row, depart in usable:
-        if 8 <= depart.hour <= 21:
-            return row, depart
-    return usable[0]
+            chosen, boarding = row["no"], row["from_station"]
+            if kind != "change":
+                return chosen, boarding, depart, "", None
+            for replacement in rows:
+                if (replacement["from_station"] != boarding or replacement["no"] == chosen
+                        or (other and replacement["no"] != other)):
+                    continue
+                new_depart = eligible(replacement)
+                if new_depart and depart < new_depart <= depart + window:
+                    return chosen, boarding, depart, replacement["no"], new_depart
+    scope = (f"{origin or '任意出发地'} → {destination or '任意目的地'}"
+             if origin or destination else "上海及全国其他铁路枢纽")
+    condition = {"gate": "已公布检票口的车次", "change": "同站且间隔不超过 3 小时的两趟列车"}.get(kind, "可触发卡片的车次")
+    raise UiError(f"{day} {scope} 暂未找到{condition}。")
 
 
-def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="G14",
-        train_station="上海虹桥", travel_date="", day_offset=0, wait_sec=60,
+def run(dev=None, emit=None, *, kind="first", train_no="", changed_train_no="",
+        train_station="", travel_date="", day_offset=0, wait_sec=60,
         dep_city="", arr_city="", trigger_app="", drop_other="1",
         control=None, confirm_fn=None, ask_fn=None):
     dev = dev or Device()
@@ -166,6 +192,17 @@ def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="
     r.preserve_frequency = True
     require_root(dev)
     ensure_fans_pipeline(dev, r)
+    if int(day_offset or 0):
+        raise UiError("短信频控验证不允许自动顺延日期，请使用手机当前测试日期")
+    day = dt.date.fromisoformat(travel_date) if travel_date else device_date(dev)
+    if day != device_date(dev):
+        raise UiError("短信频控验证要求行程与手机当前测试日一致，不自动换日")
+    number, train_station, depart, other, new_depart = select_sms_trip(
+        day, r, kind=kind, number=train_no.strip().upper(), station=train_station.strip(),
+        other=changed_train_no.strip().upper(), origin=dep_city.strip(), destination=arr_city.strip(),
+        production=not uses_test_cloud(dev),
+    )
+    r.ok(f"选定 {number} {train_station} {depart:%H:%M} 发车")
     # 接驳卡还有第二道门：TrainChinaUtils.maybeSendTransferRide 进来先查
     # PMUtils.isAppInstalled，滴滴/支付宝都没装就打 transferRide:skip no
     # didi/alipay 直接 return，卡永远不出来 —— 跟 fans 无关。这里是唯一
@@ -174,56 +211,6 @@ def run(dev=None, emit=None, *, kind="first", train_no="G12", changed_train_no="
     if kind == "transfer":
         r.step("准备接驳 App（真实链路两个都没装就不出卡）")
         page = transfer_apps.ensure_real(dev, r, trigger_app, drop_other)
-    if int(day_offset or 0):
-        raise UiError("短信频控验证不允许自动顺延日期，请使用手机当前测试日期")
-    day = dt.date.fromisoformat(travel_date) if travel_date else device_date(dev)
-    if day != device_date(dev):
-        raise UiError("短信频控验证要求行程与手机当前测试日一致，不自动换日")
-    number, other = train_no.strip().upper(), changed_train_no.strip().upper()
-    dep_city, arr_city = (dep_city or "").strip(), (arr_city or "").strip()
-    searched = []
-    if dep_city and arr_city:
-        # 用户填了「始发站/终点站」：按站对去 12306 查当天真实车次，逐个用测试
-        # 接口验一遍再挑。填了车次号就只在搜索结果里优先它，不会拿别条线路的
-        # 车次顶替（以前只认 train_no + train_station，换个城市就是查不到）。
-        r.step(f"按站对查 12306 真实车次：{day} {dep_city} → {arr_city}")
-        # 多取一些：测试接口只覆盖其中一部分车次，且第 1 条常是 05:53 的早班，
-        # 取 8 条的话经常凑不出一个白天发车的可用班次。
-        searched = train_routes.search(day, dep_city, arr_city, limit=40)
-        if not searched:
-            raise UiError(f"12306 没有查到 {dep_city} → {arr_city} 当天（{day}）的车次，请换一对车站或日期")
-        r.log("12306 候选：" + train_routes.describe(searched, limit=12))
-        if number and any(row["no"].upper() == number for row in searched):
-            searched.sort(key=lambda row: row["no"].upper() != number)
-        number = ""
-    if not number:
-        if searched:
-            row, depart = _pick_trip(searched, day, r)
-            if row is None:
-                raise UiError(f"12306 查到 {dep_city} → {arr_city} 当天车次，但测试接口没有可用班次或写短信窗口跨日："
-                              + train_routes.describe(searched, limit=8))
-            number, train_station = row["no"], row["from_station"]
-            r.ok(f"自动选中 {number} {train_station} {depart:%H:%M} 发车")
-        else:
-            r.step(f"查询真实车次：{day} {number}")
-            depart = query_trip(number, train_station, day.isoformat())
-    else:
-        r.step(f"查询真实车次：{day} {number}")
-        depart = query_trip(number, train_station, day.isoformat())
-    new_depart = None
-    if kind == "change":
-        if searched:
-            row2, new_depart = _pick_trip(searched, day, r, after=depart, window=dt.timedelta(hours=3))
-            if row2 is None:
-                raise UiError(f"12306 候选里没有晚于 {number}（{depart:%H:%M}）且 3 小时内的改签车次，请换一对车站或手填改签车次")
-            other = row2["no"]
-        else:
-            if number == other:
-                raise UiError("改签必须使用不同车次，以新增第二趟行程")
-            new_depart = query_trip(other, train_station, day.isoformat())
-        if not depart < new_depart <= depart + dt.timedelta(hours=3):
-            raise UiError("请选择晚于第一班、且在第一班发车后3小时内的改签班次")
-    ensure_test_environment(dev, r)
     _prepare(dev, r)
     r.log("保留展示记录和频控；同车次的陈旧行程会在写短信前自愈清理")
     set_clock(dev, r, depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES))

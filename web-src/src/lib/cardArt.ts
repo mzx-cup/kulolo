@@ -37,8 +37,15 @@ export interface CardLangArt extends CardArt {
 
 /** 场景 id → 素材图。没列出 = 这张卡没有素材图（退回 SVG 图标）。 */
 const ART: Record<string, CardArt> = {
+  anti_peek_notice: { src: "./cards/anti_peek_notice.png", alt: "开启通知防窥，防止消息被偷看" },
+  /* 隐私合规两张新卡（应用锁 / 双系统）：素材来自产品 UI 稿（非真机截图），
+     走同一套 make_card_art 的 _render_boxed 画 512x512 透明圆角。UI 稿本身就是
+     卡片本体（四周是桌面/边框），所以紧框按亮度逐行逐列量出来直接裁，不能让
+     _trim_to_card 再自动收敛 —— 双系统那张标题横跨 10.7%~90.2%，自动收敛会
+     把左右文字削掉。 */
+  enable_app_lock: { src: "./cards/enable_app_lock.png", alt: "开启应用锁，保护隐私" },
+  enable_dual_system: { src: "./cards/enable_dual_system.png", alt: "开启双系统，保护私密数据" },
   abnormal_weather: { src: "./cards/abnormal_weather_17_zh.png", alt: "异常天气真机卡片：未来 1 小时内预计有小雨" },
-  visha_music_suggest: { src: "./cards/visha_music_actual_zh.png", alt: "Visha 音乐建议真机实拍（当前版本 2×2）：音乐与视频 · 尽享精彩时刻" },
   exam_greeting: { src: "./cards/exam-blessing.png", alt: "考试祝福卡片：四叶草「今天是Bday110792」" },
 
   /* 节日祝福卡片：素材来自真机跑场景时的自动识别截图（桌面智慧建议小部件），
@@ -141,26 +148,10 @@ const ART: Record<string, CardArt> = {
      面板 + 定位水滴 + 跨国/跨城切换 chips + 「切换定位」按钮）。 */
   cross_region: { src: "./cards/cross_region_zh.png", alt: "跨国/跨城定位切换卡片：蓝色渐变 + 网格地图面板 + 定位水滴标记「当前定位 · 印度 / 德里」+ 跨国/跨城切换 + 「切换定位」按钮" },
 
-  /* 图片省存储卡片（存储清理组）。PhoneMaster 低存储建议卡
-     （intent transsion.intent.aitips.AITIPS_STORAGE / serviceId 00211）在
-     桌面「智慧建议」位渲染出来的真实样子：淡蓝底 + 右上扫帚插画，
-     「图片压缩 / 3.13 GB / 18.26 GB/128 GB」。
-
-     素材来自 2026-12-20 真机跑 C 档（剩余<20%）时自动识别截下的整屏，
-     卡片本体按近白像素紧框量得 (639,576)-(1125,1062) 也就是 486×486，
-     再走 tools/make_card_art.py 的 cutout_png 做成 512×512 透明圆角，
-     和节日 / 个人知识库那批同一套流程，随仓库走。
-     cutout_png 收到裁切框后还会用 _trim_to_card（四角背景色 + 行列占比）
-     把框收敛到卡片真实边缘，所以给宽松的小部件框也不会把壁纸裁进去。
-     视频那张见下面 ART 里单独那条。 */
-  storage_saving_img: { src: "./cards/storage_saving_img.png", alt: "图片压缩真机卡片：淡蓝底 + 扫帚插画「图片压缩 / 3.13 GB / 18.26 GB/128 GB」" },
-
-  /* 视频省存储卡片：和上面同一张 TPK、同一个卡位，只把标题换成「视频压缩」、
-     数字换成视频可压缩量。素材来自 2026-12-02 在 TECNO LK7k 上跑 A 档
-     （剩余>50%）时自动识别截下的整屏，卡片本体紧框 (562,168)-(1013,619)
-     即 451×451，同样走 cutout_png 做成 512×512 透明圆角；
-     自动收敛后实际量得 (563,169)-(1014,620)，差 1px。 */
-  storage_saving_video: { src: "./cards/storage_saving_video.png", alt: "视频压缩真机卡片：淡蓝底 + 扫帚插画「视频压缩 / 8.41 GB / 90.25 GB/256 GB」" },
+  /* 图片/视频省存储卡片：静态预览使用与沉浸页同款的真机卡片实拍，
+     512×512 透明圆角图。设备已有实拍时仍优先展示对应设备的最新截图。 */
+  storage_saving_img: { src: "./cards/storage_saving_img.png", alt: "图片压缩真机卡片：淡蓝底与扫帚插画" },
+  storage_saving_video: { src: "./cards/storage_saving_video.png", alt: "视频压缩真机卡片：淡蓝底与扫帚插画" },
 };
 
 /** 多语言卡片：一个场景 → 真机各语言下的同一张卡。
@@ -174,6 +165,11 @@ const ART: Record<string, CardArt> = {
  *  数组顺序 = 场景中心缩略图优先级（中文在前）与灯箱展示顺序（中 → 英 → 阿）。
  *  三张图都是同一套 cutout_png 产出的 512×512 透明圆角图。 */
 const LANG_ART: Record<string, CardLangArt[]> = {
+  visha_music_suggest: [
+    { lang: "zh", label: "中文", src: "./cards/visha_music_actual_zh.png", alt: "Visha 真机卡片：音乐与视频" },
+    { lang: "en", label: "English", src: "./cards/visha_music_actual_en.png", alt: "Visha card: Music & Videos · Enjoy wonderful moments" },
+    { lang: "ar", label: "العربية", src: "./cards/visha_music_actual_ar.png", alt: "بطاقة Visha: الموسيقى ومقاطع الفيديو" },
+  ],
   one_tap_taxi: [
     { lang: "zh", label: "中文", src: "./cards/one_tap_taxi_zh.png", alt: "一键打车出行卡片（中文）：出行时间「差不多该出发了」" },
     { lang: "en", label: "English", src: "./cards/one_tap_taxi_en.png", alt: "一键打车出行卡片（英文）：Ride Hailing「Time to get a ride」" },

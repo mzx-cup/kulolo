@@ -47,6 +47,10 @@ export const ICONS = {
     '<rect x="6" y="3.2" width="12" height="13.2" rx="3.4"/><path d="M6 9.6h12"/><path d="M9.4 6.8h.01M14.6 6.8h.01"/><path d="m8.4 16.4-2 4.4M15.6 16.4l2 4.4"/><path d="M8 20.8h8"/>',
   battery:
     '<rect x="2.8" y="7.2" width="15.2" height="9.6" rx="2.4"/><path d="M21.2 10.6v2.8"/><path d="M6.2 10.4v3.2M9.8 10.4v3.2"/>',
+  lock:
+    '<rect x="4.6" y="10" width="14.8" height="10.2" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2.8"/>',
+  layers:
+    '<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
   plane:
     '<path d="M12 2.6c1.4 0 2.3 1.5 2.3 3.6v3.9l6.5 3.9v2.1l-6.5-2v3.4l2.4 1.8v1.5L12 21l-4.7-1.2v-1.5l2.4-1.8v-3.4l-6.5 2v-2.1l6.5-3.9V6.2c0-2.1.9-3.6 2.3-3.6z"/>',
   shield:
@@ -61,6 +65,8 @@ export type IconKey = keyof typeof ICONS;
 
 /** 关键词 → 图标。顺序有意义：先匹配到的赢，所以更具体的规则要放前面。 */
 const RULES: ReadonlyArray<readonly [RegExp, IconKey]> = [
+  [/app.?lock|应用锁/, "lock"],
+  [/dual.?system|xhide|vault|双系统/, "layers"],
   [/battery|电量|省电|低电|power_save|low_power/, "battery"],
   [/traffic|路况/, "road"],
   [/train|火车|高铁|12306/, "train"],

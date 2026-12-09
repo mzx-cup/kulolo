@@ -49,6 +49,8 @@ import scenario_festival
 import scenario_flight
 import scenario_greeting
 import scenario_life_card
+import scenario_anti_peek_notice
+import scenario_app_lock
 import scenario_train_card
 import scenario_power_outage
 import scenario_power_restore
@@ -60,6 +62,7 @@ import scenario_storage_saving_video
 import scenario_abnormal_weather
 import scenario_summary_report
 import scenario_personal_knowledge
+import scenario_dual_system
 import scenario_worship_mode
 import scenario_battery
 import scenario_transfer_ride
@@ -349,10 +352,10 @@ DROP_OTHER_PARAM = {
 # transfer_apps.resolve_alipay（它认 ALIPAY_TRIGGERS = ("", "alipay", "none")）。
 ALIPAY_APP_PARAM = {
     "key": "trigger_app", "type": "select", "label": "支付宝",
-    "value": "",
+    "value": "alipay",
     "options": [
         {"v": "", "t": "不动设备（直投照样出卡）"},
-        {"v": "alipay", "t": "确保装着 → 点「立即预约」真能跳"},
+        {"v": "alipay", "t": "确保装着"},
         {"v": "none", "t": "卸掉 → 真实链路出不了卡、点了也没反应"},
     ],
 }
@@ -711,7 +714,7 @@ SCENARIOS = [
         "id": "flight_reminder",
         "title": "航班值机提醒",
         "tag": "flight · boarding · sms",
-        "desc": "查询真实航班或手填行程，自动准备测试 PUSH、写短信并调时出卡，结束后恢复服务端数据。保留原频控。",
+        "desc": "查询当前环境的真实航班，写短信并按起飞窗口触发值机提醒，保留原频控。",
         "module": scenario_flight,
         "group": "出行&快递服务",
         "icon": "plane",
@@ -721,8 +724,8 @@ SCENARIOS = [
             {"key": "flight_source", "type": "select", "label": "航班信息", "value": "query",
              "options": [{"v": "query", "t": "自动查询真实航班"}, {"v": "manual", "t": "手动填写测试行程"}]},
             {"key": "flight_no", "type": "text", "label": "航班号（留空自动搜索）", "value": ""},
-            {"key": "dep_city", "type": "text", "label": "出发城市（自动查询按此搜真实航班）", "value": "上海"},
-            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动查询按此搜真实航班）", "value": ""},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": ""},
             {"key": "mode", "type": "select", "label": "触发方式", "value": "sms",
              "options": [{"v": "sms", "t": "真实短信（推荐，不回退直投）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
@@ -826,8 +829,8 @@ SCENARIOS = [
              "options": [{"v": "query", "t": "自动查询真实航班（跳过已取消班次）"},
                          {"v": "manual", "t": "手动填写测试行程"}]},
             {"key": "flight_no", "type": "text", "label": "航班号（自动可留空 / 手填必填）", "value": ""},
-            {"key": "dep_city", "type": "text", "label": "出发城市（自动查询按此搜真实航班）", "value": "上海"},
-            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动查询按此搜真实航班）", "value": ""},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": ""},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
             {"key": "depart_hour", "type": "number", "label": "起飞时（手填）",
@@ -847,7 +850,7 @@ SCENARIOS = [
         "specs": [
             {"k": "规则", "v": "10099 · 需装支付宝（真链路）"},
             {"k": "主路", "v": "真实短信链路（默认）/ Mock 直投 01468"},
-            {"k": "航线", "from": "dep_city"},
+            {"k": "航线", "from": "dep_city", "v": "自动查询"},
             {"k": "App", "from": "trigger_app"},
             {"k": "语言", "v": "中 / 英 / 阿"},
         ],
@@ -856,12 +859,8 @@ SCENARIOS = [
         "id": "baggage_carousel",
         "title": "航班行李转盘",
         "tag": "baggage · carousel · flight",
-        "desc": "查询航班并写入短信，准备测试到达状态，调到到达后由原生规则出卡。"
-                "默认按「出发城市 → 到达城市」自动搜真实航班：航班号留空时从离线班次表里"
-                "挑当天有转盘号、未被取消的班次，挑不到就顺延下一班；也可以切成"
-                "「手动填写测试行程」自己指定航班号、航线、起降时刻和转盘号，"
-                "接口查不到那趟也能出计划（转盘号仍要自己给）。"
-                "结束后恢复服务端数据，保留设备频控。",
+        "desc": "自动查询已公布抵达状态和转盘号的航班，写入行程短信并等待原生卡片。"
+                "设备已在测试环境时，可用手填行程调试。保留设备频控。",
         "module": scenario_baggage_carousel,
         "group": "出行&快递服务",
         "icon": "suitcase",
@@ -872,8 +871,8 @@ SCENARIOS = [
              "options": [{"v": "query", "t": "自动查询真实航班（跳过已取消/无转盘号班次）"},
                          {"v": "manual", "t": "手动填写测试行程"}]},
             {"key": "flight_no", "type": "text", "label": "航班号（自动可留空 / 手填必填）", "value": ""},
-            {"key": "dep_city", "type": "text", "label": "出发城市（自动按城市搜）", "value": "上海"},
-            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动按城市搜）", "value": ""},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": ""},
             {"key": "travel_date", "type": "text", "label": "起飞日期（留空手机当天）", "value": ""},
             {"key": "sms_writer", "type": "select", "label": "短信写入", "value": "auto",
              "options": [{"v": "auto", "t": "优先 sms-mock skill"}, {"v": "skill", "t": "只用 sms-mock skill"},
@@ -904,18 +903,8 @@ SCENARIOS = [
         "id": "transfer_ride",
         "title": "航班抵达接驳",
         "tag": "transfer · shuttle · flight",
-        "desc": "让桌面智慧建议出现「接驳建议 / 航班已抵达，可选择适合你的接驳方式 / "
-                "打车 · 公交地铁」那张卡。真实链路：航班号留空会自动按候选池逐班查询，"
-                "遇到已取消的班次自动跳到下一班；也可以切成「手动填写测试行程」自己"
-                "指定航班号、航线、起降时间和航站楼。短信只负责把行程写进手机，计划态与"
-                "到达态由测试接口准备，跑完恢复服务端原数据、保留设备频控。"
-                "规则 rule_id=10100 只有一条恒满足的空条件，但它只在航班抵达状态由 "
-                "FlightManager 确认后发出；单纯把系统时间拨到抵达时间不能伪造这个状态。"
-                "调试用的直投会按「用哪个 App 承接」装/卸滴滴和支付宝并指定页:"
-                "两个都没装时 TransferRideIntent 返回 null、直接不出卡，只装一个就只剩"
-                "一个按钮（onClickTaxi/onClickTransit 分别是滴滴 SplashActivity 与 "
-                "alipays:// deeplink，没装就无从跳转）。采图时中文第 7 屏、英文第 7 屏、"
-                "阿语第 6 屏露出。",
+        "desc": "自动查询已抵达的航班，写入行程短信，由原生规则触发接驳建议。"
+                "卡片会根据手机已安装的滴滴和支付宝显示接驳入口。保留设备频控。",
         "module": scenario_transfer_ride,
         "group": "出行&快递服务",
         "icon": "transit",
@@ -929,8 +918,8 @@ SCENARIOS = [
              "options": [{"v": "query", "t": "自动查询真实航班（跳过已取消班次）"},
                          {"v": "manual", "t": "手动填写测试行程"}]},
             {"key": "flight_no", "type": "text", "label": "航班号（自动可留空 / 手填必填）", "value": ""},
-            {"key": "dep_city", "type": "text", "label": "出发城市（自动按城市搜）", "value": "上海"},
-            {"key": "arr_city", "type": "text", "label": "到达城市", "value": "北京"},
+            {"key": "dep_city", "type": "text", "label": "出发城市（自动按城市搜）", "value": ""},
+            {"key": "arr_city", "type": "text", "label": "到达城市", "value": ""},
             {"key": "travel_date", "type": "text", "label": "起飞日期（留空手机当天）", "value": ""},
             {"key": "sms_writer", "type": "select", "label": "短信写入", "value": "auto",
              "options": [{"v": "auto", "t": "优先 sms-mock skill"},
@@ -955,7 +944,7 @@ SCENARIOS = [
         ],
         "specs": [
             {"k": "规则", "v": "10100 · 航班抵达后才发"},
-            {"k": "主路", "v": "短信感知 + 测试接口置到达态"},
+            {"k": "主路", "v": "短信感知 + 航班抵达状态"},
             {"k": "选页", "v": "index / index_taxi_only / index_transit_only"},
             {"k": "App", "from": "trigger_app"},
             {"k": "语言", "v": "中 / 英 / 阿"},
@@ -1039,23 +1028,17 @@ SCENARIOS = [
         cid="qqmusic_played_widget",
         title="听歌卡片（QQ 音乐）",
         tag="life · music · qqmusic",
-        desc="桌面智慧建议里的「已播歌曲」卡：戴上耳机、QQ 音乐前台满 30 分钟、"
-                "当前没在放歌时出卡。会先发 AppSuggestEvent"
-                "（app_list=com.tencent.qqmusic），时长不够就保持前台攒够；"
-                "再 mock 一条 HEADSET_PLUG（state=1 type=1）模拟插耳机。"
-                "注意：QQ 音乐官方 APK 的 native 库只有 armeabi-v7a，"
-                "64 位机型装不上（INSTALL_FAILED_NO_MATCHING_ABIS），"
-                "Pad 版包名是 com.tencent.qqmusicpad 不在规则白名单里 —— "
-                "这台设备上跑不出卡是正常的，模块会直接说明原因。",
+        desc="通过 QQ 音乐使用习惯触发桌面智慧建议。未连接耳机且 QQ 音乐前台累计满 30 分钟时，"
+             "发送 AppSuggestEvent 评估规则 10044；卡面以测试环境下发的样式为准。",
         icon="music",
         card="qqmusic",
         keywords=scenario_life_card.QQMUSIC_KEYWORDS,
         params=[_WAIT_PARAM, _ACCUM_PARAM],
         specs=[
             {"k": "应用", "v": "QQ 音乐"},
-            {"k": "时机", "v": "已连耳机 + 不在播放"},
+            {"k": "时机", "v": "未连耳机 + 不在播放"},
             {"k": "门槛", "v": "前台满 30 分钟"},
-            {"k": "规则", "v": "10023 / music_recommend"},
+            {"k": "规则", "v": "10044 / music_recommend"},
         ],
     ),
     _life_card(
@@ -1219,7 +1202,7 @@ SCENARIOS = [
         "id": "train_gate_change",
         "title": "火车检票口变更",
         "tag": "train · ticket gate · change · 变更",
-        "desc": "车次和出发站留空时自动从全国铁路枢纽查找正点且已公布检票口的班次，再写入短信并触发变更卡。",
+        "desc": "车次和出发站留空时优先查上海出发，随后扩大到全国铁路枢纽，查找正点且已公布检票口的班次，再写入短信并观察检票口变更。正式环境使用实际发布的变更。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1227,7 +1210,7 @@ SCENARIOS = [
         "card_keywords": scenario_train_gate.CARD_KEYWORDS,
         "params": [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
-             "options": [{"v": "real", "t": "接口自动触发（推荐）"},
+             "options": [{"v": "real", "t": "短信与检票口更新（推荐）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "train_no", "type": "text", "label": "车次", "value": "", "placeholder": "留空自动选车"},
             {"key": "train_station", "type": "text", "label": "出发站", "value": "", "placeholder": "随车次自动选择"},
@@ -1237,7 +1220,7 @@ SCENARIOS = [
              "value": 60, "min": 60, "max": 180, "unit": "秒"},
         ],
         "specs": [
-            {"k": "主路", "v": "短信 + 测试接口"},
+            {"k": "主路", "v": "短信 + 检票口更新"},
             {"k": "页", "v": "index_ticket_gate_change.json"},
             {"k": "黄标", "v": "tvGateChangeChip（#33FF5F0F）"},
             {"k": "语言", "v": "中 / 英 / 阿"},
@@ -1970,6 +1953,104 @@ SCENARIOS = [
         ],
     },
     {
+        "id": "enable_app_lock",
+        "title": "开启应用锁",
+        "tag": "privacy · app lock · 应用锁",
+        "desc": "手机联网后启动白名单银行应用 com.wave.personal，验证未开启应用锁时的提醒。"
+                "第 1 次在基准日期后 3 天、第 2/3 次分别在上一次提醒后 7/30 天触发。默认走真实规则链路，"
+                "不回退、不兜底：当日没放行就自动把时间挪到下一天再试（最多连续 3 天），"
+                "仍不出卡就报错并说明卡在哪；设备端三次提醒额度用完后直接提示重置手机。"
+                "只想把卡片渲染出来看效果，可把「触发方式」切到「直投渲染」。"
+                "场景只启动应用，不会输入账户信息；每次运行后恢复自动校时。",
+        "module": scenario_app_lock,
+        "group": "隐私合规",
+        "icon": "lock",
+        "retryable": False,
+        "no_cache_clear": True,
+        "card_keywords": scenario_app_lock.CARD_KEYWORDS,
+        "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实规则触发（推荐）"},
+                         {"v": "mock", "t": "直投渲染（不改时间·不消耗额度）"}]},
+            {"key": "trigger_no", "type": "select", "label": "第几次触发", "value": "1",
+             "options": [
+                 {"v": "1", "t": "第 1 次（基准日后 3 天）"},
+                 {"v": "2", "t": "第 2 次（上次提醒后 7 天）"},
+                 {"v": "3", "t": "第 3 次（上次提醒后 30 天）"},
+             ]},
+        ],
+        "specs": [
+            {"k": "触发", "v": "联网后启动白名单应用 com.wave.personal"},
+            {"k": "节点", "v": "第 1 次 基准日后 3 天；第 2·3 次 上次提醒后 7·30 天"},
+            {"k": "额度", "v": "总共 3 次 · 用完提示重置手机"},
+            {"k": "重试", "v": "当日未放行自动换下一天，最多连续 3 天"},
+        ],
+    },
+    {
+        "id": "enable_dual_system",
+        "title": "开启双系统",
+        "tag": "privacy · dual system · xhide · vault · 双系统",
+        "desc": "手机联网后打开 X6766 的 XHide/Vault 功能，验证未开启双系统时的提醒。"
+                "第 1 次在基准日期后 3 天、第 2/3 次分别在上一次提醒后 7/30 天触发。默认走真实规则链路，"
+                "不回退、不兜底：当日没放行就自动把时间挪到下一天再试（最多连续 3 天），"
+                "仍不出卡就报错并说明卡在哪；设备端三次提醒额度用完后直接提示重置手机。"
+                "只想把卡片渲染出来看效果，可把「触发方式」切到「直投渲染」。"
+                "若 Vault 首次使用要求设置密码，请先在手机上完成初始化；场景不会代设密码。"
+                "每次运行后恢复自动校时。",
+        "module": scenario_dual_system,
+        "group": "隐私合规",
+        "icon": "layers",
+        "retryable": False,
+        "no_cache_clear": True,
+        "card_keywords": scenario_dual_system.CARD_KEYWORDS,
+        "params": [
+            {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
+             "options": [{"v": "real", "t": "真实规则触发（推荐）"},
+                         {"v": "mock", "t": "直投渲染（不改时间·不消耗额度）"}]},
+            {"key": "trigger_no", "type": "select", "label": "第几次触发", "value": "1",
+             "options": [
+                 {"v": "1", "t": "第 1 次（基准日后 3 天）"},
+                 {"v": "2", "t": "第 2 次（上次提醒后 7 天）"},
+                 {"v": "3", "t": "第 3 次（上次提醒后 30 天）"},
+             ]},
+        ],
+        "specs": [
+            {"k": "触发", "v": "联网后打开 XHide/Vault"},
+            {"k": "节点", "v": "第 1 次 基准日后 3 天；第 2·3 次 上次提醒后 7·30 天"},
+            {"k": "额度", "v": "总共 3 次 · 用完提示重置手机"},
+            {"k": "重试", "v": "当日未放行自动换下一天，最多连续 3 天"},
+        ],
+    },
+    {
+        "id": "anti_peek_notice",
+        "title": "建议开启防窥通知",
+        "tag": "privacy · notification · 防偷窥 · anti-peek",
+        "desc": "在原子化模拟器的测试环境中验证桌面智慧建议。手机联网，"
+                "两项防窥开关关闭时，从当地工作日 08:00–12:00 的首次解锁触发。"
+                "后续优先按首次后 7 天和 30 天验证。部分固件在第 3 次会按第 2 次"
+                "重新计算 30 天，频控拦截时会补试。缺少前序记录时先验证前序，"
+                "并点击让前一张卡消失。遇周末顺延到工作日。",
+        "module": scenario_anti_peek_notice,
+        "group": "隐私合规",
+        "icon": "shield",
+        "retryable": False,
+        "no_cache_clear": True,
+        "card_keywords": scenario_anti_peek_notice.CARD_KEYWORDS,
+        "params": [
+            {"key": "trigger_no", "type": "select", "label": "第几次触发", "value": "1",
+             "options": [
+                 {"v": "1", "t": "第 1 次（首次）"},
+                 {"v": "2", "t": "第 2 次（首次后 7 天）"},
+                 {"v": "3", "t": "第 3 次（首次后 30 天）"},
+             ]},
+        ],
+        "specs": [
+            {"k": "第几次触发", "from": "trigger_no"},
+            {"k": "解锁窗口", "v": "工作日 08:00–12:00"},
+            {"k": "频控", "v": "首次 · 首次后 7 天 · 首次后 30 天"},
+        ],
+    },
+    {
         "id": "personal_knowledge",
         "title": "个人知识库授权卡片",
         "tag": "privacy · knowledge · card",
@@ -2286,6 +2367,10 @@ _audiobook_sce["specs"] = [
 _COMMUTE_SCENARIOS = frozenset(("navi_amap_widget", "navi_tencent_widget", "navi_baidu_widget"))
 _MEDIA_SCENARIOS = frozenset(("qqmusic_played_widget", "music_recent_widget", "video_recent_widget"))
 _RULE_CONTROLLED_SCENARIOS = _COMMUTE_SCENARIOS | _MEDIA_SCENARIOS | {"ximalaya_audiobook_widget"}
+for _life_sce in SCENARIOS:
+    if (_life_sce.get("module") is scenario_life_card
+            and _life_sce.get("hidden", {}).get("card") in scenario_life_card.TEST_CLOUD_CARDS):
+        _life_sce["specs"].append({"k": "云环境", "v": "一键运行自动切换并检查测试环境"})
 for _commute_sce in SCENARIOS:
     if _commute_sce["id"] not in _COMMUTE_SCENARIOS:
         continue
@@ -2309,10 +2394,10 @@ for _train_sce in SCENARIOS:
     _train_params = _train_sce["params"]
     _train_keys = {p["key"] for p in _train_params}
     for _train_param in (
-        {"key": "train_no", "type": "text", "label": "原车次" if _train_sce["id"] == "train_change" else "车次", "value": "G12"},
-        {"key": "train_station", "type": "text", "label": "出发站", "value": "上海虹桥"},
-        {"key": "dep_city", "type": "text", "label": "始发城市（按站对查 12306，留空只用车次）", "value": ""},
-        {"key": "arr_city", "type": "text", "label": "终点城市（留空只用车次）", "value": ""},
+        {"key": "train_no", "type": "text", "label": "原车次" if _train_sce["id"] == "train_change" else "车次", "value": ""},
+        {"key": "train_station", "type": "text", "label": "出发站", "value": ""},
+        {"key": "dep_city", "type": "text", "label": "出发地", "value": ""},
+        {"key": "arr_city", "type": "text", "label": "目的地", "value": ""},
         {"key": "travel_date", "type": "text", "label": "出发日期（留空当天）", "value": ""},
     ):
         if _train_param["key"] not in _train_keys:
@@ -2325,12 +2410,12 @@ for _train_sce in SCENARIOS:
         if _train_param["key"] == "wait_sec":
             _train_param.update(value=120, min=60)
     if _train_sce["id"] == "train_change":
-        _train_params.append({"key": "changed_train_no", "type": "text", "label": "改签车次", "value": "G14"})
-        _train_sce["desc"] = "先写入原车次购票短信并确认出卡，再写入另一车次的改签短信；保留两趟行程，在原车次发车后一分钟检查改签卡。"
-        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "改签", "v": "新增第二趟行程"}, {"k": "设备", "v": "root + 测试环境"}]
+        _train_params.append({"key": "changed_train_no", "type": "text", "label": "改签车次", "value": ""})
+        _train_sce["desc"] = "自动查询同站的两趟车次。先写入原车次购票短信并确认出卡，再写入另一车次的改签短信；保留两趟行程，在原车次发车后一分钟检查改签卡。"
+        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "改签", "v": "新增第二趟行程"}, {"k": "设备", "v": "root"}]
     elif _train_sce["id"] == "train_first_show":
         _train_sce["desc"] = "查询车次后，按 SmsMock 方法写入12306购票短信，调到发车前3小时，通过手机感知规则触发出行卡。"
-        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前3小时"}, {"k": "设备", "v": "root + 测试环境"}]
+        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前3小时"}, {"k": "设备", "v": "root"}]
     elif _train_sce["id"] == "train_transfer_ride":
         _train_sce["desc"] = ("按 SmsMock 方法写入购票短信并确认出行卡，再调到发车前90分钟触发接驳卡。"
                               "接驳卡还要过一道 App 门：滴滴/支付宝都没装时 "
@@ -2338,14 +2423,14 @@ for _train_sce in SCENARIOS:
                               "所以真实链路会在两个都没装时自动装滴滴（76MB 单 APK）。")
         _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前90分钟"},
                                {"k": "App", "v": "没装滴滴就自动装（支付宝 388MB 不做默认）"},
-                               {"k": "设备", "v": "root + 测试环境"}]
+                               {"k": "设备", "v": "root"}]
 _flight_form = next(s for s in SCENARIOS if s["id"] == "flight_reminder")
 _delay_form = next(s for s in SCENARIOS if s["id"] == "flight_delay")
-_delay_form.update(title="航班延误提醒", desc="查询真实航班或手填行程，准备测试延误 PUSH，写短信后由原生规则出卡；结束恢复服务端，保留频控。",
+_delay_form.update(title="航班延误提醒", desc="正式环境自动查找已公布延误的航班，写短信后由原生规则出卡。已在测试环境时，可模拟延误。",
     params=[dict(p) for p in _flight_form["params"] if p["key"] != "mode"] + [
-        {"key": "delay_minutes", "type": "number", "label": "延误分钟", "value": 60, "min": 1, "max": 360}],
+        {"key": "delay_minutes", "type": "number", "label": "模拟延误（测试环境）", "value": 60, "min": 1, "max": 360}],
     hidden={"mode": "sms", "variant": "delay", "sender": scenario_flight.DEFAULT_SENDER},
-    specs=[{"k": "触发", "v": "短信 + 延误 PUSH"}, {"k": "频控", "v": "保留原状态"}, {"k": "数据", "v": "验证后恢复服务端"}])
+    specs=[{"k": "触发", "v": "短信 + 延误状态"}, {"k": "频控", "v": "保留原状态"}])
 for _sms_sce in SCENARIOS:
     if _sms_sce["id"].startswith("train_") or _sms_sce["id"] in ("flight_reminder", "flight_delay", "baggage_carousel"):
         _sms_sce["params"] = [p for p in _sms_sce["params"]
@@ -3931,6 +4016,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         if scenario_id == "visha_music_suggest" and auto_retry:
             # 每日 2 次是设备额度，与最多检查几个日期无关。
             max_attempts = 4  # 当前日期 + 最多三个下一日
+        if scenario_id == "visha_music_suggest":
+            kwargs["retry_interval"] = auto_retry
         kwargs["control"] = ctrl
         # 闭包把「这台设备」焊死：场景侧签名一个字都不用改
         kwargs["confirm_fn"] = (
@@ -3943,7 +4030,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # 而不是等步骤边界才生效（用户点了暂停但手机还在动的那种假死感）。
         dev.control = ctrl
         import trip_environment
-        if trip_environment.requires_test_environment(scenario_id):
+        if trip_environment.is_trip_scenario(scenario_id):
             from sms_mock import require_root
             require_root(dev)
         if want_locale:
@@ -4108,11 +4195,6 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
                 sess.confirm_state.update(ok=None, reason="", reason_text="")
             try:
-                import trip_environment
-                # 火车/航班短信模块自行检查环境，避免入口重复操作。
-                if trip_environment.requires_test_environment(scenario_id) and not _preserve_trip:
-                    trip_environment.ensure_test_environment(
-                        dev, scenario_birthday.Runner(dev, emit=emit, control=ctrl))
                 result = sce["module"].run(dev, emit=emit, **kwargs)
             except UiError as exc:
                 # Visha 的识别失败本身是“没有出卡”而不是场景崩溃；转成

@@ -10,7 +10,7 @@ class AudiobookFlowTests(unittest.TestCase):
     def test_existing_card_never_changes_time_or_sends_event(self):
         dev = Mock()
         found = card_probe.CardHit("home", "最近订阅", "最近订阅")
-        with patch.object(life, "_prepare"), \
+        with patch.object(life, "prepare_test_cloud"), patch.object(life, "_prepare"), \
                 patch.object(life, "_card_visible", return_value=found), \
                 patch.object(life, "set_system_datetime") as clock, \
                 patch.object(life, "_fire_probe") as fire, \
@@ -26,7 +26,7 @@ class AudiobookFlowTests(unittest.TestCase):
         dev.screenshot_png.return_value = b"test screenshot"
         found = card_probe.CardHit("home", "最近订阅", "最近订阅")
         probe = {"matched": False, "blocked": "21", "country": "CN", "usage": 1900000}
-        with patch.object(life, "_prepare"), \
+        with patch.object(life, "prepare_test_cloud"), patch.object(life, "_prepare"), \
                 patch.object(life, "_card_visible", side_effect=[None, found]), \
                 patch.object(life, "_ensure_installed", return_value="com.ximalaya.ting.android"), \
                 patch.object(life, "ensure_country_cn"), \

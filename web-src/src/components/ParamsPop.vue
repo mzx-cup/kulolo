@@ -29,14 +29,12 @@ type Group = { id: string; title: string; keys: string[]; hint?: string; closed?
 const TRIP_GROUPS: Group[] = [
   { id: "trip", title: "行程", keys: ["flight_source", "flight_no", "train_no", "train_station",
     "changed_train_no", "travel_date"] },
-  { id: "card", title: "卡片选项", keys: ["new_gate", "lead_hours", "delay_minutes", "baggage_no", "trigger_app"] },
   { id: "route", title: "按路线查询", keys: ["dep_city", "arr_city"],
-    hint: "填写出发地和目的地，缩小自动查询范围。", closed: true },
-  { id: "manual", title: "手填行程", keys: ["from_city", "to_city", "from_code", "to_code",
-    "from_terminal", "to_terminal", "depart_hour", "depart_minute", "arrive_hour", "arrive_minute",
-    "checkin_table"] },
-  { id: "advanced", title: "高级设置", keys: ["mode", "sms_writer", "drop_other", "wait_sec",
-    "off_sec", "auto_retry", "reset_freq"], closed: true },
+    hint: "路线留空时先查上海出发，找不到合格班次再扩大到全国。" },
+  { id: "card", title: "卡片选项", keys: ["trigger_app"], closed: true },
+  { id: "manual", title: "手填行程", keys: MANUAL_FLIGHT_KEYS },
+  { id: "advanced", title: "高级设置", keys: ["mode", "lead_hours", "delay_minutes",
+    "wait_sec", "off_sec", "drop_other", "auto_retry", "reset_freq"], closed: true },
 ];
 const TRIP_LABELS: Record<string, string> = {
   flight_source: "航班信息来源", flight_no: "航班号", travel_date: "出发日期",
@@ -48,7 +46,9 @@ const TRIP_LABELS: Record<string, string> = {
   checkin_table: "值机柜台",
 };
 const TRIP_PLACEHOLDERS: Record<string, string> = {
-  travel_date: "留空使用手机当天", new_gate: "留空自动生成", baggage_no: "填写转盘编号",
+  travel_date: "留空使用手机当天", baggage_no: "填写转盘编号",
+  train_no: "留空自动选车", changed_train_no: "留空随路线查询", train_station: "随车次自动选择",
+  dep_city: "留空自动查询", arr_city: "留空不限目的地",
 };
 
 /**
@@ -116,8 +116,8 @@ export default defineComponent({
           if (at >= 0) items.push(rest.splice(at, 1)[0]);
         }
         if (items.length) {
-          const openRoute = sel.value?.id === "train_gate_change" && g.id === "route";
-          out.push({ id: g.id, title: g.title, items, hint: g.hint, closed: openRoute ? false : g.closed });
+          const openCard = g.id === "card" && sel.value?.id === "airport_security";
+          out.push({ id: g.id, title: g.title, items, hint: g.hint, closed: openCard ? false : g.closed });
         }
       }
       if (rest.length) out.push({ id: "misc", title: "其它", items: rest });

@@ -18,6 +18,11 @@ def original():
 
 
 class FlightApiTest(unittest.TestCase):
+    def setUp(self):
+        provider = patch.object(api.flight_routes, "live_candidates", return_value=[])
+        self.live_search = provider.start()
+        self.addCleanup(provider.stop)
+
     def args(self):
         return dict(day=dt.date(2026, 11, 26), number="FM9101", source="query", lead_hours=6, manual={})
 
@@ -32,11 +37,66 @@ class FlightApiTest(unittest.TestCase):
              "BaggageID": "34"}]}}
         def post(path, body):
             return cancelled if body.get("flightNo") == "FM9101" else flying
-        with patch.object(api, "post", side_effect=post) as poster:
+        shanghai = [("上海", "重庆")]
+        rows = [{"no": "FM9101", "dep_t": "18:15"}, {"no": "MU5137", "dep_t": "09:25"}]
+        with patch.object(api.flight_routes, "route_groups", return_value=[("上海出发", shanghai)]), \
+                patch.object(api.flight_routes, "candidates", return_value=rows), \
+                patch.object(api, "post", side_effect=post) as poster:
             plan = api.prepare(**dict(self.args(), number=""))
         self.assertEqual(plan["query"]["flightNo"], "MU5137")
         self.assertTrue(any("已取消" in item for item in plan["skipped"]))
         self.assertTrue(len(poster.call_args_list) >= 2)
+
+    def test_blank_route_uses_online_candidates_then_expands_past_shanghai(self):
+        def search(start, end):
+            number = {"上海": "FM9101", "广州": "CZ3101"}[start]
+            return [{"no": number, "dep_t": "18:15"}]
+
+        def post(_path, query):
+            response = original()
+            row = response["data"]["flights"][0]
+            row["FlightNo"] = query["flightNo"]
+            if row["FlightNo"] == "FM9101":
+                row["FlightState"] = "取消"
+            else:
+                row.update(FlightDepAirport="广州白云", FlightArrAirport="重庆江北")
+            return response
+
+        groups = [("上海出发", [("上海", "杭州")]), ("全国其他城市出发", [("广州", "重庆")])]
+        self.live_search.side_effect = search
+        with patch.object(api.flight_routes, "route_groups", return_value=groups), \
+                patch.object(api.flight_routes, "candidates", return_value=[]), \
+                patch.object(api, "post", side_effect=post):
+            plan = api.prepare(**dict(self.args(), number=""))
+        self.assertEqual(plan["dep_city"], "广州")
+        self.assertEqual(plan["arr_city"], "重庆")
+        self.assertEqual([call.args for call in self.live_search.call_args_list], [("上海", "杭州"), ("广州", "重庆")])
+
+    def test_preferred_shanghai_route_yields_before_fetching_other_routes(self):
+        self.live_search.return_value = [{"no": "FM9101", "dep_t": "18:15"}]
+        shanghai = [("上海", "广州"), ("上海", "重庆")]
+        national = [("成都", "深圳")]
+        groups = [("上海出发", shanghai), ("全国其他城市出发", national)]
+        with patch.object(api.flight_routes, "route_groups", return_value=groups), \
+                patch.object(api.flight_routes, "candidates", return_value=[]), \
+                patch.object(api, "post", return_value=original()):
+            api.prepare(**dict(self.args(), number=""))
+        self.live_search.assert_called_once_with("上海", "广州")
+
+    def test_public_schedule_parser_keeps_nonstop_flights(self):
+        raw = """
+            <p class="flight-no single-row-txt">9C8995</p>
+            <p test-item='flightSchedule_deptime'>16:35</p>
+            <p class="txt-direct">Nonstop</p>
+            <p test-item='flightSchedule_arrtime'>19:25</p>
+            <p class="flight-no single-row-txt">MU5421</p>
+            <p test-item='flightSchedule_deptime'>07:55</p>
+            <p class="txt-direct">1 stop</p>
+            <p test-item='flightSchedule_arrtime'>10:55</p>
+        """
+        self.assertEqual(api.flight_routes._parse_schedule(raw), [
+            {"no": "9C8995", "dep_t": "16:35", "arr_t": "19:25"},
+        ])
 
     def test_city_pair_without_flights_is_refused_not_silently_defaulted(self):
         # 用户填了「重庆→成都」这种没有航班的城市对时，绝不能偷偷飞回上海→北京，
@@ -242,12 +302,29 @@ class FlightApiTest(unittest.TestCase):
             self.assertEqual(api.last_flight("上海", "北京"), "")
 
     def test_production_environment_never_writes(self):
-        dev = Mock(); dev.shell.return_value = "cloud_environment_type=0"
-        with patch.object(api, "post") as post:
-            with self.assertRaises(UiError):
-                with api.prepared_data(dev, Mock(), **self.args()):
-                    self.fail("production must be rejected")
-            post.assert_not_called()
+        dev = Mock()
+        dev.shell.return_value = "cloud_environment_type=0"
+        current = original()
+        with patch.object(api, "post", return_value=current) as post, patch.object(api, "remember_flight"):
+            with api.prepared_data(dev, Mock(), **self.args()) as plan:
+                self.assertFalse(plan["business_simulation"])
+                self.assertEqual(plan["row"], current["data"]["flights"][0])
+        post.assert_called_once_with("/api/flight/detail", {"flightNo": "FM9101", "flightDate": "2026-11-26"},
+                                     production=True)
+
+    def test_production_delay_and_arrival_use_published_times(self):
+        response = original()
+        row = response["data"]["flights"][0]
+        row.update(FlightState="延误", FlightDeptimeReadyDate="2026-11-26 18:42:00")
+        with patch.object(api, "post", return_value=response):
+            plan = api.prepare(**self.args(), production=True, phase="delay")
+        self.assertEqual(plan["effective_depart"], dt.datetime(2026, 11, 26, 18, 42))
+        self.assertEqual(plan["row"]["FlightState"], "延误")
+
+        row.update(FlightState="到达", FlightArrtimeDate="2026-11-26 20:48:00", BaggageID="34")
+        with patch.object(api, "post", return_value=response):
+            plan = api.prepare(**self.args(), production=True, phase="baggage")
+        self.assertEqual(plan["arrive"], dt.datetime(2026, 11, 26, 20, 48))
 
 
 if __name__ == "__main__":

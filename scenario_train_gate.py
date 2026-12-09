@@ -179,8 +179,8 @@ def run(dev=None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         import scenario_train_card
         result = scenario_train_card.run(
             dev=dev, emit=emit, kind="gate", mode="real",
-            train_no="G796" if train_no is None else train_no,
-            train_station="上海虹桥" if train_station is None else train_station, travel_date=travel_date,
+            train_no=train_no or "",
+            train_station=train_station or "", travel_date=travel_date,
             dep_city=dep_city, arr_city=arr_city,
             wait_sec=wait_sec, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         result["mode"] = "real"

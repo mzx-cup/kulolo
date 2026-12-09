@@ -135,8 +135,7 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
       "none"   卸掉支付宝 —— 用户看到的现场：真实链路出不了卡、点也没反应
     drop_other="0" 时只装不卸（这张卡只有支付宝一个 App，实际只在 "none" 有意义）。
 
-    dep_city / arr_city 留空时仍是老行为（上海→北京候选池）；填了就按城市对
-    从离线班次表里挑，被取消的班次自动顺延到下一班，不再钉死某一趟。
+    dep_city / arr_city 留空时先查上海出发，再扩到全国候选；填了就按指定范围查询。
     flight_source="manual" 时改用手填的 flight_no + 航线/时刻/航站楼，
     接口查不到那趟也能出计划（和航班值机提醒同一套手填语义）。
     """
@@ -147,9 +146,9 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         dev.log = r.log
         transfer_apps.resolve_alipay(dev, r, trigger_app or "alipay", drop_other)
-        # 01468 在部分固件的 atomiccore Room 注册表里缺失；真实规则已经命中
-        # 时会出现「filter by service not found」，先重建一次 assets 注册表。
-        common.reset_tpk_registry(dev, r)
+        from trip_environment import ensure_fans_pipeline, require_device_network
+        ensure_fans_pipeline(dev, r)
+        require_device_network(dev, r)
         from scenario_flight_api import prepared_data
         day = device_date(dev)
         flight_source = (flight_source or "query").strip().lower()
@@ -219,7 +218,7 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         if flight_source == "manual":
             source_text = f"手填行程 {from_city} → {to_city}"
         else:
-            source_text = f"按 {dep_city or '上海'} → {arr_city or '北京'} 自动搜到真实航班"
+            source_text = f"按 {plan['dep_city'] or row.get('FlightDep', '')} → {plan['arr_city'] or row.get('FlightArr', '')} 自动搜到真实航班"
         return {"mode": "real", "path": "sms", "card_texts": (found,),
                 "flight_no": number, "flight_source": flight_source,
                 "card_keyword": kw or "", "card_box": box, "ok": True,

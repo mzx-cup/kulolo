@@ -179,13 +179,6 @@
 .catalog-toggle { display: none; }
 .close-catalog { display: none; }
 
-/* 主题切换按钮里的太阳/月亮 */
-.icon-moon { display: none; }
-:root[data-theme="light"] .icon-sun { display: none; }
-:root[data-theme="light"] .icon-moon { display: block; }
-#theme-toggle svg { transition: transform .45s var(--ease-spring); }
-#theme-toggle:hover svg { transform: rotate(18deg) scale(1.06); }
-
 /* 链接式按钮 */
 .link-btn {
   padding: 2px 0;

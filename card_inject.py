@@ -146,10 +146,6 @@ DEMO_HOST_MAIN = 'com.example.tpk.client/.MainActivity'
 
 # DemoHost 缺包时的安装源（网络共享盘，项目里其它 APK 也放这里）
 SHARE_APK_DIR = '\\\\10.205.4.20\\Odc_Temp_File\\archermind\\zixin.mei\\apk'
-DEMO_HOST_APK = SHARE_APK_DIR + '\\DemoHost-16.02.00.000-3cff59d-0721-release_signed.apk'
-# 实测大小（38959021 字节）只在安装失败时用于组织提示，不当安装门槛：
-# 共享盘上的包会被重新上传，拿固定字节数当白名单迟早会永远报「疑似没传完」。
-DEMO_HOST_APK_REF_SIZE = 38959021
 
 # INIT（让规则引擎重新走一遍初始化）在两条通道上**形态不同**，不能混用：
 #   · 老固件的 atomicbrain：INIT 是**广播** `brain.intent.action.INIT`，收件人
@@ -245,8 +241,8 @@ def dispatch_error(out: str, title: str = "") -> str:
             + "。排查顺序：①宿主有没有 MOCK 入口 —— 新固件的 atomicbrain 裁掉了"
               " .debug.DebugService，得靠 DemoHost（com.example.tpk.client）的"
               " .RuleMockService，缺包时本程序会自动从共享盘装；"
-              "②确认设备上装了 DemoHost 16.02（"
-              f"{DEMO_HOST_APK}）；"
+              "②确认设备上装了 DemoHost，安装源为共享目录"
+              f" {SHARE_APK_DIR} 中最新修改的 DemoHost APK；"
               "③am 的 start-service 输出里若带 'app is in background uid'，"
               "是刚 pm clear 完的瞬时状态，重试即可。")
 
@@ -493,6 +489,24 @@ def _zip_broken(path: str) -> str | None:
     return None
 
 
+def _find_demo_host_apk() -> str:
+    """从共享目录按文件名找 DemoHost，优先使用最新修改的 APK。"""
+    try:
+        with os.scandir(SHARE_APK_DIR) as entries:
+            latest = max(
+                (entry for entry in entries
+                 if 'demohost' in entry.name.casefold()
+                 and entry.name.casefold().endswith('.apk') and entry.is_file()),
+                key=lambda entry: (entry.stat().st_mtime_ns, entry.name.casefold()),
+                default=None,
+            )
+    except OSError as exc:
+        raise UiError(f'无法读取 DemoHost 安装目录 {SHARE_APK_DIR}：{exc}') from exc
+    if latest is None:
+        raise UiError(f'共享目录 {SHARE_APK_DIR} 中找不到文件名含 DemoHost 的 APK。')
+    return latest.path
+
+
 def ensure_demo_host(dev: Device, r: Runner | None = None) -> None:
     """确保 DemoHost（com.example.tpk.client）在位 —— 没有就从共享盘装。
 
@@ -506,18 +520,24 @@ def ensure_demo_host(dev: Device, r: Runner | None = None) -> None:
     """
     if _pkg_installed(dev, DEMO_HOST_PKG):
         return
+    # apk_share 也复用本模块的 SHARE_APK_DIR，安装时再导入。
+    from apk_share import package_of
+
     log = (r.log if r is not None else (lambda *_a, **_k: None))
-    log(f'设备上没有 {DEMO_HOST_PKG}（DemoHost），从共享盘装：{DEMO_HOST_APK}')
-    problem = _zip_broken(DEMO_HOST_APK)
+    apk = _find_demo_host_apk()
+    log(f'设备上没有 {DEMO_HOST_PKG}（DemoHost），从共享盘装：{apk}')
+    problem = _zip_broken(apk)
     if problem:
-        raise UiError(
-            f'需要 DemoHost 才能直投，但共享盘上的安装包不能用：{problem}。'
-            f'请先把 DemoHost 16.02 传到 {SHARE_APK_DIR} 再重跑。')
-    rc, out = _adb(dev, 'install', '-r', '-t', '-d', DEMO_HOST_APK)
+        raise UiError(f'DemoHost 安装包 {apk} 不能用：{problem}。')
+    pkg = package_of(apk)
+    if pkg != DEMO_HOST_PKG:
+        raise UiError(f'DemoHost 安装包 {apk} 的包名应为 {DEMO_HOST_PKG}，'
+                      f'实际为 {pkg or "无法读取"}。')
+    rc, out = _adb(dev, 'install', '-r', '-t', '-d', apk)
     if not _pkg_installed(dev, DEMO_HOST_PKG):
         raise UiError(
             f'从共享盘安装 DemoHost 失败（adb 退出码 {rc}）：{out.strip()[:400]}；'
-            f'安装源 {DEMO_HOST_APK}（正常约 {DEMO_HOST_APK_REF_SIZE} 字节）。')
+            f'安装源 {apk}。')
     log(f'DemoHost 已装好（{DEMO_HOST_PKG}）')
 
 
@@ -601,7 +621,7 @@ def resolve_channel(dev: Device, r: Runner | None = None) -> tuple[str, str]:
         '找不到可用的直投通道：'
         f'① {DISPATCH_ACTION} → {comp or "无服务"}；'
         f'② {CORE_DISPATCH_ACTION} → 无服务。'
-        f'② 需要有 {DEMO_HOST_PKG}（DemoHost 16.02），可从 {DEMO_HOST_APK} 安装；'
+        f'DemoHost（{DEMO_HOST_PKG}）须提供 .RuleMockService，安装源为 {SHARE_APK_DIR}；'
         '也检查一下 USB 线 / adb 有没有在抖（通道查询本身会抛异常，不会静默返回无服务）。')
 
 

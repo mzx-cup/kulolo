@@ -149,8 +149,8 @@ export function zoomGallery(): CardLangArt[] {
      语言就多一张那种语言的真机照片，不顶掉任何一张。单图卡同理：有素材图
      又有实拍时两张都摆出来（素材在前、实拍在后），不再用实拍顶掉素材。 */
   const shot = shotOf(state.cardZoomId);
-  // 省存储这两张卡只有一版卡面，素材库那张是设计稿示意；用户要求沉浸页
-  // 一律看真机实拍 —— 有实拍就只摆实拍，不再把示意素材图垫在前面。
+  // 省存储卡有实拍时，沉浸页只摆当前设备的实拍；没有实拍时退回素材库中
+  // 与沉浸页同款的真机卡面，不再展示旧版设计稿。
   if (shot && SHOT_ONLY.has(state.cardZoomId)) return [shotSlot(state.cardZoomId, shot)];
   if (langs.length) {
     if (shot) langs.push(shotSlot(state.cardZoomId, shot));

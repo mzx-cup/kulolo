@@ -13,8 +13,9 @@ import train_routes
 from phone_ctl import UiError
 from runtime_paths import find_adb
 from scenario_birthday import Runner, device_date, set_system_datetime
-from scenario_train_gate_api import dispatch, pause, post, select_gate_trip, select_train, trip_delay
+from scenario_train_gate_api import dispatch, pause, post, select_gate_trip, select_train, trip_delay, published_gate
 from scenario_train_sms import WRITE_LEAD_MINUTES
+from trip_environment import uses_test_cloud
 
 
 SCENARIOS = frozenset({"train_first_show", "train_gate", "train_gate_change"})
@@ -67,46 +68,50 @@ def read_counter(dev):
         raise UiError(f"无法读取火车提醒的共享额度（{exc}）。请重试额度检测。") from exc
 
 
-def _next_trip(scenario_id, params, day, r):
+def _next_trip(scenario_id, params, day, r, *, production=False):
     number = str(params.get("train_no") or "").strip().upper()
     station = str(params.get("train_station") or "").strip()
     origin = str(params.get("dep_city") or "").strip()
     destination = str(params.get("arr_city") or "").strip()
     if scenario_id == "train_gate_change":
         trip = select_gate_trip(day, r, number=number, station=station, origin=origin,
-                               destination=destination, new_gate=str(params.get("new_gate") or "").strip())
+                               destination=destination, new_gate=str(params.get("new_gate") or "").strip(),
+                               production=production)
         return trip.query["trainNumber"], trip.query["trainStation"], trip.depart
-    if origin and destination:
-        rows = train_routes.search(day, origin, destination, limit=40)
-        rows.sort(key=lambda row: (row["no"].upper() != number,
-                                   not "08:00" <= row.get("dep_t", "") < "22:00"))
-        choices = [(row["no"], row["from_station"]) for row in rows]
-        route = f"{origin} → {destination}"
-    else:
+    if not (origin or destination) and (number or station):
         if not (number and station):
-            raise UiError("请填写车次和出发站，或填写出发地和目的地，以便查找下一天的班次。")
-        choices = [(number, station)]
+            raise UiError("请同时填写车次和出发站，或留空自动选车。")
+        batches = [[{"no": number, "from_station": station}]]
         route = f"{number} {station}"
+    else:
+        batches = train_routes.candidate_batches(day, r, number=number, origin=origin, destination=destination)
+        route = (f"{origin or '任意出发地'} → {destination or '任意目的地'}"
+             if origin or destination else "上海及全国其他铁路枢纽")
     needs_gate = scenario_id == "train_gate"
     last_error = ""
-    for number, station in choices:
-        r.check()
-        try:
-            result = post("/api/train/status", {
-                "trainNumber": number, "trainStation": station, "depdate": day.isoformat(), "status": "dep",
-            })
-            item, depart = select_train(result, number, day.isoformat())
-        except UiError as exc:
-            last_error = str(exc)
-            continue
-        if (depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES)).date() != day:
-            continue
-        if item.get("trainCancelled") is True or item.get("train_cancelled") is True or trip_delay(item)[0]:
-            continue
-        gate = str(item.get("ticketChecker") or "").strip().removeprefix("检票口")
-        if needs_gate and not gate:
-            continue
-        return number, station, depart
+    tried = set()
+    for rows in batches:
+        for row in rows:
+            number, station = row["no"], row["from_station"]
+            if (number, station) in tried:
+                continue
+            tried.add((number, station))
+            r.check()
+            try:
+                query = {"trainNumber": number, "trainStation": station, "depdate": day.isoformat(), "status": "dep"}
+                result = (post("/api/train/status", query, production=True) if production
+                          else post("/api/train/status", query))
+                item, depart = select_train(result, number, day.isoformat())
+            except UiError as exc:
+                last_error = str(exc)
+                continue
+            if (depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES)).date() != day:
+                continue
+            if item.get("trainCancelled") is True or item.get("train_cancelled") is True or trip_delay(item)[0]:
+                continue
+            if needs_gate and not published_gate(item):
+                continue
+            return number, station, depart
     condition = "正点、触发窗口在当天且已公布检票口的" if needs_gate else "正点且触发窗口在当天的"
     detail = f"车次接口详情：{last_error}" if last_error else ""
     if not (origin and destination):
@@ -150,15 +155,11 @@ def prepare_run(dev, scenario_id, params, log, control):
     tomorrow = today + dt.timedelta(days=1)
     log(f"当天额度不够（已用 {used}，需要 {slots}），正在查询 {tomorrow} 的合格班次")
     try:
-        number, station, depart = _next_trip(scenario_id, params, tomorrow, r)
+        number, station, depart = _next_trip(scenario_id, params, tomorrow, r, production=not uses_test_cloud(dev))
     except UiError as exc:
-        # 测试环境只有「当天」有检票口，顺延到次日基本找不到合格班次；
-        # 把真实原因（额度不够）说清楚，别让它伪装成「候选路线都没有车」。
         raise UiError(
             f"当天火车提醒共享额度已用 {used}/{DAILY_LIMIT}，本次运行需要 {slots} 次下发"
-            f"（常态卡 + 变更卡都要查 TACS 日限），顺延到 {tomorrow} 也没有可用班次：{exc}"
-            " 测试环境只公布当天的检票口，请清掉手机上的当天额度记录后重跑，"
-            "或改用 mock 模式验证卡片样式。"
+            f"，顺延到 {tomorrow} 也没有可用班次：{exc}"
         ) from exc
     start = depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES)
     r.check()

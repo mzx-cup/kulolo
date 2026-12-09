@@ -213,47 +213,109 @@
   flex: none;
 }
 
-/* ── 主题选择器：换装（连衣裙）图标 ─────────────────────────────── */
-/* 注意：.icon-btn 的 width / display 在 _buttons.scss 里，它比本文件后 @use，
-   单类同名会覆盖这里，所以统一用 .icon-btn.theme-picker 提高权重。 */
-.icon-btn.theme-picker {
+/* ── 主题切换器：日/夜图标 + 预览卡片面板 ─────────────────────────
+   触发器是「小太阳 / 弯月」图标：深色主题显示弯月 + 闪烁小星，浅色主题
+   显示小太阳 —— 不用读文字就能知道这里点一下是换白天/夜晚。
+   颜色全部取当前主题主色（--sw-a1 / --sw-a2），换主题时跟着渐变；
+   图标外圈保留一圈柔光，悬停时太阳自转、月亮轻轻晃。 */
+.theme-orb-btn {
   position: relative;
-  /* .icon-btn 默认是 inline-grid（单图标居中），这里要并排放下衣服和箭头 */
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: auto;
-  padding: 0 9px;
-  min-width: 52px;
-  gap: 0;
+  gap: 5px;
+  height: 34px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background .18s var(--ease-out),
+              border-color .18s var(--ease-out),
+              transform .18s var(--ease-spring),
+              box-shadow .24s var(--ease-out);
 }
-.theme-chip {
+.theme-orb-btn:hover {
+  background: var(--panel-3);
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -14px var(--accent-glow);
+}
+.theme-orb-btn:active { transform: translateY(1px) scale(.97); }
+.theme-orb-btn:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* 图标本体 */
+.theme-icon {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 21px;
   height: 21px;
-  color: var(--amber);
-  transition: transform .24s var(--ease-spring), color .2s var(--ease-out);
+  flex: none;
 }
-.theme-chip svg { width: 21px; height: 21px; display: block; }
-.theme-picker:hover .theme-chip { transform: translateY(-1px) scale(1.08); }
-.theme-caret {
+/* 图标外圈柔光：用当前主题的主色淡淡晕开，让图标像一颗小灯 */
+.ti-glow {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%,
+    color-mix(in srgb, var(--sw-a1, #ffd6ea) 42%, transparent), transparent 70%);
+  opacity: .55;
+  transition: opacity .26s var(--ease-out), transform .3s var(--ease-spring);
+  pointer-events: none;
+}
+.theme-icon svg {
+  position: relative;
+  grid-area: 1 / 1;
+  width: 21px;
+  height: 21px;
+  overflow: visible;
+  transition: transform .34s var(--ease-spring), opacity .26s var(--ease-out);
+}
+/* 深色主题：露月亮，藏太阳；浅色主题反过来。
+   两个图都留在 DOM 里，切换时是交叉淡入淡出而不是硬切换。 */
+.ti-sun { opacity: 0; transform: scale(.55) rotate(-40deg); }
+.ti-moon { opacity: 1; transform: none; }
+:root[data-theme="light"] .ti-sun { opacity: 1; transform: none; }
+:root[data-theme="light"] .ti-moon { opacity: 0; transform: scale(.55) rotate(40deg); }
+
+/* 月亮旁的星星慢慢眨眼 */
+.ti-star { animation: twinkle 2.8s ease-in-out infinite; transform-origin: center; }
+.ti-star-b { animation-delay: 1.1s; }
+@keyframes twinkle {
+  0%, 100% { opacity: .45; transform: scale(.8); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
+.theme-orb-btn:hover .ti-glow,
+.theme-orb-btn.open .ti-glow { opacity: .95; transform: scale(1.12); }
+.theme-orb-btn:hover .ti-sun { transform: rotate(45deg); }
+.theme-orb-btn:hover .ti-moon { animation: moonBob .6s var(--ease-spring); }
+@keyframes moonBob {
+  0% { transform: rotate(0deg); }
+  35% { transform: rotate(-9deg) scale(1.08); }
+  100% { transform: rotate(0deg); }
+}
+
+.orb-caret {
   display: inline-grid;
   place-items: center;
-  margin-left: 4px;
-  opacity: .8;
-  transition: transform .2s var(--ease-out);
+  transition: transform .26s var(--ease-spring), color .18s;
 }
-/* 箭头单独收窄，别跟着 .icon-btn svg 的 18px 走 */
-.icon-btn.theme-picker .theme-caret svg { width: 11px; height: 11px; }
-.theme-picker:hover .theme-caret { transform: rotate(180deg); }
+.orb-caret svg { width: 10px; height: 10px; }
+.theme-orb-btn.open .orb-caret { transform: rotate(180deg); }
+.theme-orb-btn:hover, .theme-orb-btn.open { color: var(--ink); }
 
+/* ── 浮层面板 ─────────────────────────────────────────────────── */
 .theme-menu {
   position: fixed;
-  top: calc(var(--topbar-h) + 8px);
+  top: calc(var(--topbar-h) + 10px);
   right: 24px;
   z-index: 200;
-  width: min(330px, calc(100vw - 48px));
+  width: min(372px, calc(100vw - 32px));
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-xl);
   background: var(--panel);
@@ -262,13 +324,18 @@
   box-shadow: var(--shadow-pop);
   opacity: 0;
   pointer-events: none;
-  transform: translateY(-10px) scale(.96);
-  transition: opacity .25s var(--ease-out), transform .25s var(--ease-out);
+  transform: translateY(-12px) scale(.95);
+  transform-origin: top right;
+  transition: opacity .26s var(--ease-out),
+              transform .34s var(--ease-out),
+              visibility .34s;
+  visibility: hidden;
 }
 .theme-menu.open {
   opacity: 1;
   pointer-events: auto;
   transform: none;
+  visibility: visible;
 }
 .theme-menu::before {
   content: "";
@@ -287,7 +354,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 16px 18px 14px;
+  padding: 15px 16px 13px 18px;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
@@ -303,8 +370,8 @@
 }
 .theme-menu-kicker::before {
   content: "";
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--amber);
   box-shadow: 0 0 10px var(--accent-glow);
@@ -319,81 +386,155 @@
   background: transparent;
   color: var(--ink-3);
   cursor: pointer;
-  transition: background .18s, color .18s, transform .14s var(--ease-spring);
+  transition: background .18s, color .18s, transform .18s var(--ease-spring);
 }
 .theme-menu-close:hover { background: var(--panel-2); color: var(--ink); transform: rotate(90deg); }
-.theme-menu-close svg { width: 16px; height: 16px; }
+.theme-menu-close svg { width: 15px; height: 15px; }
 
-.theme-menu-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+/* 两列卡片网格：每个主题一张会「亮起来」的迷你界面缩略图 */
+.theme-menu-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
   padding: 10px;
-  max-height: 340px;
+  max-height: min(360px, 62vh);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .theme-option {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 12px 14px;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--radius-lg);
+  border-radius: 16px;
   background: transparent;
   color: var(--ink-2);
-  font: 13px/1.45 var(--sans);
   cursor: pointer;
   text-align: left;
-  transition: all .2s var(--ease-out);
+  overflow: hidden;
+  /* 展开时按顺序逐个弹入。延时只加在 opacity / transform 上：
+     若整体 delay，hover 的描边和投影也会跟着慢半拍，最后一张要等 180ms。 */
+  opacity: 0;
+  transform: translateY(6px) scale(.97);
+  transition: opacity .3s var(--ease-out) var(--d, 0ms),
+              transform .3s var(--ease-out) var(--d, 0ms),
+              border-color .2s var(--ease-out),
+              box-shadow .24s var(--ease-out);
+}
+.theme-menu.open .theme-option {
+  opacity: 1;
+  transform: none;
+  --d: calc(var(--i, 0) * 28ms + 40ms);
 }
 .theme-option:hover {
-  background: var(--panel-2);
-  color: var(--ink);
-  transform: translateX(3px);
-  border-color: color-mix(in srgb, var(--amber) 30%, transparent);
+  border-color: color-mix(in srgb, var(--amber) 38%, transparent);
+  box-shadow: 0 12px 26px -18px var(--accent-glow);
 }
 .theme-option.on {
-  background: color-mix(in srgb, var(--amber) 14%, transparent);
-  color: var(--amber);
   border-color: var(--amber-line);
   box-shadow: inset 0 0 0 1px var(--amber-line);
 }
-.theme-option-dot {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  border-radius: 50%;
-  border: 2px solid var(--amber);
-  background: transparent;
+
+/* 迷你窗口预览 */
+.theme-prev {
   position: relative;
-  transition: all .2s var(--ease-out);
+  display: block;
+  height: 62px;
+  background: var(--t-bg, #111);
+  overflow: hidden;
 }
-.theme-option-dot::after {
-  content: "";
+/* 两团主色光斑 */
+.tp-orb {
   position: absolute;
-  inset: 3px;
   border-radius: 50%;
-  background: var(--amber);
-  opacity: 0;
-  transition: opacity .2s var(--ease-out);
-}
-.theme-option.on .theme-option-dot::after { opacity: 1; }
-.theme-option-name {
-  font-weight: 600;
-  white-space: nowrap;
-  min-width: 0;
-  letter-spacing: .01em;
-}
-.theme-option-desc {
-  margin-left: auto;
-  min-width: 0;
-  font: 10px/1.4 var(--mono);
-  color: var(--ink-3);
+  filter: blur(14px);
   opacity: .72;
+  transition: transform .5s var(--ease-out);
+}
+.tp-orb-a { width: 54px; height: 54px; left: -10px; top: -16px; background: var(--t-a1); }
+.tp-orb-b { width: 44px; height: 44px; right: -8px; bottom: -18px; background: var(--t-a2); }
+/* 浅色主题（象牙纸感）的背景接近纯白，主色光斑得压重一点才看得见，
+   否则那块缩略图看起来只是一片白。 */
+.theme-option.is-light .tp-orb { opacity: .95; }
+.theme-option.is-light .tp-bar { background: color-mix(in srgb, var(--t-a1) 46%, transparent); }
+.theme-option:hover .tp-orb-a { transform: translate(6px, 4px) scale(1.12); }
+.theme-option:hover .tp-orb-b { transform: translate(-5px, -4px) scale(1.12); }
+/* 顶栏条 + 两块「卡片」，让缩略图一眼像这个产品的界面 */
+.tp-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--t-a1) 34%, transparent);
+}
+.tp-card {
+  position: absolute;
+  bottom: 8px;
+  height: 22px;
+  border-radius: 6px;
+  /* 卡片面用主题色淡淡染一层，而不是固定白色：浅色主题（象牙纸感）的
+     预览底几乎纯白，白卡片会整块消失。 */
+  background: color-mix(in srgb, var(--t-a1) 14%, rgba(255, 255, 255, .12));
+  border: 1px solid color-mix(in srgb, var(--t-a1) 34%, transparent);
+}
+.tp-card-a { left: 8px; width: 42%; border-left: 2px solid var(--t-a1); }
+.tp-card-b { right: 8px; width: 32%; border-left: 2px solid var(--t-a2); }
+
+.theme-option-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 9px 9px;
+  min-width: 0;
+}
+.theme-option-name {
+  font: 600 11.5px/1.3 var(--sans);
+  color: var(--ink);
+  letter-spacing: .01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.theme-option.on .theme-option-name { color: var(--amber); }
+.theme-option-desc {
+  font: 9.5px/1.35 var(--mono);
+  color: var(--ink-4);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   letter-spacing: .02em;
 }
 
+/* 选中勾：右上角小圆章，只在当前主题上出现 */
+.theme-option-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 17px;
+  height: 17px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--amber);
+  color: var(--on-accent);
+  box-shadow: 0 2px 8px -2px var(--accent-glow);
+  opacity: 0;
+  transform: scale(.4);
+  transition: opacity .22s var(--ease-out), transform .28s var(--ease-spring);
+}
+.theme-option-check svg { width: 10px; height: 10px; }
+.theme-option.on .theme-option-check { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ti-star, .theme-orb-btn:hover .ti-moon { animation: none; }
+  .theme-menu, .theme-option { transition-duration: .01ms; }
+}
+@media (max-width: 620px) {
+  /* 窄屏顶栏按钮只剩图标，触发球要能独立站住 */
+  .theme-menu { right: 12px; top: calc(var(--topbar-h) + 10px); }
+  .theme-menu-grid { grid-template-columns: 1fr 1fr; }
+}

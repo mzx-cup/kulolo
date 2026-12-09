@@ -1,4 +1,4 @@
-"""航班测试业务数据事务：查询/手填 → PUSH 计划态 → 原样恢复。"""
+"""正式环境查询航班，测试环境可模拟业务状态并恢复原数据。"""
 from __future__ import annotations
 
 import copy
@@ -9,13 +9,14 @@ import re
 import threading
 import urllib.request
 import uuid
+from collections import deque
 from contextlib import contextmanager
 
 import flight_routes
 from phone_ctl import UiError
 from runtime_paths import state_dir
+from trip_environment import PRODUCTION_URL, TEST_URL, uses_test_cloud
 
-BASE_URL = "https://test-os-atomic.transsion-os.com"
 _lock = threading.Lock()
 
 # 「上次这趟城市对用的是哪班」记在状态目录里：同城对下次一键运行先试它，
@@ -50,14 +51,6 @@ def remember_flight(dep_city: str, arr_city: str, number: str) -> None:
     except OSError:
         pass
 
-# 接口只支持按航班号查询，没有「按城市/时间搜航班」的入参（不带 flightNo 直接 400），
-# 所以「自动找一班能出的」只能靠一个候选池逐个查。池子按「上海→北京、当天有真实
-# 计划时刻」挑，留空时按顺序挑第一个可用的；用户填了航班号时先试它，取消/没有
-# 当日航班再顺着池子找下一班。
-DEFAULT_CANDIDATES = ("FM9101", "MU5137", "MU5189", "HO1251",
-                      "CA1502", "FM9103", "MU5101", "CA1858")
-
-
 def is_cancelled(row) -> str:
     """航班是否已取消；是则返回接口给的取消文案，否则返回空串。
 
@@ -74,20 +67,28 @@ def is_cancelled(row) -> str:
     return ""
 
 
-def post(path, body):
+class FlightLookupError(UiError):
+    """The flight service rejected a query for a particular candidate."""
+
+
+def post(path, body, *, production=False):
+    if production and path != "/api/flight/detail":
+        raise UiError("正式环境的航班客户端只允许查询业务数据")
+    base_url = PRODUCTION_URL if production else TEST_URL
     headers = {"Content-Type": "application/json"}
-    token = os.environ.get("FLIGHT_TEST_API_TOKEN", "").strip()
+    token = "" if production else os.environ.get("FLIGHT_TEST_API_TOKEN", "").strip()
     if token:
         headers["Authorization"] = token if token.startswith("Bearer ") else "Bearer " + token
-    request = urllib.request.Request(BASE_URL + path, method="POST", headers=headers,
+    request = urllib.request.Request(base_url + path, method="POST", headers=headers,
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"))
     try:
         with urllib.request.urlopen(request, timeout=25) as response:
             result = json.load(response)
     except (OSError, ValueError) as exc:
-        raise UiError(f"航班测试接口 {path} 请求失败：{exc}") from exc
+        raise UiError(f"航班接口 {path} 请求失败：{exc}") from exc
     if not isinstance(result, dict) or result.get("code") != 0:
-        raise UiError(f"航班测试接口 {path} 返回失败：{str(result)[:400]}")
+        error = FlightLookupError if path == "/api/flight/detail" else UiError
+        raise error(f"航班接口 {path} 返回失败：{str(result)[:400]}")
     return result
 
 
@@ -98,68 +99,99 @@ def _time(value):
         raise UiError(f"接口计划起降时间无效：{value}") from exc
 
 
+def _candidate_flights(number, origin, destination, phase, lead, runner):
+    seen = set()
+    if number and not (origin or destination):
+        seen.add((number, "", ""))
+        yield number, "", ""
+
+    def daytime(row):
+        text = row.get("arr_t") if phase == "baggage" else row.get("dep_t")
+        try:
+            hour = int((text or "").split(":")[0])
+        except ValueError:
+            return 2
+        if phase != "baggage":
+            hour = (hour - lead) % 24
+        return 0 if 8 <= hour < 22 else 1
+
+    def route_candidates(start, end):
+        if runner:
+            runner.check()
+        # Online schedules add flight numbers that did not exist when the local index was built.
+        online = flight_routes.live_candidates(start, end)
+        rows = online + flight_routes.candidates(start, end)
+        priority = number or (last_flight(start, end) if origin and destination else "")
+        rows.sort(key=lambda row: (row["no"] != priority, daytime(row)))
+        if origin and destination and rows and priority:
+            yield priority, start, end
+        for row in rows:
+            yield row["no"], start, end
+
+    previous_scope = None
+    for scope, routes in flight_routes.route_groups(origin, destination):
+        if runner and scope and scope != previous_scope:
+            runner.step(f"查询{scope}的候选航班")
+        previous_scope = scope
+        pools = deque(route_candidates(start, end) for start, end in routes)
+        while pools:
+            pool = pools.popleft()
+            item = next(pool, None)
+            if item is None:
+                continue
+            pools.append(pool)
+            if item not in seen:
+                seen.add(item)
+                yield item
+
+
+def _route_matches(row, start, end):
+    def matches(city, *names):
+        if not city:
+            return True
+        known = {flight_routes.normalize_city(name) for name in names if name}
+        known.intersection_update(flight_routes.cities())
+        return not known or city in known
+
+    return (matches(start, row.get("FlightDep"), row.get("FlightDepAirport"))
+            and matches(end, row.get("FlightArr"), row.get("FlightArrAirport")))
+
+
 def prepare(day, number, source, lead_hours, manual, window_day=None, phase="checkin", records=None, delay_minutes=60,
-            dep_city="", arr_city=""):
+            dep_city="", arr_city="", runner=None, production=False):
     if source not in ("query", "manual"):
         raise UiError("航班信息来源只能是自动查询或手动填写")
     number = number.strip().upper()
     if number and not re.fullmatch(r"(?:[A-Z]{2,3}\d{2,4}|\d[A-Z]\d{3,4})", number):
         raise UiError("航班号格式无效，例如 FM9101")
+    if production and source == "manual":
+        raise UiError("正式环境按实际航班数据触发。请选「自动查询真实航班」，可指定真实航班号。")
     if source == "manual" and not number:
         raise UiError("手动填写必须提供航班号")
-    # 手动填写时只用用户给的航班号；自动查询时按「出发城市→到达城市」从离线索引
-    # 里取候选（接口没有按城市搜班次的入参，只能这么补）。同城对上次成功的那班
-    # 排最前，它被取消/停飞就顺延到下一班 —— 这既满足「下次一键运行自动换航班」，
-    # 也不会永远钉在上海→北京那几条写死的候选上。
     errors = []
-    dep_key = flight_routes.normalize_city(dep_city) if dep_city else ""
-    arr_key = flight_routes.normalize_city(arr_city) if arr_city else ""
-    if source == "manual":
-        candidates = [number]
-    else:
-        pool = []
-        clock = {}
-        if dep_key and arr_key:
-            pool = []
-            for row in flight_routes.candidates(dep_key, arr_key):
-                pool.append(row["no"])
-                clock[row["no"]] = (row.get("dep_t") or "", row.get("arr_t") or "")
-            # 班次按起飞时刻排序，直接取第一条会拿到 06:25 这种早班，把手机时间
-            # 推到凌晨 00:24 去等卡。优先挑「提醒窗口落在 08:00~22:00」的班次，
-            # 找不到再退回原顺序（凌晨也能出卡，只是不便于观察）。
-            def _daytime(number, phase=phase, lead=lead_hours, clock=clock):
-                dep_t, arr_t = clock.get(number, ("", ""))
-                text = arr_t if phase == "baggage" else dep_t
-                try:
-                    hour = int(text.split(":")[0])
-                except (ValueError, IndexError):
-                    return 2
-                if phase != "baggage":
-                    hour = (hour - int(lead)) % 24
-                return 0 if 8 <= hour < 22 else 1
-            pool.sort(key=_daytime)
-            if not pool:
-                # 用户明确指定了城市对就不能偷偷飞回默认的上海→北京：那样卡面
-                # 城市对跟他填的完全不符。重庆→成都这种没有航班的线路直接说清楚。
-                raise UiError(f"{dep_key}→{arr_key} 没有真实航班（离线班次表里没有这条城市对）。"
-                              f"这两个城市之间可能只能坐火车，请换一对城市，或把「航班信息」改成「手动填写测试行程」")
-        if not pool:
-            pool = list(DEFAULT_CANDIDATES)
-        candidates = []
-        if number:
-            candidates.append(number)
-        remembered = last_flight(dep_key, arr_key) if dep_key and arr_key else ""
-        if remembered:
-            candidates.append(remembered)
-        candidates.extend(x for x in pool if x != number and x != remembered)
-        seen = set()
-        candidates = [x for x in candidates if not (x in seen or seen.add(x))]
-    for candidate in candidates:
+    dep_key = flight_routes.normalize_city(dep_city)
+    arr_key = flight_routes.normalize_city(arr_city)
+    candidates = ([(number, "", "")] if source == "manual"
+                  else _candidate_flights(number, dep_key, arr_key, phase, lead_hours, runner))
+    looked_up = {}
+    lookup = (lambda path, query: post(path, query, production=True)) if production else post
+    for candidate, start_city, end_city in candidates:
+        if runner:
+            runner.check()
         query = {"flightNo": candidate, "flightDate": day.isoformat()}
-        original = post("/api/flight/detail", query)
+        try:
+            if candidate not in looked_up:
+                looked_up[candidate] = lookup("/api/flight/detail", query)
+            original = looked_up[candidate]
+        except FlightLookupError as exc:
+            if source == "manual":
+                raise
+            errors.append(f"{candidate}：{exc}")
+            continue
         rows = (original.get("data") or {}).get("flights") or []
         matching = [row for row in rows if row.get("FlightNo", "").upper() == candidate
-                    and str(row.get("FlightDeptimePlanDate", "")).startswith(day.isoformat())]
+                    and str(row.get("FlightDeptimePlanDate", "")).startswith(day.isoformat())
+                    and _route_matches(row, start_city, end_city)]
         if source == "manual":
             depart = dt.datetime.combine(day, dt.time(int(manual["depart_hour"]), int(manual["depart_minute"])))
             arrive = dt.datetime.combine(day, dt.time(int(manual["arrive_hour"]), int(manual["arrive_minute"])))
@@ -191,16 +223,48 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
                 # 且不看取消状态，结果一直拿那趟被取消的航班推 PUSH，卡必然出不来。
                 errors.append(f"{candidate} 当天已取消（{cancelled}），已自动改查下一班")
                 continue
-            depart = _time(row.get("FlightDeptimePlanDate"))
-            arrive = _time(row.get("FlightArrtimePlanDate"))
+            try:
+                depart = _time(row.get("FlightDeptimePlanDate"))
+                arrive = _time(row.get("FlightArrtimePlanDate"))
+            except UiError as exc:
+                errors.append(f"{candidate}：{exc}")
+                continue
         else:
             errors.append(candidate + " 无当日真实航班")
             continue
-        effective_depart = depart + dt.timedelta(minutes=delay_minutes if phase == "delay" else 0)
+        if arrive <= depart:
+            errors.append(candidate + " 计划到达时间不晚于出发时间")
+            continue
+        effective_depart = depart
+        if phase == "delay":
+            if production:
+                try:
+                    effective_depart = _time(row.get("FlightDeptimeReadyDate"))
+                except UiError:
+                    errors.append(candidate + " 未公布预计起飞时间")
+                    continue
+                if effective_depart <= depart or not any(
+                        text in str(row.get("FlightState") or "").lower() for text in ("延误", "delay")):
+                    errors.append(candidate + " 未公布有效延误")
+                    continue
+            else:
+                effective_depart += dt.timedelta(minutes=delay_minutes)
+        if production and phase in ("baggage", "transfer"):
+            try:
+                arrive = _time(row.get("FlightArrtimeDate"))
+            except UiError:
+                errors.append(candidate + " 尚未发布实际抵达时间")
+                continue
+            if arrive <= depart:
+                errors.append(candidate + " 实际抵达时间无效")
+                continue
         start = (arrive - dt.timedelta(minutes=1) if phase == "baggage"
                  else effective_depart - dt.timedelta(hours=lead_hours, minutes=1))
         if start.date() != (window_day or day):
-            errors.append(candidate + " 提醒窗口不在手机当前测试日")
+            errors.append(candidate + " 提醒窗口不在手机当前日期")
+            continue
+        if phase in ("baggage", "transfer") and (arrive + dt.timedelta(minutes=6)).date() != (window_day or day):
+            errors.append(candidate + " 抵达后触发窗口不在手机当前日期")
             continue
         if records is not None and phase in ("checkin", "delay"):
             from flight_state import checkin_blocker
@@ -212,6 +276,16 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
                     raise UiError(candidate + "：" + reason)
                 errors.append(candidate + "：" + reason)
                 continue
+        if phase == "baggage" and not str(row.get("BaggageID") or "").strip():
+            if number:
+                raise UiError(f"{candidate} 没有公布行李转盘号，请换一班或清空航班号自动查找")
+            errors.append(f"{candidate} 未公布转盘号")
+            continue
+        if production:
+            return dict(query=query, row=row, depart=depart, effective_depart=effective_depart,
+                        arrive=arrive, source=source, requested=number, skipped=errors,
+                        dep_city=start_city or dep_key, arr_city=end_city or arr_key,
+                        business_simulation=False, server_restored=False)
         payload = copy.deepcopy(original)
         payload.update(query)
         data = payload.setdefault("data", {})
@@ -224,28 +298,19 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
         if phase == "delay":
             row.update(FlightState="延误", FlightDeptimeReadyDate=effective_depart.isoformat(" "),
                        FlightArrtimeReadyDate=(arrive + dt.timedelta(minutes=delay_minutes)).isoformat(" "))
-        if phase == "baggage" and not str(row.get("BaggageID") or "").strip():
-            # 转盘号只在部分航班上公布。自动查询时不能因为第一班没公布就整条
-            # 线路失败 —— 继续试候选池里的下一班；用户点名要的航班才直接报错。
-            if number:
-                if source == "manual":
-                    raise UiError(f"手填行程 {candidate} 接口里没有行李转盘号，"
-                                  "请把「转盘号（手填）」也填上（例如 12）")
-                raise UiError(f"{candidate} 真实航班接口没有行李转盘号，无法验证行李转盘卡，"
-                              "请换一班已公布转盘号的航班，或清空航班号让系统自动挑")
-            errors.append(f"{candidate} 接口没有公布行李转盘号，已试下一班")
-            continue
         data["flights"] = [row]
         return dict(query=query, original=original, payload=payload, row=row, depart=depart,
-                    arrive=arrive, source=source, requested=number, skipped=errors,
-                    dep_city=dep_key, arr_city=arr_key)
-    hint = ("；".join(errors) or "接口没有返回当天的真实航班")
-    if dep_key and arr_key:
-        hint += f"。{dep_key}→{arr_key} 当天没有可用航班（已排除取消的班次）；可以换一对城市，或把「航班信息」改成「手动填写测试行程」"
-    else:
-        hint += ("。测试接口只能按航班号逐个查询，不能按城市/时间搜班次；"
-                 "候选池里当天没有可用航班时，请把「航班信息」改成「手动填写测试行程」自己指定航线时间")
-    raise UiError("没有找到可用航班：" + hint)
+                    arrive=arrive, effective_depart=effective_depart, source=source, requested=number, skipped=errors,
+                    dep_city=start_city or dep_key, arr_city=end_city or arr_key,
+                    business_simulation=True, server_restored=True)
+    tail = "可更换路线或指定真实航班号。" if production else "可更换路线或手动填写测试行程。"
+    if dep_key and arr_key and not errors:
+        raise UiError(f"{dep_key} → {arr_key} 没有真实航班候选。{tail}")
+    scope = f"{dep_key or '任意出发地'} → {arr_key or '任意目的地'}" if dep_key or arr_key else "上海及全国其他城市"
+    hint = "；".join(errors[:8])
+    if len(errors) > 8:
+        hint += f"；共排除 {len(errors)} 个候选"
+    raise UiError(f"{day} {scope}没有找到可用航班。{hint}。{tail}")
 
 
 def _business(response):
@@ -257,19 +322,20 @@ def _business(response):
 def prepared_data(dev, r, *, day, number, source, lead_hours, manual, window_day=None, phase="checkin", records=None, delay_minutes=60,
                   dep_city="", arr_city=""):
     if not _lock.acquire(blocking=False):
-        raise UiError("另一个航班测试正在准备/恢复服务端数据，请等待结束")
+        raise UiError("另一个航班场景正在运行，请等待结束")
     try:
-        # 只读环境断言；生产环境不得覆盖测试业务或继续写短信。
-        env = dev.shell("content call --uri content://com.transsion.atomic.client.channel.provider --method getCloudEnv")
-        if "cloud_environment_type=1" not in env:
-            raise UiError("手机未确认使用测试环境，已停止航班数据准备")
-        r.step("查询并保存航班原始数据")
+        production = not uses_test_cloud(dev)
+        r.step("查询正式环境真实航班" if production else "查询并保存测试环境航班原始数据")
         plan = prepare(day, number, source, lead_hours, manual, window_day, phase, records, delay_minutes,
-                      dep_city, arr_city)
-        for reason in plan.get("skipped", []):
+                       dep_city, arr_city, runner=r, production=production)
+        for reason in plan.get("skipped", [])[:8]:
             r.log("候选业务条件不满足，写短信前跳过：" + reason)
         r.ok(f"{plan['query']['flightNo']} {plan['depart']:%Y-%m-%d %H:%M}，"
              + ("采用真实接口航线/计划时间" if source == "query" else "采用手填测试行程"))
+        if production:
+            yield plan
+            remember_flight(plan["dep_city"], plan["arr_city"], plan["query"]["flightNo"])
+            return
         folder = state_dir() / "flight-api-recovery"
         folder.mkdir(parents=True, exist_ok=True)
         backup = folder / (uuid.uuid4().hex + ".json")

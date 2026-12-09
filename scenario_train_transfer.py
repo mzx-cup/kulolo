@@ -109,7 +109,7 @@ def card_texts(lang: str) -> dict[str, str]:
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,
         mode: str = "mock",
         trigger_app: str = "", drop_other: str = "1",
-        train_no: str = "G12", train_station: str = "上海虹桥", travel_date: str = "",
+        train_no: str = "", train_station: str = "", travel_date: str = "",
         dep_city: str = "", arr_city: str = "",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """直投一张火车版接驳卡并等它露出来。

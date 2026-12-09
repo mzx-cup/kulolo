@@ -286,9 +286,10 @@
 
 /* ── 主题菜单：从顶部轻盈落下 + 回正 ───────────────────────────── */
 .theme-menu {
-  transform: translateY(-12px) scale(.96);
+  transform: translateY(-12px) scale(.95);
   transform-origin: top right;
-  transition: transform .3s var(--ease-out), opacity .25s var(--ease-out);
+  transition: transform .34s var(--ease-out), opacity .26s var(--ease-out),
+    visibility .34s;
 }
 .theme-menu.open { transform: none; }
 

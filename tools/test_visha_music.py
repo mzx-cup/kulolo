@@ -107,6 +107,24 @@ class CardTests(unittest.TestCase):
 
 
 class TriggerTests(unittest.TestCase):
+    def test_widget_service_missing_refreshes_and_retries_same_rule(self):
+        dev = Mock()
+        dev.shell.return_value = "package:/system/app/Visha.apk"
+        eligible = {"can_show": True, "hit_reasons": "SEARCH>=3", "raw": "true"}
+        hit = card_probe.CardHit("home", "音乐与视频", "音乐与视频")
+        with patch.object(visha, "_prepare"), \
+             patch.object(visha, "prepare_first_launch"), \
+             patch.object(visha.locale_switch, "read_locale", return_value="zh-CN"), \
+             patch.object(visha, "query_music_eligibility", return_value=eligible), \
+             patch.object(visha, "_trigger_and_watch", side_effect=[
+                 visha.VishaConfigError("Visha 缺少 WidgetService"),
+                 (hit, eligible)]) as trigger, \
+             patch.object(visha, "refresh_cloud_config", return_value=True) as refresh:
+            result = visha.run(dev, confirm_fn=Mock(return_value=True))
+        self.assertTrue(result["ok"])
+        self.assertEqual(trigger.call_count, 2)
+        refresh.assert_called_once_with(dev, trigger.call_args.args[1], required="getWidgetService")
+
     @patch.object(visha, "_pause")
     @patch.object(visha.locale_switch, "read_locale", return_value="ar-SA")
     @patch.object(visha.card_inject, "ensure_demo_host")
@@ -123,9 +141,9 @@ class TriggerTests(unittest.TestCase):
         dev.shell_timeout.return_value = (
             "getIntentDefinition response=IntentDefinitionResponse(code=0)\n"
             "getWidgetService response=WidgetServiceResponse(code=0)")
-        visha.refresh_localized_config(dev, runner)
+        visha.refresh_cloud_config(dev, runner)
         dev.tap_node.assert_called_once_with(button)
-        self.assertIn("已更新", runner.ok.call_args.args[0])
+        self.assertIn("已响应", runner.ok.call_args.args[0])
 
     def test_new_home_without_logo_is_ready(self):
         home = [node(rid=rid, pkg=visha.PACKAGE) for rid in (
@@ -223,13 +241,42 @@ class TriggerTests(unittest.TestCase):
         visha._deliver(Mock(), Mock(), send)
         send.assert_called_once()
 
-    def test_rule_diagnosis_reports_daily_quota(self):
+    def test_interval_diagnosis_uses_current_visha_rule_thread(self):
         dev = Mock()
-        dev.shell.return_value = (
-            "I/TAB.DayCountAbility: isAbilityMatch:value=2 count=2\n"
-            "I/TAB.RuleManager: isRuleMatch AND not match:sb=9,13,18,22, ruleId=10104"
+        dev.shell_timeout.return_value = (
+            "12-07 10:55:00.708 4098 4577 I TAB.RuleManager: AND not match:sb=9, ruleId=10105\n"
+            "12-07 10:55:00.709 4098 4577 I TAB.MinTimeIntervalAbility: isAbilityMatch:formatStr=2026-12-07 12_35_51\n"
+            "12-07 10:55:00.709 4098 4577 I TAB.MinTimeIntervalAbility: isAbilityMatch:value=2 type=HOUR\n"
+            "12-07 10:55:00.709 4098 4577 I TAB.RuleManager: AND not match:sb=9,13,18,21, ruleId=10104"
         )
-        self.assertIn("每日额度为 2", visha.diagnose_rule_miss(dev))
+        self.assertIn("12月07日 14:35:51", str(visha.min_interval_blocker(dev, "12-07 10:55:00.000")))
+        first = dev.shell_timeout.return_value
+        dev.shell_timeout.return_value = first + "\n12-07 10:55:00.710 4098 4576 I TAB.RuleManager: sendIntent ruleId=10104"
+        self.assertIsNone(visha.min_interval_blocker(dev, "12-07 10:55:00.000"))
+        dev.shell_timeout.return_value = first.replace("ruleId=10104", "ruleId=10057")
+        self.assertIsNone(visha.min_interval_blocker(dev, "12-07 10:55:00.000"))
+
+    def test_interval_retry_advances_to_rule_timestamp_and_retries(self):
+        from datetime import datetime
+
+        dev = Mock()
+        dev.shell.return_value = "package:/system/app/Visha.apk"
+        eligible = {"can_show": True, "hit_reasons": "SEARCH>=3", "raw": "true"}
+        hit = card_probe.CardHit("home", "音乐与视频", "音乐与视频")
+        blocked = visha.VishaIntervalError("两小时间隔未满", datetime(2026, 12, 7, 14, 35, 51))
+        with patch.object(visha, "_prepare"), \
+             patch.object(visha, "prepare_first_launch"), \
+             patch.object(visha.locale_switch, "read_locale", return_value="zh-CN"), \
+             patch.object(visha, "query_music_eligibility", return_value=eligible), \
+             patch.object(visha, "_trigger_and_watch", side_effect=[blocked, (hit, eligible)]) as trigger, \
+             patch.object(visha.fast_clock, "read_clock_text", return_value="2026-12-07 10:55:00"), \
+             patch.object(visha.fast_clock, "set_datetime", return_value=True) as advance, \
+             patch.object(visha, "_pause"):
+            result = visha.run(dev, confirm_fn=Mock(return_value=True))
+        self.assertEqual(trigger.call_count, 2)
+        self.assertEqual(advance.call_args.args[1:4], (blocked.retry_at.date(), 14, 35))
+        self.assertEqual(advance.call_args.kwargs, {"second": 53, "pulse": False})
+        self.assertEqual(result["interval_retry_at"], "2026-12-07 14:35:53")
 
     def test_day_quota_detector_ignores_other_rule_lines(self):
         dev = Mock()
@@ -272,6 +319,7 @@ class TriggerTests(unittest.TestCase):
     def run_case(self, headset="connected", hit=True, dispatched=True, eligible=True):
         dev = Mock()
         dev.shell.return_value = "package:/data/app/visha/base.apk"
+        dev.shell_timeout.return_value = ""
         dev.screenshot_png.return_value = b"diagnostic screenshot"
         dev.screen_size.return_value = (1080, 2364)
         dev.launcher_visible.return_value = True

@@ -39,17 +39,20 @@ export function isInlineParam(p: { key: string; inline?: boolean } | string): bo
 export const MANUAL_FLIGHT_KEYS = ["depart_hour", "depart_minute", "arrive_hour", "arrive_minute",
   "from_city", "from_code", "from_terminal", "to_city", "to_code", "to_terminal",
   "checkin_table", "baggage_no"];
-/** 自动查询时隐藏的字段。转盘号例外：自动查询也可能要手工指定。 */
-const HIDE_WHEN_AUTO = MANUAL_FLIGHT_KEYS.filter((k) => k !== "baggage_no");
+const FLIGHT_TRIPS = ["flight_reminder", "flight_delay", "transfer_ride", "airport_security", "baggage_carousel"];
+const TRIP_LOOKUP_KEYS = ["dep_city", "arr_city", "travel_date", "flight_source", "flight_no",
+  "train_no", "train_station", "changed_train_no", ...MANUAL_FLIGHT_KEYS];
 
-/** 自动查询采用接口字段，只在手填模式展示航线和时刻。 */
 export function isVisibleParam(key: string): boolean {
   const id = state.selected?.id ?? "";
-  if (id === "train_gate_change" && key === "new_gate") return false;
-  if (!["flight_reminder", "flight_delay", "transfer_ride", "airport_security",
-        "baggage_carousel"].includes(id)) return true;
-  if (state.params.flight_source === "manual" && ["dep_city", "arr_city"].includes(key)) return false;
-  return !HIDE_WHEN_AUTO.includes(key) || state.params.flight_source === "manual";
+  const flight = FLIGHT_TRIPS.includes(id);
+  if (!flight && !id.startsWith("train_")) return true;
+  if (["new_gate", "sms_writer"].includes(key)) return false;
+  if (state.params.mode === "mock" && TRIP_LOOKUP_KEYS.includes(key)) return false;
+  if (!flight) return true;
+  const manual = state.params.flight_source === "manual";
+  if (manual && ["dep_city", "arr_city"].includes(key)) return false;
+  return manual || !MANUAL_FLIGHT_KEYS.includes(key);
 }
 
 /** 场景切换时把参数重置成默认值 */
@@ -130,6 +133,7 @@ export function specValue(
       const hit = param.options?.find((o) => String(o.v) === raw);
       if (hit?.t) raw = hit.t;
     }
+    if (!raw && sp.v !== undefined) raw = String(sp.v);
     return `${sp.prefix ?? ""}${raw ?? ""}${sp.suffix ?? ""}`;
   }
   return sp.v === undefined || sp.v === null ? "" : String(sp.v);

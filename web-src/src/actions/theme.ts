@@ -15,14 +15,26 @@ export type ThemeId = keyof typeof META_COLOR;
 
 let switchTimer: number | null = null;
 
-/** 所有可用主题的元信息（用于渲染选择器） */
-export const THEMES: { id: ThemeId; label: string; desc: string }[] = [
-  { id: "dark", label: "午夜粉", desc: "近黑紫调 + 樱粉，经典夜航" },
-  { id: "light", label: "象牙纸感", desc: "奶油白 + 草莓粉，清甜日光" },
-  { id: "rose", label: "夜幕草莓", desc: "深底 + 草莓红，甜美可爱" },
-  { id: "mint", label: "雾隐薄荷", desc: "深底 + 薄荷绿，清新治愈" },
-  { id: "violet", label: "星空薰衣草", desc: "深底 + 薰衣草紫，梦幻高级" },
-  { id: "midnight", label: "深海午夜", desc: "深底 + 青蓝，冷静专业" },
+/** 所有可用主题的元信息（用于渲染选择器）。
+ *
+ *  bg / a1 / a2 是**预览用的真实色值**：选择器里每个主题都画一块迷你
+ *  「窗口」缩略图（底色 + 主色光斑），所以这三色要和 _tokens.scss 里
+ *  对应 data-theme 的 --bg / --amber-bright / --tone-violet 保持一致。
+ *  改了令牌记得同步这里，否则缩略图和切过去的效果对不上。 */
+export const THEMES: {
+  id: ThemeId;
+  label: string;
+  desc: string;
+  bg: string;
+  a1: string;
+  a2: string;
+}[] = [
+  { id: "dark", label: "午夜粉", desc: "近黑紫调 + 樱粉", bg: "#0e0814", a1: "#ffd6ea", a2: "#c3a6ff" },
+  { id: "light", label: "象牙纸感", desc: "奶油白 + 草莓粉", bg: "#fdf4f8", a1: "#f06a99", a2: "#7a5cc4" },
+  { id: "rose", label: "夜幕草莓", desc: "深底 + 草莓红", bg: "#120814", a1: "#ffc1d0", a2: "#ff8fab" },
+  { id: "mint", label: "雾隐薄荷", desc: "深底 + 薄荷绿", bg: "#0a1414", a1: "#b8f8e4", a2: "#b6a8ff" },
+  { id: "violet", label: "星空薰衣草", desc: "深底 + 薰衣草紫", bg: "#120a1c", a1: "#e8d8ff", a2: "#c3a6ff" },
+  { id: "midnight", label: "深海午夜", desc: "深底 + 青蓝", bg: "#080a14", a1: "#c8f8ff", a2: "#a8f0b8" },
 ];
 
 /** 只同步 meta[theme-color]，不动 <html data-theme>。

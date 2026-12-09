@@ -5,14 +5,25 @@ import { BarChart, LineChart, PieChart } from "echarts/charts";
 import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { state } from "@/stores/core";
+import type { RunHistoryItem } from "@/stores/core";
 import { setDockPage } from "@/actions/dock";
 import { exportRunHistory, loadRunHistory } from "@/actions/analytics";
+import { previewUrl } from "@/actions/cards";
+import { iconBody } from "@/lib/icons";
+import { shortSerial } from "@/lib/format";
+import SelectMenu from "@/components/SelectMenu.vue";
+
+/** 分类 / 结果筛选的下拉选项。原生 <select> 的选项浮层由系统绘制、
+ *  样式表够不到（白底 + 系统字体，跟深色界面脱节），统一改用
+ *  SelectMenu 自绘，选项列表走 _select.scss 的 .sel-menu / .sel-opt。 */
+const RESULT_OPTIONS = [{ v: "全部结果" }, { v: "仅成功" }, { v: "仅失败" }];
 
 echarts.use([BarChart, LineChart, PieChart, DataZoomComponent, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 type RangeDays = 7 | 30;
 
 export default defineComponent({
   name: "CardInsightsPage",
+  components: { SelectMenu },
   setup() {
     const range = ref<RangeDays>(7);
     const group = ref("全部卡片");
@@ -20,7 +31,7 @@ export default defineComponent({
     const trendMode = ref("次数");
     const resultFilter = ref("全部结果");
     const search = ref("");
-    const recentLimit = ref(12);
+    const recentLimit = ref(18);
     const zoomStart = ref(0), zoomEnd = ref(6);
     const trendStart = ref(""), trendEnd = ref("");
     const durationEl = ref<HTMLElement | null>(null), failureEl = ref<HTMLElement | null>(null), hourEl = ref<HTMLElement | null>(null);
@@ -56,6 +67,45 @@ export default defineComponent({
       && `${x.title} ${x.group} ${x.serial}`.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a, b) => b.ts - a.ts));
     const recent = computed(() => matchingRecent.value.slice(0, recentLimit.value));
     const averageDuration = computed(() => total.value ? Math.round(filtered.value.reduce((n, x) => n + x.durationSec, 0) / total.value) : 0);
+    /** 当前筛选范围内的成功 / 失败 / 平均耗时（记录卡顶部的小结条用）。 */
+    const recentOk = computed(() => matchingRecent.value.filter((x) => x.ok).length);
+    const recentFail = computed(() => matchingRecent.value.length - recentOk.value);
+    const recentAvg = computed(() => {
+      const n = matchingRecent.value.length;
+      return n ? Math.round(matchingRecent.value.reduce((s, x) => s + x.durationSec, 0) / n) : 0;
+    });
+    /** 每个场景的缩略图只算一次：previewUrl 要查多语言表 + 实拍记录，
+     *  以前模板里逐行调用会在滚动时反复重算。 */
+    const recentThumbs = computed<Record<string, string>>(() => {
+      const out: Record<string, string> = {};
+      for (const it of recent.value) {
+        if (!(it.scenarioId in out)) out[it.scenarioId] = previewUrl(it.scenarioId, 88);
+      }
+      return out;
+    });
+    /** 行内图标：历史记录只有 scenarioId，补成 iconBody 认识的形状。 */
+    const iconFor = (it: RunHistoryItem): string => iconBody({ id: it.scenarioId, title: it.title, tag: it.group });
+    const groupTone = (name: string): string => state.groups.find((g) => g.name === name)?.tone ?? "var(--tone-amber)";
+    /** SelectMenu 要 { v, t } 形状：分类直接拿分组名当值与显示文本。 */
+    const groupOptions = computed(() => groups.value.map((g) => ({ v: g, t: g })));
+    /** 按天分组：给空荡的列表补一层「日期 → 记录」的节奏感，
+     *  同时顺手报出每天跑了几次、成功几次。 */
+    const recentDays = computed(() => {
+      const out: { key: string; label: string; all: number; ok: number; items: RunHistoryItem[] }[] = [];
+      const index = new Map<string, (typeof out)[number]>();
+      for (const it of recent.value) {
+        const key = dayKey(it.ts);
+        let bucket = index.get(key);
+        if (!bucket) {
+          bucket = { key, label: dayLabel(it.ts), all: 0, ok: 0, items: [] };
+          index.set(key, bucket);
+          out.push(bucket);
+        }
+        bucket.all++; if (it.ok) bucket.ok++;
+        bucket.items.push(it);
+      }
+      return out;
+    });
     const allCharts = () => [successChart, usageChart, methodChart, durationChart, failureChart, hourChart];
     const trendDays = computed(() => Array.from({ length: range.value }, (_, i) => {
       const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - range.value + 1 + i); return d;
@@ -177,18 +227,40 @@ export default defineComponent({
     onBeforeUnmount(() => { usageEl.value?.removeEventListener("pointerdown", beginDrag); window.removeEventListener("pointerup", endDrag); window.removeEventListener("pointercancel", endDrag); resizeObserver?.disconnect(); allCharts().forEach(x => x?.dispose()); });
     return { range, group, groups, total, successes, successRate, activeDays, favorite, recent, successEl, usageEl, methodEl, formatTime, setDockPage,
       exportSelection, method, trendMode, durationEl, failureEl, hourEl, averageDuration, search, resultFilter, matchingRecent, recentLimit,
-      trendStart, trendEnd, trendDays, dateInput, applyDates, zoomRecent };
+      trendStart, trendEnd, trendDays, dateInput, applyDates, zoomRecent,
+      recentOk, recentFail, recentAvg, recentThumbs, recentDays, iconFor, groupTone, clockTime, relTime, shortSerial,
+      groupOptions, RESULT_OPTIONS };
   },
 });
 function dayKey(ts: number): string { const d = new Date(ts); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
 function dateInput(d: Date): string { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 function short(s: string, n: number): string { return s.length > n ? `${s.slice(0, n)}…` : s; }
 function formatTime(ts: number): string { return new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(ts); }
+function clockTime(ts: number): string { return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }).format(ts); }
+/** 行内相对时间：最近几分钟看「几分钟前」，当天看「几小时前」，更早给日期。 */
+function relTime(ts: number): string {
+  const diff = Date.now() - ts;
+  if (diff < 60_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+  if (diff < 172_800_000) return "昨天";
+  if (diff < 604_800_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  return new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(ts);
+}
+/** 分组标题：今天 / 昨天 / 前天 / 「12月2日 周二」。 */
+function dayLabel(ts: number): string {
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((startOf(new Date()) - startOf(new Date(ts))) / 86_400_000);
+  if (diff <= 0) return "今天";
+  if (diff === 1) return "昨天";
+  if (diff === 2) return "前天";
+  return new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short" }).format(ts);
+}
 </script>
 
 <template>
   <div class="cards-page" role="tabpanel" aria-label="卡片触发数据">
-    <header class="cards-head"><div><span class="cards-kicker">CARD INSIGHTS</span><h2>卡片触发数据</h2><p>查看真实运行记录、触发成功率与使用节奏。</p></div><div class="cards-filters"><div class="range-switch" aria-label="统计周期"><button v-for="d in ([7, 30] as const)" :key="d" type="button" :class="{ on: range === d }" @click="range = d">{{ d }} 天</button></div><label class="group-filter"><span>分类</span><select v-model="group"><option v-for="g in groups" :key="g">{{ g }}</option></select></label></div></header>
+    <header class="cards-head"><div><span class="cards-kicker">CARD INSIGHTS</span><h2>卡片触发数据</h2><p>查看真实运行记录、触发成功率与使用节奏。</p></div><div class="cards-filters"><div class="range-switch" aria-label="统计周期"><button v-for="d in ([7, 30] as const)" :key="d" type="button" :class="{ on: range === d }" @click="range = d">{{ d }} 天</button></div><label class="group-filter"><span>分类</span><SelectMenu v-model="group" :options="groupOptions" label="按分类筛选" /></label></div></header>
     <div class="insights-toolbar"><span class="save-indicator"><i />运行历史已接入本地存储</span></div>
     <section class="metric-grid" aria-label="关键指标">
       <article class="metric-card is-primary"><span>触发成功率</span><strong>{{ successRate }}<small>%</small></strong><em>{{ successes }} / {{ total }} 次成功</em><i :style="{ '--metric': successRate + '%' }" /></article>
@@ -207,9 +279,10 @@ function formatTime(ts: number): string { return new Intl.DateTimeFormat("zh-CN"
         <article class="chart-card panel chart-detail"><header><div><span>05 / ATTENTION</span><h3>待关注卡片</h3><p>失败次数最多的卡片，优先定位问题</p></div><b>{{ total - successes }} 次失败</b></header><div ref="failureEl" class="chart-canvas" role="img" aria-label="各卡片失败次数条形图" /></article>
         <article class="chart-card panel chart-hours"><header><div><span>06 / RHYTHM</span><h3>时段活跃度</h3><p>按电脑记录的运行完成时间统计 · 成功与失败对比</p></div></header><div ref="hourEl" class="chart-canvas" role="img" aria-label="24小时运行成功与失败次数柱状图" /></article>
       </section>
-      <section class="history-card panel"><header><div><span>RECENT RUNS</span><h3>最近触发记录</h3></div><div class="history-tools"><small>{{ matchingRecent.length }} 条符合筛选</small><button class="history-export" type="button" title="导出当前筛选范围内的全部运行记录" @click="exportSelection">导出筛选结果 ↗</button></div></header>
-        <div class="history-filters"><input v-model="search" type="search" placeholder="搜索卡片、分类或设备" aria-label="搜索运行记录" /><select v-model="resultFilter" aria-label="筛选运行结果"><option>全部结果</option><option>仅成功</option><option>仅失败</option></select><button v-if="method" class="vbtn" type="button" @click="method = ''">{{ method }} ×</button></div>
-        <div class="history-list"><article v-for="item in recent" :key="item.key" class="history-row"><i :class="{ ok: item.ok }" /><div class="history-main"><b>{{ item.title }}</b><span>{{ item.group }} · {{ item.method }}</span></div><span class="history-duration">{{ item.durationSec }}s</span><time>{{ formatTime(item.ts) }}</time><strong :class="{ ok: item.ok }">{{ item.ok ? '成功' : '失败' }}</strong></article></div><p v-if="!recent.length" class="history-no-match">没有符合条件的记录，试试调整搜索或结果筛选。</p><button v-if="matchingRecent.length > recent.length" class="history-more" type="button" @click="recentLimit += 12">再显示 12 条 ↓</button></section>
+      <section class="history-card panel"><header><div><span>RECENT RUNS</span><h3>最近触发记录</h3><p>最新 {{ recentLimit }} 条运行明细 · 按天归档</p></div><div class="history-tools"><span class="history-total">{{ matchingRecent.length }}<small>条</small></span><button class="history-export" type="button" title="导出当前筛选范围内的全部运行记录" @click="exportSelection">导出筛选结果 ↗</button></div></header>
+        <div class="history-summary" aria-label="筛选结果小结"><span class="hs-chip is-ok"><i />{{ recentOk }} 成功</span><span class="hs-chip is-fail"><i />{{ recentFail }} 失败</span><span class="hs-chip"><b>{{ recentAvg }}</b>s<em>平均耗时</em></span></div>
+        <div class="history-filters"><input v-model="search" type="search" placeholder="搜索卡片、分类或设备" aria-label="搜索运行记录" /><SelectMenu v-model="resultFilter" :options="RESULT_OPTIONS" label="筛选运行结果" /><button v-if="method" class="vbtn" type="button" @click="method = ''">{{ method }} ×</button></div>
+        <div class="history-list"><section v-for="day in recentDays" :key="day.key" class="history-day"><header class="history-day-head"><span class="history-day-label">{{ day.label }}</span><span class="history-day-stat">{{ day.ok }} / {{ day.all }} 成功</span><i class="history-day-line" /></header><div class="history-day-grid"><article v-for="item in day.items" :key="item.key" class="history-row" :class="{ fail: !item.ok }" :style="{ '--g-tone': groupTone(item.group) }"><span class="history-thumb"><img v-if="recentThumbs[item.scenarioId]" :src="recentThumbs[item.scenarioId]" alt="" width="44" height="44" loading="lazy" decoding="async" /><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" v-html="iconFor(item)" /></span><div class="history-main"><b :title="item.title">{{ item.title }}</b><span :title="`${item.group} · ${item.method}`">{{ item.group }} · {{ item.method }}</span></div><div class="history-metric"><span class="history-duration">{{ item.durationSec }}<small>s</small></span><span class="history-when">{{ clockTime(item.ts) }} · {{ relTime(item.ts) }}</span><span v-if="item.serial" class="history-serial" :title="item.serial">{{ shortSerial(item.serial) }}</span></div><strong :class="{ ok: item.ok }">{{ item.ok ? '成功' : '失败' }}</strong></article></div></section></div><p v-if="!recent.length" class="history-no-match">没有符合条件的记录，试试调整搜索或结果筛选。</p><button v-if="matchingRecent.length > recent.length" class="history-more" type="button" @click="recentLimit += 18">再显示 18 条 ↓</button></section>
     </div>
   </div>
 </template>

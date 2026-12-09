@@ -34,7 +34,7 @@ class TrainGateApiTest(unittest.TestCase):
         dev.shell.side_effect = shell
         hit = SimpleNamespace(texts=("G796", "14A14B", "变更"), text="G796 14A14B 变更")
         waits = []
-        with patch.object(api, "require_device_network"), patch.object(api, "ensure_test_environment"), \
+        with patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
              patch.object(api.card_inject, "resolve_channel"), patch.object(api, "dispatch") as dispatch, \
              patch.object(api, "ensure_fans_pipeline"), \
@@ -57,20 +57,25 @@ class TrainGateApiTest(unittest.TestCase):
         self.assertEqual(writes[0].get("status"), "dep")
         self.assertNotIn("status", writes[1])
 
-    def test_production_environment_is_rejected_before_touching_server(self):
-        dev = Mock()
-        dev.shell.return_value = "Bundle[{cloud_environment_type=0}]"
-        with patch.object(api, "post") as poster:
-            with self.assertRaisesRegex(UiError, "测试环境"):
-                api.require_test_environment(dev, Mock())
-            poster.assert_not_called()
+    def test_production_uses_read_only_train_status(self):
+        day = dt.date(2026, 11, 26)
+        response = {"code": 0, "data": {"status": "SUCCESS", "trains": [
+            {"train": "G796", "schDeptime": "2026-11-26 14:40", "ticketChecker": "12A"}]}}
+        with patch.object(api, "post", return_value=response) as post:
+            trip = api.select_gate_trip(day, Mock(), number="G796", station="上海虹桥", production=True)
+        self.assertEqual(trip.gate, "12A")
+        post.assert_called_once_with("/api/train/status", trip.query, production=True)
 
-    def test_permission_denied_reads_as_no_test_environment(self):
-        dev = Mock()
-        dev.shell.return_value = ("java.lang.SecurityException: Permission Denial: opening provider "
-                                  "requires com.transsion.permission.atomiccore.safe")
-        with self.assertRaisesRegex(UiError, "无权读取"):
-            api.require_test_environment(dev, Mock())
+    def test_production_watcher_uses_a_changed_gate_from_device_logs(self):
+        hit = SimpleNamespace(texts=("G796", "14A", "变更"))
+        logs = 'parseTrainStatus: data={"train_no":"G796","gate":"14A","shown_gate":"12A"}'
+        with patch.object(api, "_change_logcat", return_value=""), patch.object(api, "_cross_refresh_window"), \
+             patch.object(api, "_new_change_logs", return_value=logs), patch.object(api, "post") as post, \
+             patch.object(api.card_probe, "find_card_fast", return_value=hit):
+            result = api._watch_live_gate_change(Mock(), Mock(), "G796", dt.datetime(2026, 11, 26, 14, 40),
+                                                 "12A", 60)
+        self.assertEqual(result, (hit, "14A"))
+        post.assert_not_called()
 
     def test_gate_read_and_trip_dropped_parse_device_logs(self):
         logs = "\n".join([
@@ -111,7 +116,7 @@ class TrainGateApiTest(unittest.TestCase):
         def monotonic():
             ticks[0] += 1.0
             return ticks[0]
-        with patch.object(api, "require_device_network"), patch.object(api, "ensure_test_environment"), \
+        with patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
              patch.object(api.card_inject, "resolve_channel"), patch.object(api, "dispatch"), \
              patch.object(api, "ensure_fans_pipeline"), \
@@ -168,15 +173,20 @@ class TrainGateApiTest(unittest.TestCase):
         day = dt.date(2026, 12, 3)
         plan = {"data": {"status": "SUCCESS", "trains": [
             {"train": "G2", "schDeptime": f"{day} 10:00", "ticketChecker": "检票口4A"}]}}
-        with patch.object(api.train_routes, "NATIONAL_ROUTES", (("甲", "乙"), ("丙", "丁"))), \
-             patch.object(api.train_routes, "search", side_effect=[
-                 [], [{"no": "G2", "from_station": "真实出发站", "dep_t": "10:00"}]]) as search, \
-             patch.object(api, "post", return_value=plan) as post:
+        shanghai = [{"no": "G1", "from_station": "上海虹桥", "dep_t": "09:00"}]
+        other = [{"no": "G2", "from_station": "真实出发站", "dep_t": "10:00"}]
+        unpublished = {"data": {"status": "SUCCESS", "trains": [
+            {"train": "G1", "schDeptime": f"{day} 09:00", "ticketChecker": "检票口待定"}]}}
+        with patch.object(api.train_routes, "SHANGHAI_ROUTES", (("上海", "杭州"),)), \
+             patch.object(api.train_routes, "NATIONAL_ROUTES", (("重庆北", "成都东"),)), \
+             patch.object(api.train_routes, "search", side_effect=[shanghai, other]) as route_search, \
+             patch.object(api, "post", side_effect=[unpublished, plan]) as post:
             trip = api.select_gate_trip(day, Mock())
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual([call.args[1:] for call in route_search.call_args_list],
+                         [("上海", "杭州"), ("重庆北", "成都东")])
         self.assertEqual(trip.query["trainStation"], "真实出发站")
         self.assertEqual(trip.gate, "检票口4A")
-        post.assert_called_once()
+        self.assertEqual(post.call_count, 2)
 
     def test_running_without_an_eligible_trip_does_not_write_sms(self):
         with patch.object(api, "device_date", return_value=dt.date(2026, 12, 3)), \
@@ -285,7 +295,7 @@ class TrainGateApiTest(unittest.TestCase):
             return ""
         dev.shell.side_effect = shell
         hit = SimpleNamespace(texts=("G796", "14A14B", "变更"), text="G796 14A14B 变更")
-        with patch.object(api, "require_device_network"), patch.object(api, "ensure_test_environment"), \
+        with patch.object(api, "require_device_network"), \
              patch.object(api, "ensure_write_sms"), patch.object(api, "_prepare"), \
              patch.object(api.card_inject, "resolve_channel"), patch.object(api, "dispatch"), \
              patch.object(api, "ensure_fans_pipeline"), \

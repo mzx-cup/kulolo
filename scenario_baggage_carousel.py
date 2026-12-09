@@ -16,9 +16,8 @@ intentId ``transsion.intent.aitips.AITIPS_Baggage_Carousel``。
 短信触发
 --------
 当前固件由 FlightService 的原生航班领域分支生成卡片，无需独立规则 JSON。
-需要手机联网、测试环境、可采纳的 PUSH、ARRIVED 状态及非空 BaggageID。
-先以计划态写入航班短信，再准备已到达状态并同日调至到达后，等待自然处理。
-结束或失败均恢复测试接口原数据，保留短信、行程、点击和频控，不回退直投。
+需要手机联网，以及有效的抵达状态和转盘号。正式环境使用实际业务数据。
+测试环境可以模拟到达状态，结束时恢复测试接口数据。触发过程保留短信、行程、点击和频控。
 
 采图与识别
 ----------
@@ -37,7 +36,7 @@ import card_probe
 import scenario_flight as flight
 import scenario_flight_api as flight_api
 from scenario_birthday import Runner, device_date, set_system_datetime, ensure_home_before_confirm
-from trip_environment import ensure_fans_pipeline, ensure_test_environment, require_device_network
+from trip_environment import ensure_fans_pipeline, require_device_network
 from sms_mock import insert_sms, require_root
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Baggage_Carousel"
@@ -127,7 +126,6 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
     day = device_date(dev)
     if travel_date and dt.date.fromisoformat(travel_date) != day:
         raise UiError("不自动换日，请使用手机当前测试日期")
-    ensure_test_environment(dev, r)
     flight_source = (flight_source or "query").strip().lower()
     if flight_source not in ("query", "manual"):
         raise UiError("航班信息来源只能是自动查询（query）或手动填写（manual）")
@@ -159,25 +157,26 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
             row.get("FlightHTerminal") or "", row.get("FlightArrAirport") or row.get("FlightArr", ""),
             row.get("FlightTerminal") or "", depart)
         insert_sms(dev, r, sender=flight.DEFAULT_SENDER, body=text, writer=sms_writer)
-        r.step("等待手机感知到航班并采纳计划态 PUSH")
-        deadline = time.monotonic() + 40
-        while time.monotonic() < deadline:
-            r.check()
-            logs = dev.shell("logcat -d -s TAB.FlightApi:V TAB.FlightService:V")
-            if "source=PUSH" in logs:
-                break
-            time.sleep(1)
-        else:
-            raise UiError("短信已写入，手机尚未采纳航班 PUSH；不直投、不清缓存。\n" + logs[-1800:])
-        # 改服务端业务状态，既不直接投卡，也不写手机 FlightStore。
-        arrived = copy.deepcopy(plan["payload"])
-        arrived_row = arrived["data"]["flights"][0]
-        arrived_row.update(FlightState="到达", FlightDeptimeDate=depart.isoformat(" "),
-                           FlightArrtimeDate=arrive.isoformat(" "))
-        r.step(f"准备已到达状态和真实转盘号 {baggage}，调至 {trigger:%H:%M}")
-        flight_api.post("/internal/test-data/flight", arrived)
-        if flight_api._business(flight_api.post("/api/flight/detail", plan["query"])) != flight_api._business(arrived):
-            raise UiError("已到达/转盘业务数据回读不一致")
+        if plan["business_simulation"]:
+            r.step("等待手机感知到航班并采纳计划态 PUSH")
+            deadline = time.monotonic() + 40
+            while time.monotonic() < deadline:
+                r.check()
+                logs = dev.shell("logcat -d -s TAB.FlightApi:V TAB.FlightService:V")
+                if "source=PUSH" in logs:
+                    break
+                time.sleep(1)
+            else:
+                raise UiError("短信已写入，手机尚未采纳航班 PUSH；不直投、不清缓存。\n" + logs[-1800:])
+            # 改服务端业务状态，既不直接投卡，也不写手机 FlightStore。
+            arrived = copy.deepcopy(plan["payload"])
+            arrived_row = arrived["data"]["flights"][0]
+            arrived_row.update(FlightState="到达", FlightDeptimeDate=depart.isoformat(" "),
+                               FlightArrtimeDate=arrive.isoformat(" "))
+            r.step(f"准备已到达状态和真实转盘号 {baggage}，调至 {trigger:%H:%M}")
+            flight_api.post("/internal/test-data/flight", arrived)
+            if flight_api._business(flight_api.post("/api/flight/detail", plan["query"])) != flight_api._business(arrived):
+                raise UiError("已到达/转盘业务数据回读不一致")
         set_system_datetime(dev, r, day, trigger.hour, trigger.minute)
         ensure_home_before_confirm(dev, r)
         r.step("等待原生航班规则生成行李转盘卡")
@@ -201,10 +200,10 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
     if flight_source == "manual":
         source_text = f"手填行程 {from_city} → {to_city}"
     else:
-        source_text = f"按 {dep_city or '上海'} → {arr_city or '北京'} 自动搜到真实航班"
+        source_text = f"按 {plan['dep_city'] or row.get('FlightDep', '')} → {plan['arr_city'] or row.get('FlightArr', '')} 自动搜到真实航班"
     return dict(ok=True, mode="sms", path="sms", flight_no=number, baggage_no=baggage,
                 flight_source=flight_source,
-                business_simulation=True, server_restored=True, card_text=" / ".join(hit.texts),
+                business_simulation=plan["business_simulation"], server_restored=plan["server_restored"], card_text=" / ".join(hit.texts),
                 summary=f"{source_text} {number}，短信感知触发转盘 {baggage}；"
                         f"服务端原数据已恢复，保留设备频控")
 

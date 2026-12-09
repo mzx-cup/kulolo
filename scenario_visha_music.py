@@ -12,9 +12,11 @@ import math
 import struct
 import wave
 import shlex
+from datetime import datetime, timedelta
 
 import card_inject
 import card_probe
+import fast_clock
 import locale_switch
 from phone_ctl import KEY_HOME, Device, UiError
 from scenario_app_suggest import dispatch_app_suggest
@@ -29,6 +31,14 @@ CARD_KEYWORDS = ("音乐与视频", "尽享精彩时刻")
 
 class VishaQuotaError(UiError):
     """本轮 Visha 规则明确达到日上限；供入口决定是否顺延。"""
+
+
+class VishaIntervalError(UiError):
+    """原生规则明确命中最小触发间隔。"""
+
+    def __init__(self, message, retry_at=None):
+        super().__init__(message)
+        self.retry_at = retry_at
 
 
 def _allow_first_launch_dialog(dev, r, nodes):
@@ -250,27 +260,31 @@ def renderer_failure(dev, since):
                     + " | grep 'AITIPS_Visha_Music' | tail -40")
     for line in reversed(out.splitlines()):
         if "filter by service not found" in line:
-            return "手机渲染服务缺少 Visha 的 WidgetService 配置（filter by service not found）；请在原子化模拟器的正式环境更新云端服务配置"
+            return "手机渲染服务缺少 Visha 的 WidgetService 配置（filter by service not found）"
         if "filter by intentDefinition" in line:
-            return "手机渲染服务缺少 AITIPS_Visha_Music 意图定义（filter by intentDefinition）；请更新正式环境云端配置"
+            return "手机渲染服务缺少 AITIPS_Visha_Music 意图定义（filter by intentDefinition）"
     return ""
 
 
-def refresh_localized_config(dev, r):
-    """英语、阿语切换后，让原子服务按当前语言刷新正式配置。"""
-    language = locale_switch.read_locale(dev).split("-", 1)[0]
-    if language not in ("en", "ar"):
-        return
-    r.step("刷新当前语言的 Visha 正式环境配置")
+def refresh_cloud_config(dev, r, *, required=None):
+    """按当前语言通过原子化模拟器更新正式环境配置。"""
+    r.step("自动更新 Visha 正式环境云端配置")
     card_inject.ensure_demo_host(dev, r)
     dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
     nodes = dev.wait_nodes(rid="btn_update_tcs_cloud_data", timeout=12)
     production = dev.find_opt(nodes=nodes, rid="rb_prod")
-    if not production or production.attrs.get("checked") != "true":
-        raise UiError("请先在原子化模拟器选择正式环境，再触发 Visha")
+    if not production:
+        raise UiError("原子化模拟器中找不到正式环境选项")
+    if production.attrs.get("checked") != "true":
+        dev.tap_node(production)
+        _pause(r, 1)
+        nodes = dev.wait_nodes(rid="btn_update_tcs_cloud_data", timeout=12)
+        if dev.find(nodes=nodes, rid="rb_prod").attrs.get("checked") != "true":
+            raise UiError("未能切换到正式环境，停止刷新 Visha 配置")
     since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
     dev.tap_node(dev.find(nodes=nodes, rid="btn_update_tcs_cloud_data"))
-    deadline = time.monotonic() + 35
+    wanted = (required,) if required else ("getIntentDefinition", "getWidgetService")
+    deadline = time.monotonic() + 50
     while time.monotonic() < deadline:
         _pause(r, 1.5)
         out = dev.shell_timeout(
@@ -278,29 +292,50 @@ def refresh_localized_config(dev, r):
             + " -s TACS-CloudIntentDefinitionDownloader:* TACS-CloudWidgetServiceDownloader:*",
             timeout=4,
         ) or ""
-        if re.search(r"getIntentDefinition response=.*?\bcode=0\b", out) and re.search(
-                r"getWidgetService response=.*?\bcode=0\b", out):
-            r.ok("当前语言的意图定义和小部件配置已更新")
-            return
-        if "getIntentDefinition response=null" in out or "getWidgetService response=null" in out:
-            break
+        if all(re.search(rf"{name} response=.*?\bcode=0\b", out) for name in wanted):
+            r.ok("正式环境配置接口已响应，将重新核对设备规则与渲染")
+            return True
     r.ok("正式配置请求未成功完成，继续用设备已有配置验证")
+    return False
 
 
-def diagnose_rule_miss(dev):
-    """从本轮原子服务日志提取 Visha 10104 的明确拦截原因。"""
-    try:
-        out = dev.shell(
-            "logcat -d -v brief -t 500 | grep -E "
-            "'ruleId=10104|DayCountAbility|AppInstallCheckAbility|HeadsetStateAbility'"
-        )
-    except Exception:
-        return ""
-    if re.search(r"DayCountAbility.*value=2 count=2", out):
-        return "设备日志显示 Visha 规则 10104 的每日额度为 2，当前 count=2，今天已用满"
-    if "ruleId=10104" in out and "filter by intentDefinition" in out:
-        return "设备日志显示 Visha 规则已命中，但渲染服务按 intentDefinition 过滤"
-    return ""
+def min_interval_blocker(dev, since):
+    """只使用本轮、同一规则线程的最小间隔记录。"""
+    out = dev.shell_timeout(
+        "logcat -d -v threadtime -T " + shlex.quote(since)
+        + " -s TAB.MinTimeIntervalAbility:I TAB.RuleManager:I", timeout=5,
+    ) or ""
+    if re.search(r"sendIntent ruleId=1010[34]\b", out):
+        return None
+    lines = out.splitlines()
+    for index in range(len(lines) - 1, -1, -1):
+        line = lines[index]
+        if not re.search(r"not match:sb=[\d,]*\b21\s*,\s*ruleId=1010[34]\b", line):
+            continue
+        thread = line.split()[2:4]
+        last_hit = None
+        hours = None
+        for prev in reversed(lines[max(0, index - 30):index]):
+            if prev.split()[2:4] != thread:
+                continue
+            if "ruleId=" in prev:
+                break
+            if "MinTimeIntervalAbility:" not in prev:
+                continue
+            value = re.search(r"\bvalue=(\d+)\s+type=HOUR", prev)
+            stamp = re.search(r"formatStr=(\d{4}-\d\d-\d\d \d\d_\d\d_\d\d)", prev)
+            if value:
+                hours = int(value[1])
+            if stamp:
+                last_hit = datetime.strptime(stamp[1], "%Y-%m-%d %H_%M_%S")
+            if last_hit is not None and hours:
+                next_time = last_hit + timedelta(hours=hours)
+                return VishaIntervalError(
+                    f"Visha 触发间隔未满（{hours} 小时），设备时间到 {next_time:%m月%d日 %H:%M:%S} 后可重试",
+                    next_time,
+                )
+        return VishaIntervalError("Visha 原生规则仍处于最小触发间隔，日志未提供可验证的重试时间")
+    return None
 
 
 def day_quota_exhausted(dev, since=None) -> bool:
@@ -395,7 +430,7 @@ def _locate_suggest_page(dev, r):
     raise UiError("桌面未找到 2×2 智慧建议小部件")
 
 
-def _watch_actual_card(dev, r, wait_sec):
+def _watch_actual_card(dev, r, wait_sec, *, since=None):
     """等待规则渲染，只上下轮播当前 2×2 宿主，不左右翻桌面。"""
     deadline = time.monotonic() + wait_sec
     width, height = dev.screen_size()
@@ -419,6 +454,10 @@ def _watch_actual_card(dev, r, wait_sec):
         hit = actual_card_on_page(nodes, width, height)
         if hit:
             return hit
+        if since:
+            rendering = renderer_failure(dev, since)
+            if rendering:
+                raise VishaConfigError(rendering)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return None
@@ -432,8 +471,79 @@ def _watch_actual_card(dev, r, wait_sec):
         _pause(r, min(1, remaining))
 
 
+class VishaConfigError(UiError):
+    """当前轮渲染缺失云端配置。"""
+
+
+def _trigger_and_watch(dev, r, headset, wait_sec, eligibility):
+    r.step("定位桌面上的 2×2 智慧建议")
+    _locate_suggest_page(dev, r)
+    r.ok("已定位，出卡后只在小部件内上下轮播")
+    r.step("发送 Visha 应用推荐与耳机状态事件")
+    component, _ = card_inject.resolve_channel(dev, r)
+    if component.startswith(card_inject.DEMO_HOST_PKG + "/"):
+        # 从桌面发送时，系统可能拦截后台 DemoHost，即使 am 打印 Starting service。
+        dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
+        dev.wait_focus(card_inject.DEMO_HOST_PKG, timeout=8)
+    since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
+    # 未戴耳机测试须先断开，再发推荐，避免沿用上轮连接状态误出卡。
+    # 戴耳机分支先缓存推荐列表，再发插入事件供耳机规则评估。
+    if headset == "disconnected":
+        out = _deliver(dev, r, lambda: _dispatch_event(dev, "HEADSET_PLUG", {
+            "state": 0, "type": 1}))
+        if not card_inject.dispatch_ok(out):
+            raise UiError(f"HEADSET_PLUG 投递失败：{out[:300]}")
+    out = _deliver(dev, r, lambda: dispatch_app_suggest(dev, PACKAGE))
+    if not card_inject.dispatch_ok(out):
+        raise UiError(f"AppSuggestEvent 投递失败：{out[:300]}")
+    if headset == "connected":
+        out = _deliver(dev, r, lambda: _dispatch_event(dev, "HEADSET_PLUG", {"state": 1, "type": 1}))
+        if not card_inject.dispatch_ok(out):
+            raise UiError(f"HEADSET_PLUG 投递失败：{out[:300]}")
+    r.ok("推荐列表仅包含 Visha，排名 1；TOP2 / TOP8 由手机端规则判断")
+    _pause(r, 1)
+    native = query_native_eligibility(dev, since)
+    if native:
+        eligibility = native
+        r.log(f"原子服务实际资格查询：{native['raw']}")
+    # 同一轮可能有多个推荐事件。原生已查询到可展示资格时先找卡，
+    # 避免并发事件随后记录的频控盖过这次已经通过的触发。
+    native_passed = bool(native and native["can_show"] is True)
+    if not native_passed and day_quota_exhausted(dev, since):
+        raise VishaQuotaError("未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限")
+    interval = min_interval_blocker(dev, since)
+    if interval and not native_passed:
+        # 调时产生的系统事件有时早于这次显式推荐。先确认堆叠里是否已出卡。
+        hit = _watch_actual_card(dev, r, min(wait_sec, 8), since=since)
+        if hit:
+            return hit, eligibility
+        raise interval
+    rendering = renderer_failure(dev, since)
+    if rendering:
+        raise VishaConfigError(rendering)
+    r.step(f"在现有 2×2 智慧建议内查找 Visha 音乐卡（{wait_sec} 秒）")
+    hit = _watch_actual_card(dev, r, wait_sec, since=since)
+    if not hit:
+        native = query_native_eligibility(dev, since)
+        if native and native["can_show"] is False:
+            raise UiError("Visha 仍未允许出卡，原子服务实际返回：" + native["raw"]
+                          + "；已保留缓存和频控，未回退直投")
+        if day_quota_exhausted(dev, since):
+            raise VishaQuotaError("未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限")
+        rendering = renderer_failure(dev, since)
+        if rendering:
+            raise VishaConfigError(rendering)
+        interval = min_interval_blocker(dev, since)
+        if interval:
+            raise interval
+        r.shot("Visha 未识别诊断")
+        raise UiError(f"已检查 2×2 智慧建议 {wait_sec} 秒，未看到 Visha 卡片。"
+                      "本轮日志未确认频控或配置缺失，已保留桌面诊断截图。")
+    return hit, eligibility
+
+
 def run(dev: Device | None = None, emit=None, *, headset="disconnected",
-        wait_sec=60, control=None, confirm_fn=None, ask_fn=None) -> dict:
+        wait_sec=60, retry_interval=True, control=None, confirm_fn=None, ask_fn=None) -> dict:
     wait_sec = int(wait_sec)
     if headset not in ("connected", "disconnected", "keep"):
         raise UiError("headset 必须为 connected / disconnected / keep")
@@ -458,64 +568,38 @@ def run(dev: Device | None = None, emit=None, *, headset="disconnected",
             eligibility = prepare_music_eligibility(dev, r)
         r.ok(f"已通过：{eligibility['hit_reasons'] or '使用资格满足'}" if eligibility["can_show"]
              else "接口未返回明确资格字段，继续交由手机规则判断")
-        refresh_localized_config(dev, r)
-        r.step("定位桌面上的 2×2 智慧建议")
-        _locate_suggest_page(dev, r)
-        r.ok("已定位，出卡后只在小部件内上下轮播")
-        r.step("发送 Visha 应用推荐与耳机状态事件")
-        component, _ = card_inject.resolve_channel(dev, r)
-        if component.startswith(card_inject.DEMO_HOST_PKG + "/"):
-            # 从桌面发送时，系统可能拦截后台 DemoHost，即使 am 打印 Starting service。
-            dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
-            dev.wait_focus(card_inject.DEMO_HOST_PKG, timeout=8)
-        since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
-        # 未戴耳机测试须先断开，再发推荐，避免沿用上轮连接状态误出卡。
-        # 戴耳机分支先缓存推荐列表，再发插入事件供耳机规则评估。
-        if headset == "disconnected":
-            out = _deliver(dev, r, lambda: _dispatch_event(dev, "HEADSET_PLUG", {
-                "state": 0, "type": 1}))
-            if not card_inject.dispatch_ok(out):
-                raise UiError(f"HEADSET_PLUG 投递失败：{out[:300]}")
-        out = _deliver(dev, r, lambda: dispatch_app_suggest(dev, PACKAGE))
-        if not card_inject.dispatch_ok(out):
-            raise UiError(f"AppSuggestEvent 投递失败：{out[:300]}")
-        if headset == "connected":
-            out = _deliver(dev, r, lambda: _dispatch_event(dev, "HEADSET_PLUG", {"state": 1, "type": 1}))
-            if not card_inject.dispatch_ok(out):
-                raise UiError(f"HEADSET_PLUG 投递失败：{out[:300]}")
-        r.ok("推荐列表仅包含 Visha，排名 1；TOP2 / TOP8 由手机端规则判断")
-        _pause(r, 1)
-        native = query_native_eligibility(dev, since)
-        if native:
-            eligibility = native
-            r.log(f"原子服务实际资格查询：{native['raw']}")
-        if day_quota_exhausted(dev, since):
-            raise VishaQuotaError("未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限")
-        rendering = renderer_failure(dev, since)
-        if rendering:
-            raise UiError(rendering)
-        r.step(f"在现有 2×2 智慧建议内查找 Visha 音乐卡（{wait_sec} 秒）")
-        hit = _watch_actual_card(dev, r, wait_sec)
-        if not hit:
-            native = query_native_eligibility(dev, since)
-            if native and native["can_show"] is False:
-                raise UiError("Visha 仍未允许出卡，原子服务实际返回：" + native["raw"]
-                              + "；已保留缓存和频控，未回退直投")
-            if day_quota_exhausted(dev, since):
-                raise VishaQuotaError("未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限")
-            rendering = renderer_failure(dev, since)
-            if rendering:
-                raise UiError(rendering + "；使用资格已查询，保留缓存和频控，未回退直投")
-            reason = diagnose_rule_miss(dev)
-            if reason:
-                r.log(reason)
-            r.shot("Visha 未识别诊断")
-            if reason:
-                raise UiError(f"未识别到 Visha 音乐卡：{reason}。保留缓存和频控状态。")
-            raise UiError("未识别到 Visha 音乐卡。请检查原子服务是否包含 AITIPS_Visha_Music "
-                          "意图定义及卡片包、耳机 / 习惯时段和设备频控。Visha 资格通过仍可能被"
-                          "渲染服务过滤；若日志为 filter by intentDefinition，需补齐对应服务配置。"
-                          "实际卡面文案也可能与设计稿不同。")
+        if locale_switch.read_locale(dev).split("-", 1)[0] in ("en", "ar"):
+            refresh_cloud_config(dev, r)
+        refreshed = False
+        interval_retry_at = None
+        while True:
+            try:
+                hit, eligibility = _trigger_and_watch(dev, r, headset, wait_sec, eligibility)
+                break
+            except VishaIntervalError as error:
+                if not retry_interval or interval_retry_at or error.retry_at is None:
+                    raise
+                # 越过固件按秒计算的门槛，且避免经过前一天。
+                target = error.retry_at + timedelta(seconds=2)
+                current = fast_clock.read_clock_text(dev)
+                if not current:
+                    raise UiError(f"{error}。无法确认设备当前时间，停止自动调时") from error
+                r.log(f"{error}。自动推进到 {target:%m月%d日 %H:%M:%S} 重试")
+                if datetime.fromisoformat(current) < target and not fast_clock.set_datetime(
+                        dev, target.date(), target.hour, target.minute, r.log,
+                        second=target.second, pulse=False):
+                    raise UiError(f"{error}。自动调时失败") from error
+                interval_retry_at = target.isoformat(sep=" ", timespec="seconds")
+                _pause(r, 1)
+            except VishaConfigError as error:
+                if refreshed:
+                    raise UiError(f"{error}。自动刷新后配置仍不可用") from error
+                r.log(str(error))
+                required = "getWidgetService" if "WidgetService" in str(error) else "getIntentDefinition"
+                if not refresh_cloud_config(dev, r, required=required):
+                    raise UiError(f"{error}。已自动请求正式环境更新，但没有收到成功响应") from error
+                refreshed = True
+                r.log("已请求更新，按原生规则重试一次")
         r.pre_hit = hit
         layout = "2×2"
         r.ok(f"已识别：{hit.text}；实际卡面 {layout}")
@@ -524,7 +608,7 @@ def run(dev: Device | None = None, emit=None, *, headset="disconnected",
             raise UiError("Visha 卡片入库确认失败")
         return {"ok": True, "app_package": PACKAGE, "headset": headset,
                 "music_eligibility": eligibility,
-                "actual_layout": layout,
+                "actual_layout": layout, "interval_retry_at": interval_retry_at,
                 "wait_sec": wait_sec, "steps": r._no,
                 "summary": f"已识别 Visha 音乐卡片，实际卡面 {layout}"}
     finally:

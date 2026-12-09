@@ -1,12 +1,24 @@
-"""火车、航班测试统一使用测试环境及感知服务。"""
-import time
+"""出行卡使用设备当前云环境。"""
 import re
 
-import card_inject
-from phone_ctl import KEY_HOME, UiError
+from phone_ctl import UiError
 
 
-def requires_test_environment(scenario_id):
+PRODUCTION_URL = "https://os-atomic.transsion-os.com"
+TEST_URL = "https://test-os-atomic.transsion-os.com"
+
+
+def cloud_environment_type(dev):
+    env = dev.shell("content call --uri content://com.transsion.atomic.client.channel.provider --method getCloudEnv")
+    match = re.search(r"\bcloud_environment_type\s*=\s*(\d+)\b", env if isinstance(env, str) else "")
+    return int(match[1]) if match else None
+
+
+def uses_test_cloud(dev):
+    return cloud_environment_type(dev) == 1
+
+
+def is_trip_scenario(scenario_id):
     return (scenario_id.startswith(("train_", "flight_"))
             or scenario_id in ("airport_security", "baggage_carousel", "transfer_ride"))
 
@@ -15,24 +27,21 @@ def preserves_sms_frequency(scenario_id, params):
     # transfer_ride 也接了短信+测试 PUSH：一旦据此重试，会重复写短信、重复消耗
     # 行程频控，所以同样按「保留频控、不自动重试」处理。
     return ((scenario_id.startswith("train_")
-             or scenario_id in ("flight_reminder", "flight_delay", "baggage_carousel", "transfer_ride"))
+             or scenario_id in ("flight_reminder", "flight_delay", "airport_security", "baggage_carousel", "transfer_ride"))
             and params.get("mode", "sms" if scenario_id == "flight_reminder" else "real") != "mock")
 
 
 def require_device_network(dev, r):
-    """电脑能访问测试接口不等于手机感知服务能访问，写短信前先检查。"""
-    r.step("检查手机联网与测试域名解析")
+    """只检查当前环境的网络和 DNS，不改设备云环境。"""
+    r.step("检查手机联网与当前云服务域名解析")
     connectivity = dev.shell("dumpsys connectivity | grep 'Active default network:'") or ""
     if not re.search(r"Active default network:\s*\d+", connectivity):
-        raise UiError("手机没有可用默认网络，原子感知无法查询测试服务。"
-                      "Wi-Fi 开关打开不代表已联网；请连接可上网的 Wi-Fi/移动网络后重试。"
-                      "已停止后续步骤，不清缓存或重置频控。")
-    dns = dev.shell("ping -c 1 -W 2 test-os-atomic.transsion-os.com") or ""
-    # ICMP 可能被屏蔽，只判断是否已解析出域名对应地址。
+        raise UiError("手机没有可用默认网络，原子感知无法查询出行业务。请连接可上网的 Wi-Fi 或移动网络。")
+    host = (TEST_URL if uses_test_cloud(dev) else PRODUCTION_URL).split("://", 1)[1]
+    dns = dev.shell(f"ping -c 1 -W 2 {host}") or ""
     if not re.search(r"PING\s+\S+\s+\(", dns):
-        raise UiError("手机无法解析测试服务域名 test-os-atomic.transsion-os.com；"
-                      "请检查手机 Wi-Fi、热点或 DNS。电脑接口查询成功不能代替手机联网。")
-    r.ok("手机已有默认网络，测试域名可解析（未清缓存或重启服务）")
+        raise UiError(f"手机无法解析云服务域名 {host}，请检查手机网络或 DNS。")
+    r.ok("手机已有默认网络，当前云服务域名可解析")
 
 
 # 国内出行管线（TrainChinaUtils / TrainChinaCardPublisher / FlightService 国内分支）
@@ -98,35 +107,3 @@ def ensure_fans_pipeline(dev, r=None):
         except Exception:  # noqa: BLE001
             pass
     return True
-
-
-def ensure_test_environment(dev, r):
-    from sms_mock import require_root
-    require_root(dev)
-    from scenario_birthday import _prepare
-    _prepare(dev, r)
-    r.step("检查出行卡测试环境与感知服务开关")
-    card_inject.ensure_demo_host(dev, r)
-    dev.key(224)
-    dev.shell("cmd statusbar collapse")
-    dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
-    nodes = dev.wait_nodes(rid="rb_test", timeout=12)
-    for rid in ("rb_test", "switch_percept_service_flag"):
-        r.check()
-        node = dev.find(nodes=nodes, rid=rid)
-        if node is None:
-            raise UiError(f"原子化模拟器缺少 {rid}，请更新测试工具")
-        if node.attrs.get("checked") != "true":
-            dev.tap_node(node)
-            time.sleep(1)
-            nodes = dev.dump()
-    for rid in ("rb_test", "switch_percept_service_flag"):
-        node = dev.find(nodes=nodes, rid=rid)
-        if node is None or node.attrs.get("checked") != "true":
-            raise UiError("无法开启出行卡测试环境及感知服务，已停止触发")
-    # 不重启/初始化原子服务，避免改变内存中的频控与已展示状态。
-    dev.key(KEY_HOME)
-    for _ in range(3):
-        r.check()
-        time.sleep(1)
-    r.ok("测试环境、感知服务 Flag 已开启；保留服务进程和频控状态")

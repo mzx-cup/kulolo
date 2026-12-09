@@ -1,18 +1,13 @@
-"""按「出发城市 → 到达城市」挑真实航班号（离线索引）。
-
-为什么要有这个模块：测试接口 `/api/flight/detail` 只接受完整航班号，没有
-「按城市/时间搜班次」的入参——不带 flightNo 直接 400，前缀/通配一律
-NOT_FOUND。所以「用户填重庆→成都就去找真实航班」只能落在一张离线索引上。
-
-`flight_routes.json` 是 2026-12-02 用 10 个航司前缀 × 1-9999 号段逐号扫
-`/api/flight/detail` 收来的真实班次表（3862 个城市对、11376 个航班）。
-索引只用来「挑候选航班号」；真正的计划起降时间仍然以 prepare() 当次查询
-`/api/flight/detail` 的返回为准（接口按日期实时编排，索引里的时刻仅供参考）。
-"""
+"""航班号候选索引。计划日期、时刻和状态由测试接口实时核验。"""
 from __future__ import annotations
 
 import json
+import re
 import threading
+import urllib.request
+from collections import defaultdict
+from itertools import zip_longest
+from functools import lru_cache
 
 from runtime_paths import resource_path
 
@@ -39,6 +34,7 @@ def _pairs() -> dict:
     return pairs if isinstance(pairs, dict) else {}
 
 
+@lru_cache(maxsize=1)
 def cities() -> list[str]:
     """索引里出现过的城市名（排序后）。"""
     names = set()
@@ -49,6 +45,7 @@ def cities() -> list[str]:
     return sorted(names)
 
 
+@lru_cache(maxsize=1024)
 def normalize_city(text: str) -> str:
     """把用户输入（重庆 / 重庆市 / 重庆北 / 上海虹桥机场）收敛成索引里的城市名。
 
@@ -92,3 +89,74 @@ def candidates(dep_city: str, arr_city: str) -> list[dict]:
 
 def has_pair(dep_city: str, arr_city: str) -> bool:
     return bool(candidates(dep_city, arr_city))
+
+
+# 自动扩展时优先覆盖国内各区域；目的地从候选索引中取，不预设终点。
+DOMESTIC_HUBS = (
+    "广州", "重庆", "成都", "北京", "深圳", "杭州", "南京", "武汉", "西安", "昆明",
+    "长沙", "厦门", "福州", "青岛", "济南", "大连", "沈阳", "哈尔滨", "长春", "郑州",
+    "贵阳", "南宁", "海口", "三亚", "兰州", "乌鲁木齐", "银川", "西宁", "呼和浩特",
+    "太原", "天津", "石家庄", "合肥", "南昌", "宁波", "温州", "珠海", "拉萨",
+)
+
+
+SCHEDULE_SLUGS = dict(zip(DOMESTIC_HUBS, (
+    "guangzhou", "chongqing", "chengdu", "beijing", "shenzhen", "hangzhou", "nanjing", "wuhan",
+    "xi-an", "kunming", "changsha", "xiamen", "fuzhou", "qingdao", "jinan", "dalian", "shenyang",
+    "harbin", "changchun", "zhengzhou", "guiyang", "nanning", "haikou", "sanya", "lanzhou",
+    "urumqi", "yinchuan", "xining", "hohhot", "taiyuan", "tianjin", "shijiazhuang", "hefei",
+    "nanchang", "ningbo", "wenzhou", "zhuhai", "lhasa",
+), strict=True), 上海="shanghai")
+
+_SCHEDULE_NUMBER = re.compile(r'<p[^>]*class="flight-no[^"]*"[^>]*>\s*([A-Z0-9]{2,3}\d{2,4})\s*</p>')
+_SCHEDULE_TIME = {
+    key: re.compile(r"""test-item=['"]flightSchedule_""" + field + r"""['"]>\s*(\d{2}:\d{2})""")
+    for key, field in (("dep_t", "deptime"), ("arr_t", "arrtime"))
+}
+
+
+def _parse_schedule(raw):
+    matches = list(_SCHEDULE_NUMBER.finditer(raw))
+    rows = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(raw)
+        segment = raw[match.end():end]
+        if 'class="txt-direct">Nonstop<' not in segment:
+            continue
+        times = {key: pattern.search(segment) for key, pattern in _SCHEDULE_TIME.items()}
+        if all(times.values()):
+            rows.append(dict(no=match[1], **{key: stamp[1] for key, stamp in times.items()}))
+    return rows
+
+
+def live_candidates(origin, destination):
+    start, end = SCHEDULE_SLUGS.get(origin), SCHEDULE_SLUGS.get(destination)
+    if not (start and end and start != end):
+        return []
+    url = f"https://www.trip.com/hot/{start}-to-{end}-flight-time/"
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return _parse_schedule(response.read().decode("utf-8", "replace"))
+    except OSError:
+        return []
+
+
+def route_groups(origin: str, destination: str):
+    if origin and destination:
+        yield "", [(origin, destination)]
+        return
+    by_origin = defaultdict(list)
+    for key in _pairs():
+        start, end = key.split("|", 1)
+        if (not origin or start == origin) and (not destination or end == destination):
+            by_origin[start].append((start, end))
+    if origin:
+        yield origin + "出发", by_origin[origin]
+        return
+    yield "上海出发", by_origin["上海"]
+    for tier in zip_longest(*(by_origin[city] for city in DOMESTIC_HUBS)):
+        # 交错各城市的去向，先覆盖更多区域，再查次热门线路。
+        routes = [route for route in tier if route]
+        if routes:
+            yield "全国其他城市出发", routes

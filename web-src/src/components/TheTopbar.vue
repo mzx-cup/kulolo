@@ -10,10 +10,11 @@ export default defineComponent({
   name: "TheTopbar",
   setup() {
     const themeMenuOpen = ref(false);
-    const themeLabel = computed(() => {
+    const themeMeta = computed(() => {
       const t = THEMES.find((x) => x.id === state.theme);
-      return t ? t.label : state.theme;
+      return t ?? THEMES[0];
     });
+    const themeLabel = computed(() => themeMeta.value.label);
 
     /** 点击外部区域关闭主题菜单 */
     function onDocClick(e: MouseEvent): void {
@@ -23,8 +24,22 @@ export default defineComponent({
       if (!el.contains(t)) themeMenuOpen.value = false;
     }
 
-    onMounted(() => document.addEventListener("click", onDocClick));
-    onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
+    /** Esc 收起浮层并把焦点还给触发球 —— 和 SelectMenu 的键盘行为对齐，
+     *  否则打开后只能再去点一下鼠标。 */
+    function onEsc(e: KeyboardEvent): void {
+      if (!themeMenuOpen.value || e.key !== "Escape") return;
+      themeMenuOpen.value = false;
+      document.getElementById("theme-toggle")?.focus();
+    }
+
+    onMounted(() => {
+      document.addEventListener("click", onDocClick);
+      document.addEventListener("keydown", onEsc);
+    });
+    onBeforeUnmount(() => {
+      document.removeEventListener("click", onDocClick);
+      document.removeEventListener("keydown", onEsc);
+    });
 
     /** 设备胶囊是纯显示的：高亮 = 正在查看的机型，点它【不切换】。
      *  切换机型统一走右下角「多机运行」浮层里点行（focus() → viewDevice），
@@ -53,6 +68,7 @@ export default defineComponent({
       deviceLabel,
       THEMES,
       themeLabel,
+      themeMeta,
       themeMenuOpen,
     };
   },
@@ -174,51 +190,71 @@ export default defineComponent({
       </button>
       <button
         id="theme-toggle"
-        class="btn ghost icon-btn theme-picker"
+        class="theme-orb-btn"
         type="button"
-        :title="`当前主题：${themeLabel}`"
-        aria-label="选择主题色"
+        :class="{ open: themeMenuOpen }"
+        :style="{ '--sw-a1': themeMeta.a1, '--sw-a2': themeMeta.a2 }"
+        :title="`当前主题：${themeLabel}（点这里切换主题）`"
+        aria-label="切换界面主题"
+        aria-haspopup="dialog"
+        :aria-expanded="themeMenuOpen"
         @click="themeMenuOpen = !themeMenuOpen"
       >
-        <!-- 换装图标：一件连衣裙，裙身填充当前主题色 -->
-        <span class="theme-chip" aria-hidden="true">
-          <svg viewBox="0 0 32 32" fill="none">
+        <!-- 白天/夜晚图标：深色主题显示弯月 + 小星星，浅色主题显示小太阳，
+             一眼就能看出这里是「换白天/夜晚」的入口。
+             颜色全部取当前主题主色（--sw-a1 / --sw-a2），换主题时跟着渐变。 -->
+        <span class="theme-icon" aria-hidden="true">
+          <span class="ti-glow" />
+          <!-- 太阳：圆芯 + 八道圆头短线，角度用 45° 旋转做悬停小动画 -->
+          <svg class="ti-sun" viewBox="0 0 24 24" fill="none">
             <defs>
-              <linearGradient id="themeDress" x1="8" y1="6" x2="24" y2="28" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="var(--amber-bright, #ffd6ea)" />
-                <stop offset="100%" stop-color="var(--amber, #ffb3d9)" />
+              <radialGradient id="tiSunFill" cx="34%" cy="28%" r="80%">
+                <stop offset="0%" stop-color="#fffbe6" />
+                <stop offset="55%" stop-color="var(--sw-a1, #ffd6ea)" />
+                <stop offset="100%" stop-color="var(--sw-a2, #c3a6ff)" />
+              </radialGradient>
+            </defs>
+            <g stroke="var(--sw-a1, #ffd6ea)" stroke-width="1.9" stroke-linecap="round">
+              <path d="M12 3v2.1M12 18.9V21M3 12h2.1M18.9 12H21" />
+              <path d="M7.12 7.12 5.64 5.64M16.88 16.88l1.48 1.48M16.88 7.12l1.48-1.48M7.12 16.88l-1.48 1.48" />
+            </g>
+            <circle cx="12" cy="12" r="5.2" fill="url(#tiSunFill)" />
+            <circle cx="10.1" cy="10.1" r="1.5" fill="rgba(255,255,255,.55)" />
+          </svg>
+          <!-- 弯月：一轮胖胖的月牙 + 两颗闪烁小星，夜间主题用 -->
+          <svg class="ti-moon" viewBox="0 0 24 24" fill="none">
+            <defs>
+              <linearGradient id="tiMoonFill" x1="6" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="var(--sw-a1, #ffd6ea)" />
+                <stop offset="100%" stop-color="var(--sw-a2, #c3a6ff)" />
               </linearGradient>
             </defs>
-            <!-- 肩带 -->
-            <path d="M11.9 4.6v3.5M20.1 4.6v3.5"
-                  stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-            <!-- 裙身（上身收腰 + A 字裙摆）。描边用比填充更深的同色，
-                 否则 21px 下轮廓跟填充糊成一块，只剩一个色块。 -->
-            <path
-              d="M11.2 8.1h9.6l-.75 3.4c2.3 4.2 4.1 8.7 4.9 13.1.22 1.2-.7 2.2-1.95 2.2H8.95c-1.25 0-2.17-1-1.95-2.2.8-4.4 2.6-8.9 4.9-13.1l-.7-3.4z"
-              fill="url(#themeDress)"
-              stroke="color-mix(in srgb, var(--amber) 52%, #2a0f20)"
-              stroke-width="1.5" stroke-linejoin="round"
-            />
-            <!-- 腰线：低饱和深色，比白色更耐看 -->
-            <path d="M12.2 12.3c2.6.8 5 .8 7.6 0"
-                  stroke="rgba(58, 16, 40, .34)" stroke-width="1.05" stroke-linecap="round" />
-            <!-- 裙摆褶皱 -->
-            <path d="M13.6 17.4c.32 3.4.32 6.6 0 9.3M18.4 17.4c-.32 3.4-.32 6.6 0 9.3"
-                  stroke="rgba(58, 16, 40, .26)" stroke-width="1" stroke-linecap="round" />
+            <!-- 弯月用遮罩挖出来：外圆 R9 - 右上偏移的圆，得到一个胖胖的月牙，
+                 比细月牙在 21px 下更容易认。缺口里放两颗小星星。 -->
+            <mask id="tiMoonCut">
+              <circle cx="12" cy="12" r="9" fill="#fff" />
+              <circle cx="16.8" cy="8.8" r="8.2" fill="#000" />
+            </mask>
+            <circle cx="12" cy="12" r="9" fill="url(#tiMoonFill)" mask="url(#tiMoonCut)" />
+            <path class="ti-star" d="M17.2 2.3c.3 1.5 1 2.2 2.5 2.5-1.5.3-2.2 1-2.5 2.5-.3-1.5-1-2.2-2.5-2.5 1.5-.3 2.2-1 2.5-2.5Z"
+                  fill="var(--sw-a2, #c3a6ff)" />
+            <circle class="ti-star ti-star-b" cx="21" cy="7.6" r=".9"
+                    fill="var(--sw-a1, #ffd6ea)" />
           </svg>
         </span>
-        <span class="theme-caret">
-          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 4.5l3 3 3-3" />
+        <span class="orb-caret" aria-hidden="true">
+          <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 4.6l3 2.9 3-2.9" />
           </svg>
         </span>
       </button>
 
-      <!-- 主题选择下拉菜单 -->
+      <!-- 主题选择浮层 -->
       <div
         class="theme-menu"
         :class="{ open: themeMenuOpen }"
+        role="dialog"
+        aria-label="主题色"
       >
         <div class="theme-menu-head">
           <span class="theme-menu-kicker">主题色</span>
@@ -233,26 +269,35 @@ export default defineComponent({
             </svg>
           </button>
         </div>
-        <div class="theme-menu-list">
+        <div class="theme-menu-grid">
           <button
-            v-for="t in THEMES"
+            v-for="(t, i) in THEMES"
             :key="t.id"
             type="button"
             class="theme-option"
-            :class="{ on: state.theme === t.id }"
+            :class="{ on: state.theme === t.id, 'is-light': t.id === 'light' }"
+            :style="{ '--i': i, '--t-bg': t.bg, '--t-a1': t.a1, '--t-a2': t.a2 }"
             :title="t.desc"
+            :aria-pressed="state.theme === t.id"
             @click="toggleTheme(t.id); themeMenuOpen = false"
           >
-            <span
-              class="theme-option-dot"
-              :style="{
-                backgroundColor: state.theme === t.id ? 'var(--amber)' : 'transparent',
-                borderColor: 'var(--amber)',
-              }"
-              aria-hidden="true"
-            />
-            <span class="theme-option-name">{{ t.label }}</span>
-            <span class="theme-option-desc">{{ t.desc }}</span>
+            <!-- 迷你窗口预览：底色 + 两团主色光斑 + 一条顶栏 + 两块卡 -->
+            <span class="theme-prev" aria-hidden="true">
+              <span class="tp-orb tp-orb-a" />
+              <span class="tp-orb tp-orb-b" />
+              <span class="tp-bar" />
+              <span class="tp-card tp-card-a" />
+              <span class="tp-card tp-card-b" />
+            </span>
+            <span class="theme-option-meta">
+              <span class="theme-option-name">{{ t.label }}</span>
+              <span class="theme-option-desc">{{ t.desc }}</span>
+            </span>
+            <span class="theme-option-check" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.4 8.6l3 3 6.2-7" />
+              </svg>
+            </span>
           </button>
         </div>
       </div>

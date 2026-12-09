@@ -319,12 +319,14 @@ Visha 4.17.0.097 的 Provider 新增签名权限 `ACCESS_SMARTCARD`，普通 adb
    复用项目的显式组件 `start-service` 通道，避免前台服务超时崩溃。
 4. 默认实时检查 60 秒，在当前页的 2×2 智慧建议中找卡，命中后通过 `pre_hit`
    直接裁切入库并保留当前桌面页。识别必须同时命中
-   `com.transsion.magicshow:id/smart_suggest_title`、实拍文案和智慧建议宿主，结果固定记录为 `actual_layout=2×2`。
+   `com.transsion.magicshow:id/smart_suggest_title` 和智慧建议宿主，结果固定记录为 `actual_layout=2×2`。
    不点击卡片（点击会消失）、不清桌面或原子服务数据。
 5. 前端不展示触发日期选项，固定自动检测：仅本轮事件之后、同一线程的 Visha 10104 失败日志确认 `DayCountAbility` 满额时，
    顺延设备日期一天再重试。如果新的测试日也确认满额，继续逐天检查，最多顺延三天。
    其它卡的频控、旧日志、渲染失败均不触发换日。
-   识别并截图入库后保留触发时刻，方便在手机上查看。验证当天可通过接口传 `auto_retry=0`。
+   本轮原生规则若报告最小触发间隔，程序按日志中最后一次触发的时间计算下一次可触发的时刻，
+   推进设备时间后再试一次。识别并截图入库后保留触发时刻，方便在手机上查看。
+   若只验证当前设备时间，可通过接口传 `auto_retry=0`。
 
 按最新验收说明，两条触发路径共享每天 **2 次**的出卡额度。此外卡片存在 **60 分钟**、有效曝光 **30 分钟**，点击后消失并跳转音乐播放器。
 2026-12-03 LK7k（Visha 4.17.0.092）验证：播放本地测试音频并搜索后返回 `SEARCH>=3` 与有效 `local_play` 地址；
@@ -339,8 +341,10 @@ Visha 4.17.0.097 的 Provider 新增签名权限 `ACCESS_SMARTCARD`，普通 adb
 同日一键复测遇到 USB 断连及音乐列表控件超时；单独发送原生推荐事件后，规则 10104 日志仍显示 16:26:30 起算的两小时间隔限制。
 事件送达只表示投递成功，
 不代表使用资格 / 习惯 / 频控通过。当前识别真机中文文案“音乐与视频 / 尽享精彩时刻”，
-并同时校验 Visha 资源 ID 与智慧建议宿主，不使用裸 Visha / Music 误认应用图标；阿文待采样。
-场景预览使用 `visha_music_actual_zh.png` 真机图；用户图二留作 `visha_music_design.png` 设计参考。
+并同时校验 Visha 资源 ID 与智慧建议宿主，使英语与阿拉伯语也可识别。
+英文和阿拉伯语会先刷新当前语言的正式环境配置。若原生渲染日志报告 WidgetService 或意图定义缺失，
+一键运行会自动刷新对应正式配置，收到成功响应后按原生规则重试一次。
+沉浸页提供中文、英文、阿拉伯语的 `visha_music_actual_*.png` 真机图。用户图二留作设计参考。
 2026-11-25 真机 LK7k 继续排查结论：
 
 - Visha 版本为 4.17.0.088；当前规则只使用首页既有的 2×2 智慧建议。
@@ -2632,9 +2636,8 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
 
 ### 触发流程（`scenario_personal_knowledge.py`）
 
-1. **DemoHost 云端配置**（不做这步，规则 10061 根本不评估）：装
-   `DemoHost-16.02.00.000-3cff59d-0721-release_signed.apk`（包名其实是
-   `com.example.tpk.client`），从主页进「调试功能」→ 勾「测试环境」+「感知服务Flag」
+1. **DemoHost 云端配置**（不做这步，规则 10061 根本不评估）：缺包时自动从共享目录安装
+   DemoHost（包名 `com.example.tpk.client`），再从主页进「调试功能」→ 勾「测试环境」+「感知服务Flag」
    → 点「更新TCSCONFIG」+「触发TCS更新云端数据」。全部按 `resource-id` 点，跨语言通用。
 2. **清空原子服务缓存**：ability 15 的 6 次额度是**持久计数**，上一次把 6 个节点日全跑过
    之后就满了，再触发会被频控直接挡掉（logcat 里 10061 完全不评估）。所以每次开跑前
@@ -3131,7 +3134,11 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain（直投 `direct` 与调试页 `mock` 触发方式已删除） |
 | `scenario_abnormal_weather.py` | 路况天气：异常天气卡片 18 种（规则 10008）。**走本机反代**：天气 App `.035` 补丁包把 Retrofit Base URL 指向 `https://127.0.0.1:8899/aaaaaaaaaaaaaaaa/`，`tools/local_weather_mock.py --tls` 改写 `/weather/hours` 前两条与 `/v2/realtime` 的 `timeZ`，再刷新天气 → 发 `WeatherTipsEvent` → 识别桌面「未来 1 小时内预计有 X。」卡片。采集脚本 `tools/collect_apifox_weather.py --variant {day,night}`；产物 `web-src/public/cards/abnormal_weather_<code>_{day,night}_zh.png`（白天/夜空两套，靠设备时钟切换皮肤；每次运行自动同步时钟偏移与定位权限）。详见 `docs/abnormal-weather-adb-audit.md` |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
-| `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 MOCK 入口（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。入口组件**运行时探测**：`resolve_channel()` 先看 atomicbrain 的 `.debug.DebugService`（老固件），没有就改走 DemoHost `com.example.tpk.client/.RuleMockService`，缺包时 `ensure_demo_host()` 自动从共享盘装 `DemoHost-16.02.00.000-3cff59d-0721-release_signed.apk`，两个入口都没有才报错。含 `device_lang` / `inject` / `dispatch_ok` / `dispatch_error` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`；所有走直投的场景共用这套通道 |
+| `scenario_privacy_common.py` | 隐私合规三卡的共享执行骨架（`stage_offsets` + `run_stages`）。真实通道（默认 `mode=real`）：拨到目标节点傍晚 → 执行动作 → 读 logcat 判定真实派发，没派发就换下一天再试（默认连续 3 天），额度耗尽（ability 15 / 本机 3 次用完）直接报「额度已用完，请重置手机」，**真实通道不直投**；`mode=mock` 只把同 intentId 的 TPK 直投进 TACS，不拨时间、不吃额度 |
+| `scenario_app_lock.py` | 隐私合规：开启应用锁提醒（规则 28773，`AITIPS_Application_Lock`）。启动白名单金融应用 `com.wave.personal` 产生 `AppForegroundEvent … APP_LOCK_STATE` 触发规则；默认只走真实链路，直投仅作显式选项 |
+| `scenario_dual_system.py` | 隐私合规：开启双系统提醒（规则 10222，`AITIPS_DUAL_SYSTEM`）。打开 xhide / vault（`com.xui.xhide/.SecBoxActivity`）产生 `XHIDE_STATE` 触发规则；首次使用要求设密码时需先在手机上初始化，场景不代设；默认只走真实链路 |
+| `scenario_anti_peek_notice.py` | 隐私合规：建议开启防窥通知（规则 28774，`AITIPS_Anti_Peeping_notice`）。按「第 1 / 2 / 3 次」节点触发，后续优先按首次后 7 天 / 30 天；缺前序记录时先验证前序并点掉上一张卡，遇周末顺延工作日；进度按 Android ID 落盘区分设备 |
+| `card_inject.py` | 智慧建议卡片的公共直投通道：`am start-service` 把 `MockIntentEvent` 灌给 MOCK 入口（`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId` 取 APK 预置 TPK 渲染成卡 —— 绕开规则引擎与感知器。入口组件**运行时探测**：`resolve_channel()` 先看 atomicbrain 的 `.debug.DebugService`（老固件），没有就改走 DemoHost `com.example.tpk.client/.RuleMockService`，缺包时 `ensure_demo_host()` 自动从共享盘安装文件名含 `demohost`（忽略大小写）、扩展名为 `.apk` 且修改时间最新的安装包，安装前校验文件完整性和包名，两个入口都没有才报错。含 `device_lang` / `inject` / `dispatch_ok` / `dispatch_error` / `clear_atomic` / `find_card_by_swipe`（小部件里竖滑翻轮播）/ `wait_card`；所有走直投的场景共用这套通道 |
 | `scenario_courier.py` | 出行&快递服务：快递服务卡片。**主路**把 `MockIntentEvent` 直投 MOCK 入口（组件由 `card_inject.resolve_channel` 挑，`action_type=mock_json` + `data_type=MOCK_INTENT` + base64），TACS 按 `serviceId=03074` 加载 APK 预置 TPK 渲染成卡，绕开短信与规则引擎；**备路**保留用户口径的「插短信 → 17:58 息屏 2 分钟 → 解锁」，当前固件下几乎不出卡（`onBusEvent` 守卫 + 云端未下发 TPK），只作尽力尝试。`mode=auto` 先备路后主路兜底 |
 | `scenario_flight.py` | 出行&快递服务：航班出行卡片（`serviceId=65376`）。**主路** mock 直投，三语言各实测出卡；**备路**保留用户口径的「发航班短信 → 起飞前 24h/6h 前 1 分钟 → 息屏 1 分钟 → 解锁」，真实链路在 `rule/engine/flight/FlightManager.isEnabled()` 里被 `IS_FANS_ROM`（属性 `persist.sys.fans.support=1`）门控，现在由 `trip_environment.ensure_fans_pipeline()` 在 root 机上自动 setprop 打开（不要求出厂 FANS 版），补不上才报错。`mode=auto` 先真实后直投 |
 | `scenario_aviation_common.py` | 航空三张附属卡（易安检 / 行李转盘 / 接驳建议）的公共直投骨架：`run_card`（投卡 + 滑轮播找卡）、`run_generic`（统一 `run()`）、`reset_tpk_registry`（`pm clear com.transsion.atomiccore` 重建 TPK 注册表）。某张卡直投后报 `filter by service not found` 时，用 `reset_tpk_registry` 即可 —— 设备 Room 库只登记 133 条 TPK，APK `assets/prebuild_tpk` 有 156 条，clear 之后 `prebuildTpkToDownloadInfo` 会重新导入 |
