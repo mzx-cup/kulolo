@@ -393,7 +393,7 @@ class Device:
             return self.shell(cmd)
         return self.shell_timeout(cmd, timeout=timeout) or ""
 
-    def _dump_via_file(self, timeout: float = 1.2,
+    def _dump_via_file(self, timeout: float = 4.0,
                        rounds: int = 1) -> list[Node]:
         """落盘式 dump：`uiautomator dump <file>` 写文件，再从文件读回控件树。
 

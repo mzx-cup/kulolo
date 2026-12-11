@@ -105,6 +105,8 @@ export function appendLine(kind: LogLine["kind"], text: string): void {
 
 export function clearLog(): void {
   state.logs = [];
+  state.flightSearch = [];
+  state.flightSearchTotal = 0;
 }
 
 /* ── 进度 ─────────────────────────────────────────────────────────── */

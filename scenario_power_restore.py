@@ -41,6 +41,7 @@ from scenario_power_outage import (
     TIMEZONE,
     _clear_atomic,
     _ensure_network,
+    _inject_county,
     _set_timezone,
     ensure_region_snapshot,
     restore_region_after_run,
@@ -50,12 +51,19 @@ from scenario_power_saving import (
     DEFAULT_MONTH,
     DEFAULT_YEAR,
     KPLC_AREA,
+    OUTAGE_DEBUG_APK,
+    OUTAGE_DEBUG_VERSION,
     PAGE_RESTORE,
     SETUP_HOUR,
     SETUP_MIN,
     _set_network,
+    check_kplc_fields,
     diagnose_rule_support,
     reset_battery,
+    open_debug_page,
+    query_kplc,
+    query_kplc_with_valid_clock,
+    scroll_to_kplc,
     screen_off_and_unlock,
     wait_card,
     write_outage_cache,
@@ -212,7 +220,8 @@ def run(dev: Device | None = None, emit=None, *,
         return result
 
     # ── 真实链路（不再有直投兜底）──
-    ensure_installed(dev, r)
+    ensure_installed(dev, r, apk_path=OUTAGE_DEBUG_APK,
+                     version_code=OUTAGE_DEBUG_VERSION)
     _ensure_network(dev, r)
     # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
     # 下面 finally 里写回（main.py 的 finally 还会再兜一次，幂等）。
@@ -239,21 +248,17 @@ def run(dev: Device | None = None, emit=None, *,
     set_system_datetime(dev, r, target, SETUP_HOUR, SETUP_MIN)
     r.ok(f"设备时间 {dev.shell('date').strip()}")
 
+    _inject_county(dev, r, target)
     _clear_atomic(dev, r)
 
     hit = None
     network_off = False
     try:
-        # 与省电卡同理：clear 之后写缓存，且必须断网，否则会被后台刷新覆盖。
-        _set_network(dev, r, False)
-        network_off = True
-
-        r.step(f"写入 KPLC 缓存（{target.isoformat()} 一条 KE-30 公告，"
-               "时间窗覆盖 16:30）")
-        write_outage_cache(dev, r, target,
-                           start_local=(9, 0), end_local=(21, 0),
-                           notice_id=99002)
-        result["cache_notice"] = "KE-30 / 09:00-21:00 EAT"
+        open_debug_page(dev, r)
+        scroll_to_kplc(dev, r)
+        check_kplc_fields(dev, r, target)
+        result["kplc_result"] = query_kplc_with_valid_clock(dev, r, target)
+        dev.shell("dumpsys battery set status 2")
 
         r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}"
                "（停电开始 2 小时后、结束前）")
@@ -307,8 +312,7 @@ def run(dev: Device | None = None, emit=None, *,
     result["ok"] = True
     result["summary"] = (
         f"完成。时区 {TIMEZONE}、国家 {COUNTRY}；"
-        f"断网后往 atomicbrain 的 brain_SP 写了一条 county=KE-30 的停电公告"
-        f"（{target.isoformat()} 09:00-21:00 EAT），把时间设到 "
+        f"KPLC 查询到 {target.isoformat()} 的停电公告，把时间设到 "
         f"{target.isoformat()} {int(hour):02d}:{int(minute):02d}"
         f"（停电开始 2 小时后、结束前），息屏 {int(off_sec)} 秒再亮屏上滑解锁，"
         "桌面出现电力恢复时间的卡片。（未走 MockIntentEvent 直投）")

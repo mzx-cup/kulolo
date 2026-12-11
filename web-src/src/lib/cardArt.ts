@@ -260,6 +260,12 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "en", label: "English", src: "./cards/power_outage_en.png", alt: "停电预警卡片（英文）：Power Outage Alert「Tomorrow / 09:00-17:00 / Prepare backup power in advance」" },
     { lang: "ar", label: "العربية", src: "./cards/power_outage_ar.png", alt: "停电预警卡片（阿拉伯语）：تحذير انقطاع التيار「غداً / ٠٩:٠٠-١٧:٠٠ / يرجى تجهيز مصدر طاقة احتياطي مسبقاً」" },
   ],
+  power_outage_warning_171: [
+    { lang: "zh", label: "72 小时实拍", src: "./cards/power_outage_171_72.png", alt: "17.1 停电预警 72 小时样式：具体日期与水龙头底图" },
+  ],
+  power_outage_warning_171_24: [
+    { lang: "zh", label: "24 小时实拍", src: "./cards/power_outage_171_24.png", alt: "17.1 停电预警 24 小时样式：明天与无水龙头底图" },
+  ],
 
   /* 停电省电建议卡片（停电建议组 / TPK 64379 的 pages/index_v2.json）。
    *

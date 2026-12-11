@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import re
 from contextlib import nullcontext
 import unittest
@@ -13,6 +14,42 @@ from phone_ctl import UiError
 
 
 class TripFrequencyTest(unittest.TestCase):
+    def test_one_click_delay_restores_stale_device_day(self):
+        today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
+        stale = today - dt.timedelta(days=80)
+        runner = Mock()
+        with patch.object(flight.fast_clock, "read_auto_time", return_value="0"), \
+             patch.object(flight, "device_date", side_effect=[stale, today]), \
+             patch.object(flight.fast_clock, "restore_auto_time", return_value={"ok": True}) as restore:
+            flight._sync_default_delay_day(Mock(), runner, "", "query")
+        restore.assert_called_once()
+        self.assertIn(str(today), runner.log.call_args.args[0])
+
+    def test_explicit_delay_date_keeps_device_clock(self):
+        with patch.object(flight.fast_clock, "read_auto_time") as read_clock, \
+             patch.object(flight.fast_clock, "restore_auto_time") as restore:
+            flight._sync_default_delay_day(Mock(), Mock(), "2026-12-10", "query")
+        read_clock.assert_not_called()
+        restore.assert_not_called()
+
+    def test_flight_sms_matches_x6765_route_before_date_extractor(self):
+        # X6765 当前固件 classes13.dex / FlightExtractRules 的 route_flight 分支。
+        pattern = (
+            r"(?P<flightno>(?:[A-Z]{2}\s?\d{2,4}|\d[A-Z]\d{3,4})).*?"
+            r"(?P<departure>(?=[A-Za-z\u4e00-\u9fa5()（）])[\u4e00-\u9fa5A-Za-z0-9()（）]+?)"
+            r"\s*(?:-|→|至)\s*"
+            r"(?P<arrival>(?=[A-Za-z\u4e00-\u9fa5()（）])[\u4e00-\u9fa5A-Za-z0-9()（）]+)"
+            r".*?(?P<departdate>\d{4}[-年/]\d{1,2}[-月/]\d{1,2}日?)"
+            r"\s+(?P<departtime>\d{1,2}:\d{2})"
+        )
+        body = flight._sms_body("MU9191", "上海虹桥", "T2", "北京大兴", "",
+                                dt.datetime(2026, 12, 10, 15, 30))
+        match = re.search(pattern, body)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.groupdict(), dict(flightno="MU9191", departure="上海虹桥T2",
+                                                 arrival="北京大兴", departdate="2026年12月10日",
+                                                 departtime="15:30"))
+
     def test_flight_sms_date_survives_installed_firmware_extractor(self):
         # 从实机 17.00.00.122 的 struct_flight_cn_flight_date_time_route 提取。
         # 仅将 Java 命名组语法转换为 Python 语法，验证固件而非重复拼接逻辑。
@@ -172,6 +209,27 @@ class TripFrequencyTest(unittest.TestCase):
                                  off_sec=70, wait_sec=60)
             clock.assert_not_called()
             sms.assert_not_called()
+
+    def test_production_delay_result_keeps_card_hit_out_of_json(self):
+        departure = dt.datetime(2026, 11, 26, 18, 15)
+        plan = dict(depart=departure, effective_depart=departure + dt.timedelta(minutes=40),
+                    row={}, query={"flightNo": "FM9101"}, business_simulation=False, server_restored=False)
+        hit = object()
+        real = dict(card_texts=("FM9101", "延误"), card_hit=hit, card_keyword="FM9101", path="sms")
+        dev = Mock()
+        dev.shell.return_value = ""
+        with patch.object(flight, "require_root"), \
+                patch.object(trip_environment, "ensure_fans_pipeline"), \
+                patch.object(trip_environment, "require_device_network"), \
+                patch.object(flight, "device_date", return_value=departure.date()), \
+                patch.object(flight.card_inject, "device_lang", return_value="zh"), \
+                patch("flight_state.read_trips", return_value=[]), \
+                patch("scenario_flight_api.prepared_data", return_value=nullcontext(plan)), \
+                patch.object(flight, "_run_real", return_value=real):
+            result = flight.run(dev, variant="delay")
+        self.assertTrue(json.loads(json.dumps(result))["ok"])
+        self.assertEqual(result["card_keyword"], "FM9101")
+        self.assertIn("正式环境航班数据", result["summary"])
 
 
 if __name__ == "__main__":

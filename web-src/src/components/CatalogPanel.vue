@@ -10,10 +10,22 @@ import { refs } from "@/lib/refs";
 import { resetRunUi } from "@/actions/session";
 import { loadScenarios } from "@/actions/boot";
 import { artFor, openCardZoom } from "@/actions/cards";
+import { oobeBlockLabel, oobeBlockReason } from "@/actions/oobe";
 
 export default defineComponent({
   name: "CatalogPanel",
   setup() {
+    /** 目录卡片置灰：目前只对 17.1 停电预警专卡按机型判断。
+     *
+     *  为什么只挑这一张：其它场景的 oobeBlockReason（需要 root、要中国 OOBE、
+     *  非 NOTE 系列……）本来就是「一键运行」按钮上的门禁，目录里从来没灰过；
+     *  在这里一律套用会把一大堆航班/火车/节日卡整片变灰，超出这次改动的范围。
+     *  17.1 专卡是用户明确要求「不是 17.1 就置灰」的，只针对它。 */
+    const is171 = (s: ScenarioView) =>
+      s.id.startsWith("power_outage_warning_171") ||
+      ["traffic_warning_171", "traffic_restore_171", "power_outage_restore_171",
+        "water_outage_warning_171", "water_outage_restore_171"].includes(s.id);
+    const blocked = (s: ScenarioView) => is171(s) ? oobeBlockReason(s) : null;
     const visible = computed(() => currentVisible());
 
     /** 搜索/筛选生效时强制展开全部分组（以前就是这个行为：
@@ -114,6 +126,7 @@ export default defineComponent({
       recentItems,
       pad2,
       iconBody,
+      is171,
       art,
       onArt,
       onSelect,
@@ -127,6 +140,8 @@ export default defineComponent({
       onReload,
       highlight,
       isBusy,
+      blocked,
+      oobeBlockLabel,
     };
   },
   mounted() {
@@ -280,11 +295,11 @@ export default defineComponent({
                     <button
                       type="button"
                       class="card glow-target"
-                      :class="{ on: state.selected?.id === s.id, unsupported: Boolean(s.unsupported_note), wip: Boolean(s.wip_note) }"
+                      :class="{ on: state.selected?.id === s.id, unsupported: Boolean(s.unsupported_note || blocked(s)), wip: Boolean(s.wip_note) }"
                       :data-id="s.id"
                       :aria-pressed="state.selected?.id === s.id"
                       :style="{ '--ci': String(Math.min(i, 12)), '--g-tone': sec.group.tone }"
-                      :title="(s.wip_note || s.unsupported_note) ? `${s.title} · ${s.wip_note || s.unsupported_note}` : `${s.title} · ${s.tag}`"
+                      :title="(s.wip_note || s.unsupported_note || blocked(s)) ? `${s.title} · ${s.wip_note || s.unsupported_note || blocked(s)}` : `${s.title} · ${s.tag}`"
                       @click="onSelect(s.id)"
                     >
                       <span class="card-glyph" :class="{ 'has-art': Boolean(art(s.id)) }" aria-hidden="true">
@@ -304,8 +319,11 @@ export default defineComponent({
                         <span class="card-line">
                           <span class="card-no">{{ pad2(s._no) }}</span>
                           <span class="card-title" v-html="highlight(s.title, state.query)" />
+                          <small v-if="s.id.startsWith('power_outage_warning_171')" class="card-version">（17.1）</small>
                           <span v-if="s.wip_note" class="card-wip">未完成</span>
                           <span v-if="s.unsupported_note" class="card-unsupported">{{ s.unsupported_note }}</span>
+                          <!-- 17.1 专卡：机型不满足时除了整卡变灰，再打一枚小标说明原因 -->
+                          <span v-else-if="is171(s) && blocked(s)" class="card-unsupported">{{ oobeBlockLabel(s) }}</span>
                         </span>
                         <span class="card-tag" v-html="highlight(s.tag, state.query)" />
                       </span>

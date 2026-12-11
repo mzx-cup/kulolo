@@ -43,7 +43,7 @@ import apk_share
 import card_inject
 import card_probe
 import fast_clock
-from phone_ctl import KEY_HOME, Device, UiError
+from phone_ctl import ATOMIC_CORE_PKG, KEY_HOME, Device, UiError
 from scenario_birthday import (
     Runner,
     _cli_emit,
@@ -88,6 +88,11 @@ VIDEO_KEYWORDS = ("精彩视频", "为你推荐视频", "Videos for you", "Video
                   "مقاطع فيديو", "فيديوهات موصى بها")
 VIDEO_INTENT = "transsion.intent.aitips.AITIPS_video_Recent"
 VIDEO_TPK_SERVICE = "84845"
+COMMUTE_INTENTS = {
+    "navi": "transsion.intent.aitips.AITIPS_Commute_Widget_Amap",
+    "tencent_navi": "transsion.intent.aitips.AITIPS_Commute_Widget_Tencent",
+    "baidu_navi": "transsion.intent.aitips.AITIPS_Commute_Widget_Baidu",
+}
 MUSIC_KEYWORDS = ("专属音乐", "为你推荐音乐", "Music for you", "Recommended music",
                   "موسيقى مخصصة", "موسيقى موصى بها")
 AUDIOBOOK_KEYWORDS = ("最近订阅", "暂无已订阅的专辑", "发现专辑",
@@ -123,12 +128,7 @@ CARDS: dict[str, dict] = {
     "qqmusic": {
         "app": "com.tencent.qqmusic",
         "label": "听歌卡片（QQ 音乐）",
-        # 走「习惯」分支 10044，不走「耳机」分支 10023。
-        # 10023 的 active_abilities=[18]，要发 HEADSET_PLUG 才评估，而且卡在
-        # ability 19 AppUsagePeriod（"习惯使用时段"）—— 那个要跨天的真实使用
-        # 历史，攒不够就是不出，测试机上没法速成。
-        # 10044 的 active_abilities=[9]，和别的卡一样发 AppSuggestEvent 就评估，
-        # 只要求 ability 26 的前台时长达标（实测 sb=9,13,18,22,26，前面全过）。
+        # 默认按未接耳机的使用习惯触发。
         "rule_id": "10044",
         "need_usage_min": 30,
         # 10044 的 ability 18 是 CONTAIN ["0"]，也就是**不插耳机**的那支。
@@ -223,6 +223,23 @@ COMMUTE_CARDS = frozenset(("navi", "tencent_navi", "baidu_navi"))
 TEST_CLOUD_CARDS = COMMUTE_CARDS | {"audiobook", "qqmusic"}
 MEDIA_CARDS = frozenset(("qqmusic", "music", "video"))
 RULE_CONTROLLED_CARDS = COMMUTE_CARDS | MEDIA_CARDS | {"audiobook"}
+MUSIC_HEADSET_RULES = {"qqmusic": "10023", "music": "10042"}
+
+
+def require_music_headset(dev: Device) -> int:
+    audio = dev.shell_timeout("dumpsys media.audio_policy", timeout=5) or ""
+    outputs = re.search(r"Available output devices\s*\(\d+\):([\s\S]*?)"
+                        r"(?=\n\s*Available input devices|\Z)", audio, re.IGNORECASE)
+    if not outputs:
+        raise UiError("无法读取手机的音频设备，请确认手机在线后重试。")
+    devices = set(re.findall(r"\{AUDIO_DEVICE_OUT_([A-Z_0-9]+)", outputs[1]))
+    # 原子感知的 HeadsetPlugDataProvider：有线 state/type=1，蓝牙 state/type=2。
+    if devices.intersection({"WIRED_HEADSET", "WIRED_HEADPHONE", "USB_HEADSET"}):
+        return 1
+    if any(device.startswith(("BLUETOOTH_A2DP", "BLUETOOTH_SCO", "BLE_HEADSET"))
+           or device == "HEARING_AID" for device in devices):
+        return 2
+    raise UiError("未检测到已连接的耳机。请连接蓝牙或有线耳机后重试，或选择「不带耳机」。")
 
 
 def next_available_time(info, target):
@@ -322,6 +339,7 @@ _TRIGGER_LABEL = {
 ADB_CANDIDATES = (r"C:\Program Files\ADB\adb.exe", r"C:\adb\adb.exe")
 
 _RE_USAGE = re.compile(r"AppUsageTimeAbility: isAbilityMatch:usage=(\d+)")
+_RE_USAGE_PERIOD_APP = re.compile(r"AppUsagePeriodAbility: isAbilityMatch:value=([\w.]+) matched")
 _RE_NOT = re.compile(r"not match:sb=([\d,]*)\s+ruleId=(\d+)")
 _RE_SEND = re.compile(r"sendIntent ruleId=(\d+)")
 # 注意：**match 那一行不带 ruleId**，not match 才带。真机实测：
@@ -619,12 +637,21 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     commute = next((CARDS[k] for k in COMMUTE_CARDS if CARDS[k]["rule_id"] == rule_id), None)
     if commute:
         ensure_commute_window(dev, commute)
-    media = next((CARDS[k] for k in ("music", "video") if CARDS[k]["rule_id"] == rule_id), None)
+    media = next((CARDS[k] for k in ("music", "video")
+                  if rule_id in (CARDS[k]["rule_id"], MUSIC_HEADSET_RULES.get(k))), None)
     if media:
         ensure_rule_window(dev, media)
     dev.shell("logcat -c")
     if trigger == "headset":
-        out = _dispatch(dev, "HEADSET_PLUG", {"state": 1, "type": 1})
+        headset = require_music_headset(dev)
+        if rule_id == MUSIC_HEADSET_RULES["music"]:
+            # 能力 19 也读取 AppSuggest 保存的排名，先准备推荐列表，再由耳机事件评估。
+            seed = _dispatch(dev, "AppSuggestEvent", {"app_list": [app]}, foreground_demo_host=True)
+            if not _dispatch_ok(seed):
+                raise UiError(f"通用音乐的 AppSuggestEvent 投递失败：{seed[:240]}")
+            headset = require_music_headset(dev)
+        out = _dispatch(dev, "HEADSET_PLUG", {"state": headset, "type": headset},
+                        foreground_demo_host=True)
     else:
         out = _dispatch(dev, "AppSuggestEvent", {"app_list": [app]},
                         foreground_demo_host=rule_id == CARDS["video"]["rule_id"])
@@ -640,6 +667,9 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     for m in _RE_USAGE.finditer("\n".join(scope)):
         val = int(m.group(1))
         usage = val if usage is None else max(usage, val)
+    usage_app = None
+    for m in _RE_USAGE_PERIOD_APP.finditer("\n".join(scope)):
+        usage_app = m.group(1)
 
     # sb= 里最后一个编号才是判定失败的那个，前面都是已经通过的。
     # 但同一条规则在一段日志里可能出现多条 not match 行（成功后的二轮评估只打
@@ -705,6 +735,7 @@ def _fire_probe(dev: Device, app: str, rule_id: str,
     return {
         "matched": matched,
         "usage": usage,
+        "usage_app": usage_app,
         "blocked": blocked,
         "blocked_all": blocked_all,
         "country": country,
@@ -734,7 +765,8 @@ def prepare_test_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_swit
     card_inject.ensure_demo_host(dev, r)
     width, height = _prepare(dev, r)
     dev.shell(f"am start -W -n {CLOUD_ACTIVITY}")
-    nodes = dev.wait_nodes(rid="tv_title", timeout=12, settle=0.5)
+    dev.wait_focus("CloudActivity", timeout=8)
+    nodes = dev.dump()
     test = dev.find_opt(nodes=nodes, rid="rb_test")
     if test is None:
         dev.swipe(width // 2, height * 35 // 100, width // 2, height * 85 // 100)
@@ -765,14 +797,18 @@ def prepare_test_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_swit
     if refresh or (switched and refresh_on_switch):
         r.step("请求刷新测试环境的 TCS 配置和云端数据")
         before = _intent_config_replies(dev)
+        insets = dev.shell_timeout("dumpsys window displays", timeout=3)
+        nav = re.search(r"type=navigationBars frame=\[0,(\d+)\]\[\d+,(\d+)\] visible=true",
+                        insets if isinstance(insets, str) else "")
+        usable_bottom = int(nav[1]) if nav and int(nav[2]) == height else height * 94 // 100
         for rid in ("btn_update_tcs_config", "btn_update_tcs_cloud_data"):
             r.check()
             node = dev.find_opt(nodes=nodes, rid=rid)
-            if node is None or node.center[1] >= height * 94 // 100:
+            if node is None or node.center[1] >= usable_bottom:
                 dev.swipe(width // 2, height * 85 // 100, width // 2, height * 35 // 100)
                 nodes = dev.wait_nodes(rid=rid, timeout=8, settle=0.3)
                 node = dev.find(nodes=nodes, rid=rid)
-            if node.center[1] >= height * 94 // 100:
+            if node.center[1] >= usable_bottom:
                 raise UiError("更新按钮仍在系统导航栏内，无法刷新测试配置。")
             dev.tap_node(node)
             time.sleep(0.4)
@@ -1113,6 +1149,8 @@ def _accumulate(dev: Device, r: Runner, info: dict, usage_ms: int | None,
     time.sleep(1.5)
     r.ok("已回桌面（brain 在这时才结算前台会话）")
 
+    if info.get("trigger") == "headset":
+        return usage_ms or 0  # 由主循环重新校验耳机并投递，避免重复触发。
     probe = _fire_probe(dev, app, info["rule_id"])
     return probe["usage"] or 0
 
@@ -1177,6 +1215,8 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
         return _jump_next_day(dev, r, info, day, hh, mm), True
 
     if blocked == "18":
+        if info.get("need_headset"):
+            return day, False  # 已按物理耳机投递，保留原规则的拒绝结果。
         # 两条分支方向相反，别发错：
         #   need_headset=True  → 规则要 CONTAIN ["1","2"]，得模拟插入
         #   need_headset=False → 规则要 CONTAIN ["0"]，得模拟拔出
@@ -1213,22 +1253,39 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
 
 # --------------------------------------------------------------- 盯卡 --
 
-def _video_renderer_failure(dev: Device) -> str | None:
+class _VideoTemplateMissing(UiError):
+    pass
+
+
+def _video_renderer_failure(dev: Device) -> UiError | None:
     """Read the video renderer's decision from the current probe's log window."""
     output = dev.shell("logcat -d -v brief -s TACS-ServiceDispatchManager:I") or ""
     for line in reversed(output.splitlines()):
         if f"intentId={VIDEO_INTENT}" not in line:
             continue
         if "filter by service not found" in line:
-            return (
-                f"规则 10102 已下发视频建议，但原子卡片服务缺少视频模板（服务 {VIDEO_TPK_SERVICE}）。\n"
-                "请在电脑终端按顺序执行以下命令。它们会清除手机原子感知和原子卡片服务的本地数据。\n"
-                "1. adb shell pm clear com.transsion.atomicbrain\n"
-                "2. adb shell pm clear com.transsion.atomiccore\n"
-                "3. 看到两条命令均返回 Success 后，等待原子卡片服务重新加载模板，再触发通用视频卡。"
+            return _VideoTemplateMissing(
+                f"规则 10102 已下发视频建议，但原子卡片服务缺少视频模板（服务 {VIDEO_TPK_SERVICE}）。"
             )
         if "filter by intentDefinition" in line:
-            return "规则 10102 已下发视频建议，但原子卡片服务缺少视频意图定义。"
+            return UiError("规则 10102 已下发视频建议，但原子卡片服务缺少视频意图定义。")
+    return None
+
+
+def _commute_renderer_failure(dev: Device, card: str, info: dict) -> UiError | None:
+    """规则通过后，识别目标地图意图被卡片服务拒绝的情况。"""
+    intent = COMMUTE_INTENTS[card]
+    output = dev.shell_timeout(
+        "logcat -d -v brief -s TACS-ServiceDispatchManager:I", timeout=5) or ""
+    for line in reversed(output.splitlines()):
+        if intent not in line:
+            continue
+        if "filter by intentDefinition" in line:
+            return UiError(
+                f"{info['label']}规则 {info['rule_id']} 已通过，但原子卡片服务缺少 "
+                f"{intent} 的意图定义，已拒绝渲染。"
+                "保留设备时间、缓存和频控；请检查该设备的 TCS 意图定义配置。"
+            )
     return None
 
 
@@ -1243,18 +1300,19 @@ def _card_visible(dev: Device, card: str, info: dict, r: Runner):
     hit = card_probe.find_card_fast(dev, keywords, log=r.log,
                                     flips=8 if card == "audiobook" or card in COMMUTE_CARDS else card_probe.FAST_FLIPS)
     if hit is not None and card in COMMUTE_CARDS:
-        a, b, c, d = hit.box
         now = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
         if next_commute_time(now) != now:
             return None
-        try:
-            nodes = dev.dump()
-        except UiError:
-            r.log("地图卡宿主仍在切换，暂不判定成功，继续等待")
-            return None
-        if not any((n.pkg == info["app"] or n.rid.startswith(info["app"] + ":"))
-                   and a <= n.center[0] <= c and b <= n.center[1] <= d for n in nodes):
-            r.log("通勤卡文案相同但未确认目标地图包名，不把其它地图的卡算作成功")
+        # RemoteViews 的控件属于桌面宿主，不能从 dump 节点的 package 推断地图包名。
+        # 排除卡面明确写着其它地图品牌的候选，不点击卡片。
+        other_brands = {
+            "navi": ("腾讯地图", "Tencent Maps", "Tencent Map", "百度地图", "Baidu Maps", "Baidu Map"),
+            "tencent_navi": ("高德地图", "Amap", "百度地图", "Baidu Maps", "Baidu Map"),
+            "baidu_navi": ("高德地图", "Amap", "腾讯地图", "Tencent Maps", "Tencent Map"),
+        }
+        if any(brand.casefold() in text.casefold() for text in hit.texts
+               for brand in other_brands[card]):
+            r.log("卡面显示其它地图品牌，继续寻找目标通勤卡")
             return None
     if hit is not None:
         r.log(f"桌面已出现卡片：「{hit.text}」（关键词 {hit.keyword}）")
@@ -1269,7 +1327,11 @@ def _watch_card(dev: Device, r: Runner, card: str, info: dict,
         if card == "video":
             failure = _video_renderer_failure(dev)
             if failure:
-                raise UiError(failure)
+                raise failure
+        if card in COMMUTE_CARDS:
+            failure = _commute_renderer_failure(dev, card, info)
+            if failure:
+                raise failure
         hit = _card_visible(dev, card, info, r)
         if hit is not None:
             return hit
@@ -1279,6 +1341,43 @@ def _watch_card(dev: Device, r: Runner, card: str, info: dict,
         r.tick(max(1, int(round(left))))
         if left > 1.2:
             time.sleep(min(0.4, left - 1.0))
+
+
+def _watch_video_card(dev: Device, r: Runner, info: dict, wait_sec: int):
+    try:
+        return _watch_card(dev, r, "video", info, wait_sec), False
+    except _VideoTemplateMissing as failure:
+        r.log(str(failure))
+
+    r.step("自动恢复视频模板：清除原子感知和原子卡片服务的本地数据")
+    for package in (BRAIN_PKG, ATOMIC_CORE_PKG):
+        r.check()
+        output = (dev.shell_timeout(f"pm clear {package}", timeout=30) or "").strip()
+        if "Success" not in output.splitlines():
+            raise UiError(f"视频模板自动恢复失败：清除 {package} 未确认成功（{output or '无响应'}）。")
+        r.log(f"pm clear {package} → Success")
+
+    r.step(f"等待原子卡片服务重新加载视频模板 {VIDEO_TPK_SERVICE}")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        r.check()
+        logs = dev.shell_timeout("logcat -d -v brief -s TACS-DownloadManager:I", timeout=3) or ""
+        if f"copyTpkThenUpdatePackageInfo: insert, tpkPackageInfo=TpkPackageInfo(serviceId={VIDEO_TPK_SERVICE}," in logs:
+            r.log(f"视频模板 {VIDEO_TPK_SERVICE} 已重新登记")
+            break
+        time.sleep(1)
+
+    r.step("自动重试通用视频卡（规则 10102）")
+    probe = _fire_probe(dev, info["app"], info["rule_id"])
+    if not probe["matched"]:
+        raise UiError(f"自动恢复后重试失败。{_brief_blocked(info, probe['blocked'], probe)}")
+    try:
+        hit = _watch_card(dev, r, "video", info, wait_sec)
+    except _VideoTemplateMissing as failure:
+        raise UiError(f"自动恢复后重试仍未找到视频模板。{failure}") from failure
+    if hit is None:
+        raise UiError("自动恢复后规则 10102 已通过，但重试未识别到通用视频卡。")
+    return hit, True
 
 
 def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
@@ -1306,7 +1405,7 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
         "9": "推荐列表没被采纳（AppSuggest 能力）—— 建议列表里的包名要精确等于规则白名单里的那个。",
         "13": "规则要求的 App 没装（AppInstallCheck）。",
         "18": "耳机状态不对（HeadsetPlug）—— 插耳机 / 蓝牙的分支要求不同。",
-        "19": "App 使用时段不达标（AppUsagePeriod）。",
+        "19": "当前时段的常用 App 记录未达标（AppUsagePeriod）。请在该时段使用目标音乐 App 积累使用记录后重试。",
         "21": "距上次出卡还没满最小间隔（MinTimeInterval）。这个时刻记在 brain "
               "自己的库里，把系统时间调回去并不会让它变小 —— 只能把时钟往前"
               "越过「上次出卡 + 间隔」。",
@@ -1320,11 +1419,149 @@ def _brief_blocked(info: dict, blocked: str | None, probe: dict) -> str:
     return f"规则 {info['rule_id']} 卡在能力 {blocked}：{hints.get(blocked, '未知能力')}"
 
 
+def _require_selected_music_app(app: str, probe: dict) -> None:
+    """带耳机规则由固件的使用习惯选包，不能把别的 App 出卡算作指定包成功。"""
+    if probe.get("usage_app") == app:
+        return
+    actual = probe.get("usage_app") or "未记录"
+    raise UiError(
+        f"带耳机规则 10042 根据设备当前时段的使用习惯选择了 {actual}，"
+        f"没有选中指定的 {app}；本次不将其他应用的卡片计作成功。"
+        "请在当前时段实际使用目标应用后重试，或断开耳机并选「不带耳机」"
+        "通过规则 10043 指定应用。"
+    )
+
+
+# ------------------------------------------------------- 点卡落点校验 --
+#
+# 「卡片点开后跳到哪个 App」由 brain 按触发时 app_list 里传的包名推断（见
+# README「卡片点开后跳到哪个 App」一节），所以正常情况必然等于用户选的 App。
+# 但 CO7 实测：「带耳机 + 酷狗」通过规则 10042 后，卡片图是酷狗，点开却起的是
+# YouTube Music —— 只核对规则日志（AppUsagePeriod 的 usage_app）不够，必须在
+# 真机上点一次卡，看最终前台起的是谁。不一致就明确报错，绝不把跳错的卡记成功。
+
+# 只有媒体卡需要点卡核对落点。通勤卡出卡后保持卡面，不自动点击。
+CLICK_TARGET_CARDS = MEDIA_CARDS
+
+# 点卡后 splash / 引导页 / scheme 中转都要时间，轮询到出现非桌面窗口为止。
+CLICK_TARGET_TIMEOUT_SEC = 12.0
+CLICK_TARGET_POLL_SEC = 0.5
+# 先看到别的 App 时再多等这么久，排除「闪屏 / 中转页」被当成落点。
+CLICK_TARGET_SETTLE_SEC = 2.5
+
+# 这些窗口出现不代表「点卡真的打开了应用」：桌面本身、下拉通知栏、权限弹窗。
+_NON_APP_FOCUS = ("com.transsion.launcher3", "com.android.systemui",
+                  "com.android.permissioncontroller", "android")
+_ACT_START_RE = re.compile(r"START u\d+ \{[^}]*cmp=([\w.]+)/")
+_FOCUS_PKG_RE = re.compile(r"^([A-Za-z][\w.]*)/")
+
+
+def _is_app_focus(package: str) -> bool:
+    if not package:
+        return False
+    return not any(package == p or package.startswith(p + ".") for p in _NON_APP_FOCUS)
+
+
+def _focus_package(dev: Device) -> str:
+    """当前焦点窗口的包名（约 0.17s）。"""
+    focus, _keyguard = dev.window_info()
+    focus = (focus or "").strip()
+    matched = _FOCUS_PKG_RE.match(focus)
+    if matched:
+        return matched.group(1)
+    # mCurrentFocus 偶尔只剩 Window{...} 包装，退一步从窗口标题里抠包名。
+    matched = re.search(r"\bu0 ([\w.]+)/", focus)
+    return matched.group(1) if matched else ""
+
+
+def _started_packages(dev: Device) -> list[str]:
+    """本次点卡期间 ActivityTaskManager 记下的 START 目标包名。"""
+    output = dev.shell_timeout(
+        "logcat -d -v brief -s ActivityTaskManager:I", timeout=5) or ""
+    return _ACT_START_RE.findall(output)
+
+
+def _verify_click_target(dev: Device, r: Runner, hit, info: dict,
+                         card: str = "") -> str | None:
+    """点开卡片，确认真的跳到了选定的 App，返回实际前台包名（拿不到返回 None）。
+
+    调用点在入库（r.confirm()）**之后**：入库要的是「卡片出现那一刻」的桌面
+    截图，先点卡会把手机带进 App、卡片也可能被消费掉。落点不对时仍然抛错让整轮
+    判失败，只是卡片图已经入库 —— 卡片本身没问题，有问题的是它点开跳去的应用。
+    点完一律按 HOME 回桌面，把手机还给场景。
+    """
+    app = info["app"]
+    # 必须先重新量一次卡片框：入库那一步会来回切窗口、翻轮播，几秒前
+    # hit.box 的坐标很可能已经对不上当前屏幕（实测点空 → 什么都没打开，
+    # 被误判成「没有前台变化」）。认不到就沿用旧框，再不行才放弃。
+    box = None
+    keywords = CARD_KEYWORDS.get(card) or (info.get("app"),)
+    try:
+        fresh = card_probe.find_card_fast(dev, keywords, log=r.log)
+    except Exception:  # noqa: BLE001 —— 量不到就退回旧框，不能让取证拖垮校验
+        fresh = None
+    if fresh is not None and fresh.box is not None:
+        box = fresh.box
+    elif hit is not None and hit.box is not None:
+        box = hit.box
+    if box is None:
+        r.log("没量到卡片框，跳过点卡落点校验")
+        return None
+    x1, y1, x2, y2 = box
+    # 卡片框是正方形，中心落在卡片主体上（实测点中心就能触发 cardClick）。
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    r.step(f"点开卡片，确认跳转到 {app}")
+    dev.shell("logcat -c")
+    dev.tap(cx, cy)
+    # 轮询到出现非桌面窗口为止。看到目标 App 立刻收工；先看到别的 App（闪屏 /
+    # scheme 中转）再多等 CLICK_TARGET_SETTLE_SEC，确认它不是一闪而过的跳板。
+    deadline = time.monotonic() + CLICK_TARGET_TIMEOUT_SEC
+    seen: list[str] = []
+    last_new = 0.0
+    while time.monotonic() < deadline:
+        r.check()
+        try:
+            focus_pkg = _focus_package(dev)
+        except UiError:
+            focus_pkg = ""
+        if _is_app_focus(focus_pkg) and focus_pkg not in seen:
+            seen.append(focus_pkg)
+            last_new = time.monotonic()
+            if focus_pkg == app:
+                break
+        if seen and time.monotonic() - last_new >= CLICK_TARGET_SETTLE_SEC:
+            break
+        time.sleep(CLICK_TARGET_POLL_SEC)
+    started = [p for p in _started_packages(dev) if _is_app_focus(p)]
+    if app in seen:
+        actual = app
+    elif seen:
+        # 最后停住的才是真正的落点（前面的多是闪屏 / 中转）。
+        actual = seen[-1]
+    else:
+        actual = started[0] if started else ""
+    # 不管点没点开，先回桌面，别把手机留在别人的 App 里。
+    dev.key(KEY_HOME)
+    time.sleep(0.8)
+    if not actual:
+        r.log("点卡后没观察到前台应用变化（卡片点击区或加载太慢），本轮不判定落点")
+        return None
+    r.log(f"点卡落点为 {actual}"
+          f"（ActivityTaskManager：{', '.join(started) or '无 START 日志'}）")
+    if actual != app:
+        raise UiError(
+            f"卡片跳转目标与所选 App 不一致：点开后实际打开的是 {actual}，"
+            f"预期 {app}（规则 {info['rule_id']}）。卡片按 {app} 触发，但点击落到了"
+            "别的应用，本次不记作成功；请确认该 App 是否被卡片模板或固件替换。"
+        )
+    return actual
+
+
 # ----------------------------------------------------------------- run --
 
 def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         hour=None, minute=None, wait_sec: int = CHECK_WINDOW_SEC,
-        accum_min: int = 0, pkg: str | None = None,
+        accum_min: int = 0, pkg: str | None = None, headset: str = "disconnected",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     if card not in CARDS:
@@ -1336,6 +1573,13 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
     dev.log = r.log
+    if card in MUSIC_HEADSET_RULES:
+        if headset not in ("connected", "disconnected"):
+            raise UiError("耳机模式请选择「带耳机」或「不带耳机」。")
+        if headset == "connected":
+            kind = require_music_headset(dev)
+            info = {**info, "rule_id": MUSIC_HEADSET_RULES[card], "trigger": "headset", "need_headset": True}
+            r.log(f"检测到{'蓝牙' if kind == 2 else '有线'}耳机，使用耳机规则 {info['rule_id']}")
 
     if card in TEST_CLOUD_CARDS:
         prepare_test_cloud(dev, r)
@@ -1403,6 +1647,7 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     dev.stayon(True)
 
     hit = None
+    found_before_rule_match = False
     try:
         # 一条规则可能有多个能力同时不过，补救完要重发事件再看。
         # 实测最多碰到 2~3 个（22 + 26 最常见），给 4 轮足够。
@@ -1413,7 +1658,8 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                 hit = _card_visible(dev, card, info, r)
                 if hit is not None:
                     probe["matched"] = True
-                    result["rule_matched"] = True
+                    found_before_rule_match = True
+                    result["existing_card"] = True
                     break
             r.step(f"发送 {_TRIGGER_LABEL[info.get('trigger', 'app')]}"
                    f"（规则 {info['rule_id']}）")
@@ -1421,6 +1667,10 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                                 trigger=info.get("trigger", "app"))
             result["country"] = probe["country"]
             result["usage_ms"] = probe["usage"]
+            if card == "music" and info.get("need_headset"):
+                result["matched_app"] = probe.get("usage_app")
+                if pkg:
+                    _require_selected_music_app(app, probe)
             result["rule_matched"] = probe["matched"]
             result["tries"] = rnd
             if probe["matched"]:
@@ -1440,7 +1690,8 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                 hit = _card_visible(dev, card, info, r) if card not in MEDIA_CARDS else None
                 if hit is not None:
                     probe["matched"] = True
-                    result["rule_matched"] = True
+                    found_before_rule_match = True
+                    result["existing_card"] = True
                     break
                 if probe["blocked"] == "22" and not any(
                         int(limit) > 0 and int(count) >= int(limit)
@@ -1469,7 +1720,13 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             )
 
         r.step(f"回桌面智慧建议小部件实时检查（{wait_sec} 秒）")
-        hit = hit or _watch_card(dev, r, card, info, wait_sec)
+        if card == "video":
+            hit, result["video_template_recovered"] = _watch_video_card(dev, r, info, wait_sec)
+            if result["video_template_recovered"]:
+                result["tries"] += 1
+                result["time"] = fast_clock.read_clock_text(dev) or result["time"]
+        else:
+            hit = hit or _watch_card(dev, r, card, info, wait_sec)
         if hit is None and card == "audiobook":
             raise UiError("听书规则已通过但暂未识别到卡面；保留时间、缓存和频控，不重启桌面或重复投递")
         if hit is None and card in COMMUTE_CARDS:
@@ -1506,10 +1763,19 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                         )
                 raise UiError("规则已经通过，但桌面和通知栏都没确认到卡片。")
         ensure_home_before_confirm(dev, r)
+
+        # 点卡落点校验放在入库之后：入库要的是「卡片出现那一刻」的桌面截图，
+        # 先点卡会把手机带到 App 里、卡片也可能被消费掉，再截图就什么都拍不到。
+        # 落点不对时照样抛错让整轮判失败，只是卡片图已经入库（卡片本身没问题，
+        # 有问题的是它点开跳去的应用）。
+        if card in CLICK_TARGET_CARDS:
+            result["click_target"] = _verify_click_target(dev, r, hit, info, card)
+
         result["ok"] = True
         result["summary"] = (
-            f"完成。规则 {info['rule_id']} 已通过，桌面智慧建议小部件应出现"
-            f"{info['label']}。"
+            f"已确认桌面{info['label']}，未重复投递规则。"
+            if found_before_rule_match else
+            f"完成。规则 {info['rule_id']} 已通过，桌面智慧建议小部件应出现{info['label']}。"
         )
     finally:
         dev.stayon(False)

@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#0d0812" id="theme-color">
+<style>
+  /* 样式表加载前就先铺上底色：桌面壳的启动幕布正退场时，任何一帧白底都会被看见。 */
+  html { background: #0e0814; }
+  html[data-theme="light"] { background: #fdf4f8; }
+  html[data-theme="rose"] { background: #120814; }
+  html[data-theme="mint"] { background: #0a1414; }
+  html[data-theme="violet"] { background: #120a1c; }
+  html[data-theme="midnight"] { background: #080a14; }
+</style>
 <link rel="icon" type="image/png" href="./app.png">
 <link rel="apple-touch-icon" href="./app.png">
 <title>手机遥控台 · 场景工坊</title>
@@ -13,14 +22,37 @@
   (function () {
     try {
       var t = localStorage.getItem("ui.theme");
-      if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+      if (/^(dark|light|rose|mint|violet|midnight)$/.test(t)) document.documentElement.dataset.theme = t;
     } catch (e) {}
   })();
 </script>
-  <script type="module" crossorigin src="./assets/index-BtEIFV3n.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-Cc9tmltM.css">
+  <script type="module" crossorigin src="./assets/index-CtuHQq9M.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/style-DWrZntLL.css">
 </head>
 <body>
-<div id="app"></div>
+<div id="app"></div>
+<script>
+  /* 页面真正画出第一帧后告诉桌面壳：启动幕布等这条消息才退场。
+     只等 NavigationCompleted 的话，DOM 到了但样式还没应用，露出的是 WebView2 的白底。 */
+  (function () {
+    var sent = false;
+    function send() {
+      if (sent) return;
+      sent = true;
+      try {
+        if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage("phone-remote:first-paint");
+      } catch (e) {}
+    }
+    // 注意：宿主在幕布期间把 WebView2 设成 Collapsed，此时 requestAnimationFrame 根本不触发，
+    // 只能靠 setTimeout 轮询——用 rAF 等首帧会让宿主永远收不到消息，只能等兜底超时。
+    function wait() {
+      var app = document.getElementById("app");
+      if (!app || !app.firstElementChild) { setTimeout(wait, 50); return; }
+      // 再等一小会儿：让样式应用、字体落位，避免幕布退场时看到没样式的裸 DOM。
+      setTimeout(send, 60);
+    }
+    setTimeout(wait, 0);
+  })();
+</script>
 </body>
 </html>

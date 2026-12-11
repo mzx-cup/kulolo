@@ -231,6 +231,20 @@ export function renderEvent(e: RunEvent, run: RunSnapshot | null): void {
         setParam("travel_date", e.train_rollover_date);
       }
       break;
+    case "flight_search": {
+      if (run?.scenario !== "flight_delay" || !e.number) break;
+      let row = state.flightSearch.find((item) => item.number === e.number);
+      if (!row) {
+        row = { number: e.number, route: e.route ?? "", status: "checking", detail: "查询中", index: e.index ?? 0 };
+        state.flightSearch.push(row);
+      }
+      if (e.route) row.route = e.route;
+      if (e.index) row.index = e.index;
+      row.status = e.status;
+      row.detail = e.detail ?? (e.status === "checking" ? "查询中" : "");
+      state.flightSearchTotal = Math.max(state.flightSearchTotal, e.index ?? 0, state.flightSearch.length);
+      break;
+    }
     case "shot":
       setShot("data:image/png;base64," + e.png_b64, `#${pad2(e.no)} ${e.tag ?? ""}`);
       break;

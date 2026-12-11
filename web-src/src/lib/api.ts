@@ -21,9 +21,13 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, showServerError = false): Promise<T> {
   const res = await fetch(path, init);
-  if (!res.ok) throw new ApiError(`${path} 返回 ${res.status}`, res.status);
+  if (!res.ok) {
+    const body = showServerError ? await res.json().catch(() => null) : null;
+    const message = typeof body?.error === "string" ? body.error : `${path} 返回 ${res.status}`;
+    throw new ApiError(message, res.status);
+  }
   return (await res.json()) as T;
 }
 
@@ -74,12 +78,12 @@ function serialBody(serial?: string): { serial: string } | undefined {
   return serial ? { serial } : undefined;
 }
 
-function postJSON<T>(path: string, body?: unknown): Promise<T> {
+function postJSON<T>(path: string, body?: unknown, showServerError = false): Promise<T> {
   return request<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  }, showServerError);
 }
 
 export const api = {
@@ -103,6 +107,7 @@ export const api = {
     postJSON<{ error?: string; serial?: string }>(
       `/api/scenario/${encodeURIComponent(id)}`,
       body,
+      true,
     ),
 
   confirm: (ok: boolean, serial?: string) =>
@@ -168,9 +173,15 @@ export const api = {
 
   version: () => request<VersionResponse>("/api/version", { cache: "no-store" }),
 
-  updateCheck: () => request<UpdateCheckResponse>("/api/update/check", { cache: "no-store" }),
+  updateCheck: (source: "github" | "share" = "github") =>
+    request<UpdateCheckResponse>(`/api/update/check?source=${source}`, { cache: "no-store" }),
 
   updateStatus: () => request<UpdateStatusResponse>("/api/update/status", { cache: "no-store" }),
+
+  updateDownload: (source: "github" | "share" = "github") =>
+    postJSON<{ ok?: boolean; started?: boolean; error?: string }>("/api/update/download", { source }),
+  updatePrepare: () => postJSON<{ ok?: boolean; started?: boolean; error?: string }>("/api/update/prepare", {}),
+  updateRestart: () => postJSON<{ ok?: boolean; started?: boolean; error?: string }>("/api/update/restart", {}),
 
   /** 开始更新：后端立刻返回 started，进度靠 updateStatus 轮询。
    *  restart 默认 true —— 更新完自动重启到新版本。 */

@@ -84,6 +84,8 @@ export const state = reactive({
   steps: [] as StepItem[],
   stepsLive: false,
   logs: [] as LogLine[],
+  flightSearch: [] as Array<{ number: string; route: string; status: string; detail: string; index: number }>,
+  flightSearchTotal: 0,
   logSeq: 0,
   /** 进度条宽度，0~1（不叫 progressPct，避免和百分数混淆） */
   progress: 0,

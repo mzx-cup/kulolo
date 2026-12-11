@@ -390,9 +390,9 @@ Visha 4.17.0.097 的 Provider 新增签名权限 `ACCESS_SMARTCARD`，普通 adb
 | `navi_amap_widget` | 高德通勤卡（查路线 / 回家 / 去公司） | 10057 | 高德已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
 | `navi_tencent_widget` | 腾讯通勤卡（回家 / 设置家 / 去公司 / 设置公司） | 10062 | 腾讯地图已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
 | `navi_baidu_widget` | 百度通勤卡（现在打车 / 回家 / 去公司） | 10059 | 百度地图已装 + 工作日 + 07-10 或 17-19 + 前台满 30 分钟 |
-| `qqmusic_played_widget` | 我喜欢（真机文案「喜欢」） | 10044 | QQ 音乐已装 + 前台满 30 分钟 + 没插耳机 + 没在放歌 |
+| `qqmusic_played_widget` | 我喜欢（真机文案「喜欢」） | 10044 / 10023 | QQ 音乐已装、前台满 30 分钟且未在播放；带耳机时检查常用记录 |
 | `video_recent_widget` | 为你推荐 / 精彩视频 | 10102 | 白名单视频 App 之一 + 没在放视频 + 10:00~22:00 + 当天 ≤ 2 次 + 距上次出卡 ≥ 2 小时 |
-| `music_recent_widget` | 为你推荐 / 专属音乐 | 10043 | 白名单音乐 App 之一 + 没插耳机 + 没在放音频 + 当天 ≤ 2 次 + 距上次出卡 ≥ 2 小时 |
+| `music_recent_widget` | 为你推荐 / 专属音乐 | 10043 / 10042 | 白名单音乐 App 之一、未在播放音频、10:00–22:00、当天 ≤ 2 次、距上次出卡 ≥ 2 小时 |
 | `ximalaya_audiobook_widget` | 最近订阅 / 暂无已订阅的专辑 / 发现专辑 | 10056 | 喜马拉雅已装 + 前台满 30 分钟 |
 
 通勤三卡（2026-12-03 更新）：高德 10057、腾讯 10062、百度 10059 的当前固件预置规则均为
@@ -481,16 +481,17 @@ XAPK 会统计内部所有分包的 ABI，再拆包安装；只有预装占位�
 #### 通用视频卡提示缺少视频模板（服务 `84845`）
 
 规则 `10102` 已下发 `AITIPS_video_Recent`，且 TACS 返回 `filter by service not found` 时，
-可在电脑终端按顺序执行下面两条命令。这会清除目标手机上原子感知和原子卡片服务的本地数据，
-包括原子感知已有的频控记录。连接多台手机时，在两条命令的 `adb` 后都加 `-s <设备序列号>`。
+场景会在目标手机上自动按顺序执行下面两条命令。这会清除原子感知和原子卡片服务的本地数据，
+包括原子感知已有的频控记录。
 
 ```bash
 adb shell pm clear com.transsion.atomicbrain
 adb shell pm clear com.transsion.atomiccore
 ```
 
-两条命令都返回 `Success` 后，等待原子卡片服务重新加载预置模板，再触发通用视频卡。
-2026-12-09，X6765 按上述步骤恢复出卡。场景仅提示手动恢复步骤。
+两条命令都返回 `Success` 后，场景等待原子卡片服务重新加载预置模板，然后用原来选定的 App 重试一次。
+清除失败或重试仍未出卡时，场景报告失败原因并结束。
+
 更新后的完整客户端不能因为 dumpsys 的 Hidden system packages 仍保留旧 stub 而被误判未安装。
 
 酷我已按用户要求从选项与自动候选中取消；旧页面提交两个历史包名均在操作手机前报错，要求重新选择。
@@ -512,6 +513,21 @@ serviceId 35059）的 `actions.cardClick.packageName` 写死 `com.afmobi.boompla
 （brain dex 里有 `cannot resolve inference click target: ` 这条串，指向这条推断链）。
 所以「点卡跳错 App」不需要改 TPK、不需要重打包 core，把用户选的那个 App 真的装上
 就对了。全部 157 个 TPK 里只有这一个带硬编码 `packageName`。
+
+⚠️ **媒体三卡（QQ 音乐 / 通用音乐 / 视频）跑完会真的点一次卡，核对落点**
+（`scenario_life_card._verify_click_target`，常量 `CLICK_TARGET_CARDS = MEDIA_CARDS`）。
+原因：CO7 实测「带耳机 + 酷狗」规则 10042 通过、卡片图也是酷狗，点开却起的是
+YouTube Music —— 只看规则日志（`AppUsagePeriod` 的 `usage_app`）挡不住这种错。
+做法：用 `card_probe.card_box` 量到的卡片框中心 `input tap`，12 秒内每 0.5 秒轮询
+`dumpsys window` 的 `mCurrentFocus` 取包名（`com.transsion.launcher3` /
+`com.android.systemui` / `com.android.permissioncontroller` / `android` 不算
+「打开了应用」），轮不到就退回 `logcat -d -s ActivityTaskManager:I` 里 `START`
+的 `cmp=` 包名。无论结果一律 `KEYCODE_HOME` 回桌面。落点包名与所选 App 不等就抛
+`卡片跳转目标与所选 App 不一致：点开后实际打开的是 X，预期 Y（规则 Z）`，
+整轮判失败。**校验放在 `r.confirm()` 入库之后**：入库要的是「卡片出现那一刻」的
+桌面截图，先点卡会把手机带进 App、卡片也可能被消费掉；卡片图照样入库，因为卡片本身
+没问题，有问题的是它点开的 App。量不到卡片框或点完没有任何前台变化时只记日志、
+不判失败（避免误杀）。
 
 ⚠️ 下拉里每个包都必须**逐条核对过在对应规则的白名单里**，否则能力 9 直接不过：
 10043（音乐）95 条、10102（视频）59 条。已知**不在**白名单的常见包：
@@ -536,11 +552,11 @@ serviceId 35059）的 `actions.cardClick.packageName` 写死 `com.afmobi.boompla
 日期算窗口的卡（航班/火车/节日）静默落空。不走自动识别的卡 `confirmed_ok` 是 `None`
 （不知道出没出卡），按成功算 —— 与结算口径 `sess.prev_run.update(ok=...)` 一致。
 
-听歌卡为什么不用 10023（`QQ_MUSIC`，耳机分支）：那条规则的 `active_abilities` 是
-**18（HeadsetPlug）**，只认耳机插拔事件，必须投 `HEADSET_PLUG` 才会被评估；而且它还要
-ability 19（`AppUsagePeriod`，跨天的习惯使用时段），测试机上攒不出来。10044
-（`QQ_MUSIC_HABIT`）的 `active_abilities` 是 **9（AppSuggest）**，发 `AppSuggestEvent`
-就会评估，只要攒够前台时长就能过，所以本模块走 10044、并把 `trigger` 设成 `app`。
+QQ 音乐和通用音乐可在卡片上选择「带耳机」或「不带耳机」。不带耳机发送
+`AppSuggestEvent`，对应规则 10044 / 10043。带耳机先检查手机的实时音频输出，
+确认已连接后发送 `HEADSET_PLUG`，对应规则 10023 / 10042。有线耳机传
+`state=1,type=1`，蓝牙耳机传 `state=2,type=2`。通用音乐在耳机事件前发送
+`AppSuggestEvent`，向能力 19 提供推荐排名。QQ 音乐仍由固件检查常用记录和前台时长。
 
 卡片文案是云端 TCS 下发的，跟 UI 稿对不上：真机出的是 QQ 音乐自己注册的
 `com.tencent.qqmusiccom.MIUIWidgetProviderILike` 小部件，标题是「我喜欢」→「喜欢」，

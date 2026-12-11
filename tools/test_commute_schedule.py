@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 
 import card_probe
 import scenario_life_card as life
-from phone_ctl import Node, UiError
+from phone_ctl import UiError
 
 
 class CommuteScheduleTests(unittest.TestCase):
@@ -56,14 +56,41 @@ class CommuteScheduleTests(unittest.TestCase):
             self.assertIsNone(life._card_visible(Mock(), "navi", life.CARDS["navi"], Mock()))
             find.assert_not_called()
 
-    def test_other_map_card_is_not_target_map_success(self):
-        dev = Mock()
-        dev.dump.return_value = [Node({"package": "com.baidu.BaiduMap", "bounds": "[10,10][90,90]"})]
-        found = card_probe.CardHit("home", "回家", "回家", box=(0, 0, 100, 100))
+    def test_all_commute_cards_accept_generic_launcher_card_as_candidate(self):
+        found = card_probe.CardHit("home", "回家", "回家", texts=["回家", "去公司"],
+                                   box=(0, 0, 100, 100))
         with patch.object(life.fast_clock, "read_clock_text", return_value="2026-12-04 08:00:00"), \
                 patch.object(life.card_probe, "find_card_fast", return_value=found):
-            self.assertIsNone(life._card_visible(dev, "navi", life.CARDS["navi"], Mock()))
-            self.assertIs(life._card_visible(dev, "baidu_navi", life.CARDS["baidu_navi"], Mock()), found)
+            for key in life.COMMUTE_CARDS:
+                with self.subTest(card=key):
+                    self.assertIs(life._card_visible(Mock(), key, life.CARDS[key], Mock()), found)
+
+    def test_other_map_brand_is_rejected_for_each_commute_card(self):
+        brands = {"navi": "百度地图", "tencent_navi": "高德地图",
+                  "baidu_navi": "腾讯地图"}
+        with patch.object(life.fast_clock, "read_clock_text", return_value="2026-12-04 08:00:00"):
+            for key, brand in brands.items():
+                found = card_probe.CardHit("home", "回家", "回家",
+                                           texts=["回家", brand], box=(0, 0, 100, 100))
+                with self.subTest(card=key), \
+                        patch.object(life.card_probe, "find_card_fast", return_value=found):
+                    self.assertIsNone(life._card_visible(Mock(), key, life.CARDS[key], Mock()))
+
+    def test_commute_cards_never_enter_click_target_path(self):
+        self.assertTrue(life.COMMUTE_CARDS.isdisjoint(life.CLICK_TARGET_CARDS))
+
+    def test_commute_intent_definition_rejection_has_specific_error(self):
+        for key in life.COMMUTE_CARDS:
+            with self.subTest(card=key):
+                dev = Mock()
+                dev.shell_timeout.return_value = (
+                    "I/TACS-ServiceDispatchManager: handleCreateOrUpdateIntent: "
+                    f"filter by intentDefinition, intentId={life.COMMUTE_INTENTS[key]}"
+                )
+                failure = life._commute_renderer_failure(dev, key, life.CARDS[key])
+                self.assertIsInstance(failure, UiError)
+                self.assertIn("缺少", str(failure))
+                self.assertIn("频控", str(failure))
 
 
 if __name__ == "__main__":

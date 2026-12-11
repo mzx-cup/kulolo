@@ -61,6 +61,7 @@ from scenario_power_outage import (
     TIMEZONE,
     _clear_atomic,
     _ensure_network,
+    _inject_county,
     _set_timezone,
     ensure_region_snapshot,
     restore_region_after_run,
@@ -81,6 +82,9 @@ KPLC_AREA = "MATASIA"
 DEFAULT_YEAR = 2026
 DEFAULT_MONTH = 9
 DEFAULT_DAY = 18
+OUTAGE_DEBUG_APK = (r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk"
+                    r"\TransAtomicBrain_full_signed.apk")
+OUTAGE_DEBUG_VERSION = 171100104
 # 先把时间设到 12:29（debug 页日期框会取当天），mock 完再拨到 12:30 触发
 SETUP_HOUR = 12
 SETUP_MIN = 29
@@ -91,6 +95,19 @@ WAIT_CARD_SEC = 90
 
 # 电池 mock：规则 31 要求 ≤49%，用户指定 30
 MOCK_LEVEL = 30
+
+# KPLC 查询的成功判据：结果框必须出现「共 N 条记录」且 N>=1。
+# 只看「结果非空、不含失败字样」是不够的 —— 接口正常但当天没公告时，结果框写的是
+# 「未查询到停电记录 (area=MATASIA, date=2026-12-10)」，日志写「查询成功: 0 条记录」，
+# 这种「查询成功但零条」如果被当成成功，后面就只能白等 90 秒再报「没看到卡片」，
+# 根本看不出是公告没查到。
+KPLC_OK_RE = re.compile(r"共\s*(\d+)\s*条记录")
+KPLC_FAIL_MARKERS = ("未查询到", "查询异常", "失败", "异常", "错误",
+                     "Chain validation", "TIME_OUT", "timeout", "超时")
+# 查询失败要「等一会再查」而不是立刻抛错：证书校验/网络抖动在真机上都遇到过。
+KPLC_QUERY_ROUNDS = 3
+KPLC_QUERY_WAIT_SEC = 20.0
+KPLC_RETRY_GAP_SEC = 8.0
 
 # 卡片文案（中/英/阿）—— 注意「省电」不能和「电力恢复」混
 SAVING_HINTS_ZH = ("省电建议", "开启省电模式", "省电模式", "建议您及时开启省电")
@@ -304,26 +321,115 @@ def reset_battery(dev: Device, r: Runner | None = None) -> None:
             r.log(f"还原电池读数时出错（不影响卡片）：{exc}")
 
 
-def query_kplc(dev: Device, r: Runner, target: _dt.date) -> str:
-    """点「查询 KPLC API」并等结果；结果里必须有该地区的停电公告。"""
-    r.step("点「查询 KPLC API」")
-    btn = dev.wait_node(rid=RID_KPLC_QUERY, timeout=10.0)
-    dev.tap_node(btn, 0.5)
-    last = ""
-    for i in range(1, 21):
-        time.sleep(1.0)
-        node = dev.find_opt(rid=RID_KPLC_RESULT)
-        last = ((node.text if node else "") or "").strip()
-        if not last:
-            continue
-        if "未查询到" in last or "失败" in last:
-            raise UiError(
-                f"KPLC 接口在 {KPLC_AREA} / {target.isoformat()} 上没有停电公告：{last[:300]}。"
-                "这张卡要靠真实公告里的停电时段来判断「正在停电」，"
-                "请换一个有公告的日期（调试页「今天/明天」按钮或改系统日期）。")
-        r.log(f"第 {i} 秒返回：{last[:240]}")
-        return last
-    raise UiError(f"点了「查询 KPLC API」后 20 秒仍没有结果，最后一条：{last[:200]!r}")
+def _kplc_text(dev: Device, rid: str) -> str:
+    """读调试页某个 TextView 的文本（结果框 / 日志框）。"""
+    node = dev.find_opt(rid=rid)
+    return ((node.text if node else "") or "").strip()
+
+
+def _kplc_records(text: str) -> int | None:
+    """从结果框文本里解析「共 N 条记录」的 N；没有这个形态返回 None。
+
+    真机实测（X6765 / atomicbrain 17.11.00.104）结果框只有三种形态：
+      * 成功：`共 1 条记录:\n\n[0] id=376  date=2026-09-18T00:00:00.000+00:00 ...`
+      * 零条：`未查询到停电记录 (area=MATASIA, date=2026-09-18)`
+      * 失败：`查询异常: Chain validation failed`
+    所以「查询成功但 0 条」必须算失败 —— 否则后面只会白等 90 秒，
+    报出来的错是「没看到卡片」，根本看不出是公告压根没查到。
+    """
+    m = KPLC_OK_RE.search(text or "")
+    return int(m.group(1)) if m else None
+
+
+def query_kplc(dev: Device, r: Runner, target: _dt.date,
+               rounds: int = KPLC_QUERY_ROUNDS) -> str:
+    """点「查询 KPLC API」，直到结果框出现「共 N 条记录」且 N>=1。
+
+    失败不立刻抛：证书校验（设备时间太靠前时 Chain validation failed）、
+    网络抖动、查询还没回来，都会在真机上偶发。每轮隔 KPLC_RETRY_GAP_SEC 秒
+    重按一次按钮，最多 rounds 轮；全部失败才抛，且把最后一次的结果框和
+    日志尾部一起带出来，让人一眼看出是「没公告」还是「查询报错」。
+    """
+    last_result = ""
+    last_log = ""
+    for attempt in range(1, rounds + 1):
+        r.step(f"点「查询 KPLC API」（第 {attempt}/{rounds} 轮）")
+        btn = dev.wait_node(rid=RID_KPLC_QUERY, timeout=10.0)
+        dev.tap_node(btn, 0.6)
+
+        deadline = time.time() + KPLC_QUERY_WAIT_SEC
+        while time.time() < deadline:
+            time.sleep(1.5)
+            last_result = _kplc_text(dev, RID_KPLC_RESULT)
+            last_log = _kplc_text(dev, RID_KPLC_LOG)
+            if not last_result:
+                continue
+            count = _kplc_records(last_result)
+            if count is not None and count >= 1:
+                r.ok(f"KPLC 查询成功：{KPLC_AREA} / {target.isoformat()} 共 {count} 条记录")
+                r.log(last_result[:400].replace("\n", " | "))
+                return last_result
+            tail = last_log.splitlines()[-3:] if last_log else []
+            r.log(f"第 {attempt} 轮还没拿到公告：结果={last_result[:160]!r} "
+                  f"日志尾={tail}")
+
+        if attempt < rounds:
+            gap = KPLC_RETRY_GAP_SEC
+            r.log(f"第 {attempt} 轮未成功，等 {gap:.0f} 秒后重查")
+            for _ in range(int(gap)):
+                r.check()
+                time.sleep(1.0)
+
+    hint = ""
+    if any(marker in (last_result or "") for marker in KPLC_FAIL_MARKERS):
+        hint = ("结果框里是失败/零条的提示。若是 `Chain validation failed`，"
+                "说明查询时设备时间太靠前导致 HTTPS 证书校验失败 —— 先用"
+                "当前真实日期查一次、再把日期框改回目标日重查。"
+                "若是「未查询到停电记录」，说明该 area/date 当天真的没有公告，"
+                "换一个有公告的日期或地区。")
+    raise UiError(
+        f"点了 {rounds} 轮「查询 KPLC API」，{KPLC_AREA} / {target.isoformat()} "
+        f"始终没查到停电公告。最后结果：{last_result[:300]!r}；"
+        f"日志尾：{(last_log.splitlines()[-3:] if last_log else [])}. {hint}")
+
+
+def _prepare_kplc_date_field(dev: Device, r: Runner, target: _dt.date) -> None:
+    """把调试页的「日期」框弄成目标日，同时保证设备时钟能让 HTTPS 证书通过。
+
+    这两个要求是冲突的，实测（X6765，2026-12-10）：
+      * 日期框**只在 App 启动时取一次**「设备当天」，之后改系统时间它不会跟着变；
+      * KPLC 接口的证书校验读的是**设备当前时钟**，把时钟拨到 2026-09-18 再查
+        会稳定报 `查询异常: Chain validation failed`（因为证书校验发生在当前真实
+        时间轴上，2026-09 早已过期/未生效）。
+    用「启动时日期框取目标日 → 再把时钟拨回真实时间」就同时满足：
+      open_debug_page 前系统时间 = target 12:29  →  日期框 = target
+      查询前系统时间 = 现在真实时间              →  证书校验通过
+    实测这样能稳定查到 2026-09-18 的那 1 条 MATASIA 公告。
+    """
+    r.step("确认查询前设备时钟能通过 HTTPS 证书校验")
+    now = _dt.datetime.now(_dt.timezone.utc).astimezone(
+        _dt.timezone(_dt.timedelta(hours=3)))
+    set_system_datetime(dev, r, now.date(), now.hour, now.minute)
+    r.ok(f"设备时钟已拨到真实时间 {dev.shell('date').strip()}")
+    # 日期框此时仍是启动时取的 target，核对一下（不满足就明确报错，别静默走下去）
+    date_text = _kplc_text(dev, RID_KPLC_DATE)
+    if date_text and date_text != target.isoformat():
+        raise UiError(
+            f"日期框是 {date_text!r}，期望 {target.isoformat()!r}。"
+            "日期框只在 App 启动时取一次设备当天，所以必须先设系统时间再重启调试页。")
+
+
+def query_kplc_with_valid_clock(dev: Device, r: Runner, target: _dt.date) -> str:
+    """查询时把设备时钟拨到真实时间（过 HTTPS 证书校验），查完恢复目标测试日。
+
+    日期框在 App 启动时就定死了（= 启动时的设备当天 = target），拨时钟不会改它，
+    所以「日期查 target、证书用真实时间」可以同时成立。
+    """
+    _prepare_kplc_date_field(dev, r, target)
+    try:
+        return query_kplc(dev, r, target)
+    finally:
+        set_system_datetime(dev, r, target, SETUP_HOUR, SETUP_MIN)
 
 
 def screen_off_and_unlock(dev: Device, r: Runner, off_sec: int,
@@ -613,7 +719,8 @@ def run(dev: Device | None = None, emit=None, *,
 
     # ── 真实链路（root + KPLC 公告 + 时区 + 电量 mock + 息屏解锁）──
     # 这里不再有「直投失败就退回」的兜底，也不再有「没 root 就直投」。
-    ensure_installed(dev, r)
+    ensure_installed(dev, r, apk_path=OUTAGE_DEBUG_APK,
+                     version_code=OUTAGE_DEBUG_VERSION)
     _ensure_network(dev, r)
     # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
     # 下面 finally 里写回（main.py 的 finally 还会再兜一次，幂等）。
@@ -642,25 +749,23 @@ def run(dev: Device | None = None, emit=None, *,
     hit = None
     network_off = False
     try:
-        # 缓存注入必须在 pm clear 之后（clear 会把 brain_SP 一起删掉），
-        # 而且要断网，否则 atomicbrain 一启动就会把缓存刷成真实公告。
+        open_debug_page(dev, r)
+        scroll_to_kplc(dev, r)
+        check_kplc_fields(dev, r, target)
+        _inject_county(dev, r, target)
+        mock_battery(dev, r, int(battery))
+        result["kplc_result"] = query_kplc_with_valid_clock(dev, r, target)
         _set_network(dev, r, False)
         network_off = True
-
-        r.step(f"写入 KPLC 缓存（{target.isoformat()} 一条 KE-30 公告）")
-        write_outage_cache(dev, r, target,
-                           start_local=(9, 0), end_local=(21, 0))
-        result["cache_notice"] = "KE-30 / 09:00-21:00 EAT"
-
+        r.step(f"写入规则可匹配的 KE-30 停电缓存（{target.isoformat()} 09:00-21:00）")
+        write_outage_cache(dev, r, target, start_local=(9, 0), end_local=(21, 0))
         inject_battery(dev, r, level=int(battery), charging=False)
         verify_battery_injection(dev, r)
-        result["battery_injected"] = int(battery)
 
         r.step(f"把系统时间调到 {target.isoformat()} {int(hour):02d}:{int(minute):02d}")
         set_system_datetime(dev, r, target, int(hour), int(minute))
         r.ok(f"设备时间 {dev.shell('date').strip()}")
 
-        # 给 provider 一点时间把注入值写进缓存，再等下一个整分 TIME_TICK 评估
         time.sleep(2.0)
         result["rule_diag"] = diagnose_rule_support(dev, r)
 
@@ -706,10 +811,6 @@ def run(dev: Device | None = None, emit=None, *,
     finally:
         if network_off:
             _set_network(dev, r, True)
-        # query 通道注入的电量只活在 atomicbrain 进程里，重启即失效 ——
-        # 但进程不死就会一直用 30%/放电中，污染后面所有电量相关的卡。
-        dev.shell("am force-stop com.transsion.atomicbrain")
-        # dumpsys battery（旧流程用过的持久 mock）也顺手清一次，幂等
         reset_battery(dev, r)
         # 时区/国家同理：残留成 KE/Africa/Nairobi 会让 8 张 festival_* 在前端
         # 被置灰，且界面看不出是上一张卡留下的。restore 内部自带 try/except，
@@ -722,9 +823,9 @@ def run(dev: Device | None = None, emit=None, *,
     result["ok"] = True
     result["summary"] = (
         f"完成。时区 {TIMEZONE}、国家 {COUNTRY}；"
-        f"断网后往 atomicbrain 的 brain_SP 写了一条 county=KE-30 的停电公告"
-        f"（{target.isoformat()} 09:00-21:00 EAT），再用 DebugService 的 query 通道"
-        f"把电量注入成 {int(battery)}% / 放电中，时间设到 "
+        f"在 atomicbrain 调试页（{OUTAGE_DEBUG_VERSION}）把 KPLC 区域设成 {KPLC_AREA}、"
+        f"查到 {target.isoformat()} 的真实停电公告（{(result.get('kplc_result') or '')[:80]}），"
+        f"再用「Mock 电量=30」把电量注入成 {int(battery)}% / 放电中，时间设到 "
         f"{target.isoformat()} {int(hour):02d}:{int(minute):02d}，"
         f"息屏 {int(off_sec)} 秒再亮屏上滑解锁，桌面出现停电省电建议卡片。"
         "（未走 MockIntentEvent 直投）")

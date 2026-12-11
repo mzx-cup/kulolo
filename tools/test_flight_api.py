@@ -5,6 +5,7 @@ import ssl
 import tempfile
 import unittest
 from contextlib import nullcontext
+from concurrent.futures import Future
 from http.client import RemoteDisconnected
 from io import BytesIO
 from pathlib import Path
@@ -346,6 +347,30 @@ class FlightApiTest(unittest.TestCase):
         with patch.object(api, "post", return_value=response):
             plan = api.prepare(**self.args(), production=True, phase="baggage")
         self.assertEqual(plan["arrive"], dt.datetime(2026, 11, 26, 20, 48))
+
+    def test_production_delay_auto_search_queries_offline_candidates(self):
+        response = original()
+        row = response["data"]["flights"][0]
+        row.update(FlightState="延误", FlightDeptimeReadyDate="2026-11-26 18:42:00")
+        boarding_closed = copy.deepcopy(response)
+        boarding_closed["data"]["flights"][0].update(FlightNo="MU517", BoardState="登机结束")
+        groups = [("上海出发", [("上海", "北京")])]
+        scheduled = [{"no": "MU517", "dep_t": "18:00"}, {"no": "FM9101", "dep_t": "18:15"}]
+        with patch.object(api.flight_routes, "route_groups", return_value=groups), \
+                patch.object(api.flight_routes, "candidates", return_value=scheduled), \
+                patch.object(api, "post", side_effect=[boarding_closed, response]) as post:
+            plan = api.prepare(**dict(self.args(), number=""), production=True, phase="delay")
+        self.assertEqual(plan["query"]["flightNo"], "FM9101")
+        self.assertIn("已结束登机", plan["skipped"][0])
+        self.live_search.assert_not_called()
+        self.assertEqual(post.call_args_list[-1].args, ("/api/flight/detail", plan["query"]))
+        self.assertTrue(all(call.kwargs == {"production": True} for call in post.call_args_list))
+
+    def test_production_delay_search_stops_when_detail_request_stalls(self):
+        with patch.object(api, "_DELAY_QUERY_SECONDS", 0), \
+                patch.object(api._delay_queries, "submit", return_value=Future()):
+            with self.assertRaisesRegex(UiError, "未找到符合提醒窗口的已公布延误航班"):
+                api.prepare(**self.args(), production=True, phase="delay")
 
     def test_production_transfer_seeds_in_arrival_window_without_a_second_time_jump(self):
         day = dt.date(2026, 11, 26)

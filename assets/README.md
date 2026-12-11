@@ -1,6 +1,10 @@
 # assets
 
-打包用的静态资源。目前只有应用图标。
+打包用的静态资源。
+
+## 开屏动画
+
+`miyu-loader.png` 从 [springtiger07 / codex-chibi-girl-pets](https://github.com/springtiger07/codex-chibi-girl-pets) 的 `Miyu/spritesheet.webp` 裁出 waiting、wave、jump 三组并转换为 PNG。安装向导的 `wizard-*.png` 又从这张图集裁切、缩放并加上粉紫背景与文案。更新弹窗使用同一图集的 `web-src/public/miyu-update.png`。Miyu Codex Pet by Ryu JaeHyun, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原项目的 [素材许可](https://github.com/springtiger07/codex-chibi-girl-pets/blob/main/LICENSE.md) 随此说明保留。
 
 ## 图标
 

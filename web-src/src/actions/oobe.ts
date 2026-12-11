@@ -49,6 +49,15 @@ const ROOT_REQUIRED_IDS = new Set([
   "power_outage_restore",
 ]);
 
+const NOTICE_171_IDS = new Set([
+  "traffic_warning_171", "traffic_restore_171", "power_outage_restore_171",
+  "water_outage_warning_171", "water_outage_restore_171",
+]);
+
+function is171Notice(id: string): boolean {
+  return id.startsWith("power_outage_warning_171") || NOTICE_171_IDS.has(id);
+}
+
 function tripRequiresRoot(id: string): boolean {
   return id.startsWith("train_") || id.startsWith("flight_")
     || ["airport_security", "baggage_carousel", "transfer_ride"].includes(id);
@@ -112,6 +121,9 @@ export function oobeBlockReason(
   const modelInfo = caps ? caps.modelInfo : state.modelInfo;
   const root = caps ? caps.root : state.root;
   const fans = caps ? caps.fans : state.fans;
+  if (is171Notice(sc.id) && modelInfo?.is_17_1 !== true) {
+    return `此卡仅支持 17.1；当前系统版本 ${modelInfo?.tranos_version || "未知"}。`;
+  }
   if (tripRequiresRoot(sc.id) && root?.is_root === false) {
     return "设备未 root：火车、航班及其附属卡片需要 root 手机，请连接已开启 adb root 的测试设备。";
   }
@@ -181,6 +193,7 @@ export function oobeBlockLabel(
 ): string {
   const why = oobeBlockReason(sc, caps);
   if (!why) return "";
+  if (is171Notice(sc!.id)) return "仅支持 17.1";
   if (tripRequiresRoot(sc!.id)) return "需要 root 手机";
   if (NON_NOTE_REQUIRED_IDS.has(sc!.id)) return "NOTE 系列不支持";
   if (ROOT_REQUIRED_IDS.has(sc!.id)) return "真实触发需要 root";

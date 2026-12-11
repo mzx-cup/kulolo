@@ -13,6 +13,11 @@
 ; * **安装路径可改**：默认是用户目录，但向导里一定会出现「选择目标位置」页
 ;   （DisableDirPage=no）。注意 Inno 默认是 auto —— 检测到同 AppId 已装过
 ;   就自动跳过这一页，升级时用户想换目录就没机会了。
+; * **选中的目录自动补一层程序名**：用户选 D:\APP，实际装到 D:\APP\手机遥控台。
+;   原生文件夹选择框不会像 Inno 自带对话框那样自动追加 DefaultDirName 的最后一段
+;   （那是 AppendDefaultDirName 对自带框的行为），所以这里自己补。路径已经是
+;   ...\手机遥控台 时不重复追加；静默安装（/DIR=，程序内更新）一律不追加 ——
+;   那是调用方给定的最终目录，改了会把老用户的升级装到一层新子目录里。
 ; * **目标目录必须可写**：程序里的「更新」是原地替换 exe/dll，装到需要管理员
 ;   权限的目录会让每次更新都失败（或弹 UAC）。向导下一页时现场测一次可写性。
 ; * **UsePreviousAppDir**：新版 setup 会自动找到上次装的目录并原地覆盖。
@@ -70,15 +75,16 @@ Compression=lzma2/max
 SolidCompression=yes
 
 ; —— 外观 ——
-; 左栏大图（欢迎页/完成页）和右上角小图都由 assets/app.png 生成，配色跟程序图标
-; 一致；生成脚本是 installer/make_wizard_art.py，图本身是提交进版本库的。
+; 左栏与右上角使用 Miyu 角色；生成脚本是 installer/make_wizard_art.py，
+; 素材来源与 CC BY 4.0 署名见 assets/README.md。
 ; 逗号分隔的多分辨率写法：125%/200% 缩放时 Inno 会挑 @2x 的那张，不会糊。
-WizardStyle=modern
+WizardStyle=modern light windows11 hidebevels
 WizardImageFile=wizard-big.png,wizard-big@2x.png
 WizardSmallImageFile=wizard-small.png,wizard-small@2x.png
 WizardImageAlphaFormat=defined
-WizardBackColor=#FFF8FB
+WizardBackColor=#FFF8FC
 WizardImageBackColor=#FFF8FB
+WizardSmallImageBackColor=#FFF8FC
 ; Inno 默认把欢迎页关掉；关掉就没有左栏大图可看了
 DisableWelcomePage=no
 
@@ -102,13 +108,32 @@ UsePreviousGroup=yes
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 
 [Messages]
+ButtonNext=继续(&N) >
+ButtonInstall=开始安装(&I)
+ButtonFinish=完成(&F)
+WelcomeLabel1=你好，欢迎来到 [name]！
+WelcomeLabel2=准备把手机场景带到电脑上啦。%n%n接下来只要选好安装位置，就可以开始使用 [name]。安装时如果检测到正在运行的旧版，向导会协助关闭并在完成后重新打开。
+WizardSelectDir=选择安装位置
+SelectDirDesc=给手机遥控台找一个合适的位置。
+SelectDirLabel3=程序会安装到下面的文件夹：
 ; 默认文案只说了「点浏览」。这里把「新建文件夹」也讲清楚 —— 见下面 [Code] 里
 ; 把「浏览」换成了系统原生的文件夹选择框，它工具栏里带「新建文件夹」。
-SelectDirBrowseLabel=点击“下一步”继续。要换位置或当场建个新目录，点右边的“浏览 / 新建...”。
-WelcomeLabel2=即将在您的计算机上安装 [name/ver]。%n%n装好后，双击手机遥控台打开桌面窗口。以后可以在窗口内检查 GitHub 上的新版本并安装更新。%n%n建议继续前先关掉其他正在运行的程序。
+SelectDirBrowseLabel=想换位置或新建文件夹？点击右边的“浏览 / 新建...”。%n%n选好后会自动建一个“手机遥控台”子文件夹；例如选择 D:\APP，会安装到 D:\APP\手机遥控台。
+WizardSelectTasks=再加一个快捷入口
+SelectTasksDesc=选择是否把快捷方式放到桌面。
+SelectTasksLabel2=勾选后，桌面上会多一个打开手机遥控台的图标。
+WizardReady=准备就绪
+ReadyLabel1=都准备好啦！确认下面的设置，然后开始安装。
+ReadyLabel2a=想调整位置或快捷方式，可以返回上一步；确认无误就点击“开始安装”。
+ReadyLabel2b=点击“开始安装”，很快就能见面。
+WizardInstalling=正在安装
+InstallingLabel=正在把手机遥控台放进电脑，请稍候…
+FinishedHeadingLabel=安装好啦，欢迎使用！
+FinishedLabel=手机遥控台已经准备好了。可以从开始菜单打开，或勾选下方选项立即启动。
+FinishedLabelNoIcons=手机遥控台已经准备好了。勾选下方选项即可立即启动。
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: unchecked
+Name: "desktopicon"; Description: "在桌面放一个快捷入口"; GroupDescription: "快捷入口："; Flags: unchecked
 
 [InstallDelete]
 ; 1.7.3 及更早是纯 Python onedir：可执行文件和 _internal\ 平铺在 {app} 根目录。
@@ -126,6 +151,7 @@ Type: filesandordirs; Name: "{app}\.update-stage"
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 清单只在安装时有用，运行时不需要，但留着方便排查版本
 Source: "{#SourceDir}\_manifest.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\assets\README.md"; DestDir: "{app}\licenses"; DestName: "ARTWORK.md"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
@@ -133,7 +159,7 @@ Name: "{group}\卸载 {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "立即运行 {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "安装好后打开 {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; 升级过程留下的临时文件（Inno 只删它自己装进去的）
@@ -250,6 +276,52 @@ begin
 end;
 
 { ------------------------------------------------------------------
+  「选中的目录下自动补一层程序名」
+  ------------------------------------------------------------------
+  用户选 D:\APP，实际装到 D:\APP\手机遥控台。原因：Inno 自带的浏览框会按
+  AppendDefaultDirName 自动追加 DefaultDirName 的最后一段，但下面换成原生
+  文件夹选择框后这个行为就没了；用户手输路径时也没有任何补全。这里统一补。
+
+  不追加的几种情况：
+  * 静默安装 / 显式给了 /DIR= —— 那是调用方（程序内更新、部署脚本）指定的
+    最终目录，追加会把老用户升级到一层新的子目录里。
+  * 就是上次装的目录 —— 原地升级。
+  * 路径最后一段已经叫「手机遥控台」—— 避免 D:\APP\手机遥控台\手机遥控台。
+  * 目录里已经有一份安装（有 exe）—— 老版本可能直接装在 D:\APP。 }
+
+function HasDirParam(): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(Copy(ParamStr(I), 1, 5), '/DIR=') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function ShouldAppendAppName(const Dir: String): Boolean;
+var
+  D: String;
+begin
+  Result := False;
+  D := RemoveBackslashUnlessRoot(Trim(Dir));
+  if D = '' then Exit;
+  if WizardSilent() or HasDirParam() then Exit;
+  if CompareText(D, PrevInstallDir) = 0 then Exit;
+  if CompareText(ExtractFileName(D), '{#AppName}') = 0 then Exit;
+  if FileExists(AddBackslash(D) + '{#AppExe}') then Exit;
+  Result := True;
+end;
+
+function AppendAppFolder(const Dir: String): String;
+begin
+  Result := AddBackslash(RemoveBackslashUnlessRoot(Trim(Dir))) + '{#AppName}';
+end;
+
+{ ------------------------------------------------------------------
   「选择目标位置」页的浏览按钮
   ------------------------------------------------------------------
   Inno 自带的浏览框（TSelectFolderForm）只有一棵目录树，**没有「新建文件夹」**，
@@ -257,7 +329,10 @@ end;
 
   BrowseForFolder(..., True) 打开的是 Windows 原生的文件夹选择框：工具栏里
   自带「新建文件夹」，还能直接粘贴路径。代价是它的外观跟 Inno 向导不同，
-  但换来的是用户真正需要的功能。 }
+  但换来的是用户真正需要的功能。
+
+  注意：原生框不会像自带框那样自动追加 DefaultDirName 的最后一段，所以选完
+  在这里手动补一层程序名（规则见上面 ShouldAppendAppName）。 }
 procedure DirBrowseClick(Sender: TObject);
 var
   D: String;
@@ -271,6 +346,9 @@ begin
     D := RemoveBackslashUnlessRoot(D);
     if D <> '' then
     begin
+      { 选完当场补一层，用户在下页之前就能看见最终会装到哪。 }
+      if ShouldAppendAppName(D) then
+        D := AppendAppFolder(D);
       { 写回输入框；WizardDirValue 读的就是这个字段，下一页的校验
         （是不是文件、能不能写）都会按新路径走。 }
       WizardForm.DirEdit.Text := D;
@@ -313,6 +391,16 @@ begin
 
   NewDir := RemoveBackslashUnlessRoot(WizardDirValue);
   if NewDir = '' then Exit;
+
+  { 手输路径也要补一层程序名（浏览按钮那里已经补过，不会重复补）。
+    先改输入框再往下校验，用户返回上一页时看到的就是最终目录。 }
+  if ShouldAppendAppName(NewDir) then
+  begin
+    NewDir := AppendAppFolder(NewDir);
+    WizardForm.DirEdit.Text := NewDir;
+    WizardForm.DirEdit.SelStart := Length(NewDir);
+    WizardForm.DirEdit.SelLength := 0;
+  end;
 
   if FileExists(NewDir) then
   begin
