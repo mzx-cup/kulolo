@@ -56,5 +56,15 @@ export default defineComponent({
         </span>
       </li>
     </ol>
+    <section v-if="state.selected?.id === 'flight_delay' && state.flightSearch.length" class="flight-search" aria-label="航班搜索进度">
+      <header><b>航班搜索明细</b><span>已查 {{ state.flightSearchTotal }} 班</span></header>
+      <div class="flight-search-list" role="list" aria-live="polite">
+        <div v-for="f in state.flightSearch" :key="f.number" class="flight-search-row" :class="f.status" role="listitem">
+          <strong>{{ f.number }}</strong>
+          <span>{{ f.route || '查询航班状态' }}</span>
+          <em>{{ f.detail }}</em>
+        </div>
+      </div>
+    </section>
   </section>
 </template>

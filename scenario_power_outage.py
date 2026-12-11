@@ -534,7 +534,7 @@ def _inject_county(dev: Device, r: Runner, target: _dt.date) -> None:
 
     # 再补一个「当前时刻」的点：DUMP 里 current points 为 0 时同样是
     # COUNTY_RESOLVE_FAILED，补一个 now 就能让 current 也指向内罗毕。
-    now_ms = int(time.time() * 1000)
+    now_ms = int(dev.shell("date +%s%3N").strip())
     _tce(dev, "INJECT_COUNTY_LOC",
          "--ef", "lat", str(NAIROBI_LAT),
          "--ef", "lng", str(NAIROBI_LNG),
@@ -593,7 +593,7 @@ def _inject_county(dev: Device, r: Runner, target: _dt.date) -> None:
             return
         if attempt < QUERY_RETRIES:
             # 只拿到 CURRENT / UNKNOWN 时，补一个当前点位再等下一轮
-            now_ms = int(time.time() * 1000)
+            now_ms = int(dev.shell("date +%s%3N").strip())
             _tce(dev, "INJECT_COUNTY_LOC",
                  "--ef", "lat", str(NAIROBI_LAT),
                  "--ef", "lng", str(NAIROBI_LNG),

@@ -21,6 +21,7 @@ import time
 
 import card_inject
 import card_probe
+import fast_clock
 from sms_mock import insert_sms, insert_for_perception, require_root
 from phone_ctl import (
     KEY_HOME,
@@ -63,7 +64,8 @@ MOCK_WATCH_SEC = 25       # 直投后盯多久（轮播要滑几次）
 # 短信（备路）用的发件号与正文模板
 DEFAULT_SENDER = "95530"
 DEFAULT_BODY_ZH = ("【中国东方航空】航班{flight_no}，{date_cn} {depart_time}，"
-                   "{from_city}{from_terminal}-{to_city}{to_terminal}。"
+                   "{from_city}{from_terminal}-{to_city}{to_terminal}；"
+                   "计划起飞时间{date_cn} {depart_time}。"
                    "请提前2小时到达机场办理值机。")
 
 # ── 三语文案 ────────────────────────────────────────────────────────
@@ -197,6 +199,20 @@ def _depart_at(day: dt.date, hour: int, minute: int) -> dt.datetime:
     return dt.datetime(day.year, day.month, day.day, int(hour), int(minute))
 
 
+def _sync_default_delay_day(dev: Device, r: Runner, travel_date: str, flight_source: str) -> None:
+    """One-click delay search uses today's flights even if a prior card left a stale clock."""
+    if travel_date or flight_source != "query" or fast_clock.read_auto_time(dev) != "0":
+        return
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).date()
+    phone_day = device_date(dev)
+    if abs((phone_day - today).days) <= 1:
+        return
+    result = fast_clock.restore_auto_time(dev)
+    if not result.get("ok") or device_date(dev) != today:
+        raise UiError(f"手机日期为 {phone_day}，与当天 {today} 不一致；自动校时未成功，请先校正设备日期")
+    r.log(f"手机原停在 {phone_day}，已恢复自动校时；按当天 {today} 搜索航班")
+
+
 def _lead_point(depart: dt.datetime, lead_hours: int) -> dt.datetime:
     """起飞前 lead_hours 小时那一刻（用户口径要在这之前 1 分钟息屏）。"""
     return depart - dt.timedelta(hours=int(lead_hours))
@@ -204,11 +220,7 @@ def _lead_point(depart: dt.datetime, lead_hours: int) -> dt.datetime:
 
 def _sms_body(flight_no: str, from_city: str, from_terminal: str,
               to_city: str, to_terminal: str, depart: dt.datetime) -> str:
-    """拼一条能被 ``struct_flight_*`` 规则抽全字段的航班短信。
-
-    日期放在航线之前，用逗号/句号隔开，避免固件的贪婪 arrival 正则把
-    “2026年11”吞掉、把11月26日错解析为次年1月26日。
-    """
+    """同时适配旧版「日期→航线」和 X6765 新版「航线→日期」提取规则。"""
     return DEFAULT_BODY_ZH.format(
         flight_no=flight_no, from_city=from_city,
         from_terminal=from_terminal, to_city=to_city,
@@ -474,14 +486,15 @@ def run(dev: Device | None = None, emit=None, *,
     dev.log = r.log
     r.preserve_frequency = True
     require_root(dev)
-    starting_day = device_date(dev)
-
     delay = (variant or "normal").strip().lower() in ("delay", "delayed", "延误")
     mode = (mode or "sms").strip().lower()
     if mode == "auto":
         mode = "sms"  # 兼容旧配置，禁止自动回退。
     if mode not in ("mock", "sms"):
         raise UiError("航班触发方式只能是短信 sms 或明确选择的调试 mock")
+    if delay and mode == "sms":
+        _sync_default_delay_day(dev, r, travel_date, flight_source)
+    starting_day = device_date(dev)
     if mode == "sms":
         if day_offset:
             raise UiError("短信频控验证禁止自动顺延日期")
@@ -555,7 +568,7 @@ def run(dev: Device | None = None, emit=None, *,
                 sender=sender, body=body, off_sec=off_sec, wait_sec=wait_sec, sms_writer=sms_writer,
                 delay=delay, delay_minutes=effective_delay)
         result["server_restored"] = plan["server_restored"]
-        result.update({k: v for k, v in real.items() if k != "card_texts"})
+        result.update({k: v for k, v in real.items() if k not in ("card_texts", "card_hit")})
 
         if real and real.get("card_texts"):
             result["path"] = "sms"
@@ -607,7 +620,9 @@ def run(dev: Device | None = None, emit=None, *,
     result["device_time_after"] = _run(dev, "date \"+%Y-%m-%d %H:%M:%S %Z\"")
     result["steps"] = r._no
     result["ok"] = True
-    how = {"sms": "短信感知＋测试 PUSH（服务端已恢复）", "mock": "mock 直投触发",
+    sms_path = ("短信感知＋测试 PUSH（服务端已恢复）" if result.get("business_simulation")
+                else "短信感知＋正式环境航班数据")
+    how = {"sms": sms_path, "mock": "mock 直投触发",
            "none": "未认出"}.get(result.get("path") or "", "未知")
     result["summary"] = (
         f"完成。航班 {flight_no}（{depart_hour:02d}:{depart_minute:02d} 起飞），"

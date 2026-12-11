@@ -13,8 +13,10 @@ import urllib.error
 import urllib.request
 import uuid
 from collections import deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from http.client import RemoteDisconnected
+from itertools import chain, islice
 
 import flight_routes
 from phone_ctl import UiError
@@ -22,6 +24,9 @@ from runtime_paths import state_dir
 from trip_environment import PRODUCTION_URL, TEST_URL, uses_test_cloud
 
 _lock = threading.Lock()
+_DELAY_QUERY_SECONDS = 180
+_DELAY_QUERY_WORKERS = 12
+_delay_queries = ThreadPoolExecutor(max_workers=_DELAY_QUERY_WORKERS, thread_name_prefix="flight-delay")
 
 # 「上次这趟城市对用的是哪班」记在状态目录里：同城对下次一键运行先试它，
 # 它被取消再自动换下一班。这样既不会每次从头扫候选池，也不会一直钉在
@@ -75,6 +80,22 @@ class FlightLookupError(UiError):
     """The flight service rejected a query for a particular candidate."""
 
 
+class _FlightRejections(list):
+    """Keep the final summary and publish every exclusion while the search runs."""
+
+    def __init__(self, runner=None):
+        super().__init__()
+        self.runner = runner
+
+    def append(self, reason):
+        super().append(reason)
+        if self.runner:
+            self.runner.log("航班搜索 · 排除 " + reason)
+            match = re.match(r"([A-Z0-9]{2,3}\d{2,4})\b", reason)
+            self.runner.emit({"t": "flight_search", "status": "excluded",
+                              "number": match[1] if match else "", "detail": reason})
+
+
 def post(path, body, *, production=False):
     querying = path == "/api/flight/detail"
     if production and not querying:
@@ -114,11 +135,14 @@ def _time(value):
         raise UiError(f"接口计划起降时间无效：{value}") from exc
 
 
-def _candidate_flights(number, origin, destination, phase, lead, runner):
+def _candidate_flights(number, origin, destination, phase, lead, runner, *, delay_day=None):
     seen = set()
-    if number and not (origin or destination):
-        seen.add((number, "", ""))
-        yield number, "", ""
+    if number and (delay_day or not (origin or destination)):
+        seen.add((number, origin, destination))
+        yield number, origin, destination
+
+    china_now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+    near_departure = delay_day == china_now.date()
 
     def daytime(row):
         text = row.get("arr_t") if phase == "baggage" else row.get("dep_t")
@@ -130,18 +154,37 @@ def _candidate_flights(number, origin, destination, phase, lead, runner):
             hour = (hour - lead) % 24
         return 0 if 8 <= hour < 22 else 1
 
+    def delay_priority(item):
+        row, _, _, priority = item
+        try:
+            departure = dt.time.fromisoformat(row.get("dep_t", ""))
+        except ValueError:
+            return row["no"] != priority, float("inf")
+        minutes = departure.hour * 60 + departure.minute
+        return row["no"] != priority, abs(minutes - (china_now.hour * 60 + china_now.minute))
+
     def route_candidates(start, end):
         if runner:
             runner.check()
         # Online schedules add flight numbers that did not exist when the local index was built.
-        online = flight_routes.live_candidates(start, end)
+        # 延误搜索要扫全国城市对；逐条访问公共时刻表最长 5 秒，会让前端长时间
+        # 看不到任何候选。用本地航班号索引快速铺开，再由业务接口核验当天状态。
+        online = [] if phase == "delay" else flight_routes.live_candidates(start, end)
         rows = online + flight_routes.candidates(start, end)
         priority = number or (last_flight(start, end) if origin and destination else "")
         rows.sort(key=lambda row: (row["no"] != priority, daytime(row)))
         if origin and destination and rows and priority:
-            yield priority, start, end
+            yield {"no": priority}, start, end, priority
         for row in rows:
-            yield row["no"], start, end
+            yield row, start, end, priority
+
+    def round_robin(pools):
+        while pools:
+            pool = pools.popleft()
+            item = next(pool, None)
+            if item is not None:
+                pools.append(pool)
+                yield item
 
     previous_scope = None
     for scope, routes in flight_routes.route_groups(origin, destination):
@@ -149,15 +192,61 @@ def _candidate_flights(number, origin, destination, phase, lead, runner):
             runner.step(f"查询{scope}的候选航班")
         previous_scope = scope
         pools = deque(route_candidates(start, end) for start, end in routes)
-        while pools:
-            pool = pools.popleft()
-            item = next(pool, None)
-            if item is None:
-                continue
-            pools.append(pool)
+        ranked = sorted(chain.from_iterable(pools), key=delay_priority) if near_departure else round_robin(pools)
+        for row, start, end, _ in ranked:
+            item = row["no"], start, end
             if item not in seen:
                 seen.add(item)
                 yield item
+
+
+def _delay_details(candidates, day, runner, *, production):
+    """Query indexed flights in bounded parallel batches and report every candidate."""
+    deadline = time.monotonic() + _DELAY_QUERY_SECONDS
+    report_at = time.monotonic() + 5
+    requests = {}
+    checked = set()
+    width = 1  # Give the first choice a chance before querying more flights.
+    while batch := list(islice(candidates, width)):
+        width = _DELAY_QUERY_WORKERS
+        pending = {}
+        for candidate in batch:
+            number = candidate[0]
+            if number not in requests:
+                query = {"flightNo": number, "flightDate": day.isoformat()}
+                if runner:
+                    runner.log(f"航班搜索 · 查询第 {len(requests) + 1} 班：{number} "
+                               f"{candidate[1] or '任意出发地'} → {candidate[2] or '任意目的地'}（{day}）")
+                    runner.emit({"t": "flight_search", "status": "checking", "number": number,
+                                 "route": f"{candidate[1] or '任意出发地'} → {candidate[2] or '任意目的地'}",
+                                 "index": len(requests) + 1})
+                requests[number] = _delay_queries.submit(post, "/api/flight/detail", query,
+                                                          production=production)
+            pending.setdefault(requests[number], []).append(candidate)
+        while pending:
+            if runner:
+                runner.check()
+            now = time.monotonic()
+            if now >= deadline:
+                for future, waiting in pending.items():
+                    future.cancel()
+                    if runner:
+                        for candidate in waiting:
+                            runner.emit({"t": "flight_search", "status": "excluded",
+                                         "number": candidate[0], "detail": "航班接口查询超时"})
+                if runner:
+                    runner.log(f"航班搜索 · 已达 {_DELAY_QUERY_SECONDS} 秒查询时限，"
+                               f"核对 {len(checked)} 班；以下汇总已查航班的排除原因")
+                return
+            if runner and now >= report_at:
+                runner.log(f"正在核对{'正式' if production else '测试'}环境航班，"
+                           f"已查 {len(checked)} 班，当前批次 {len(pending)} 班（日期 {day}）")
+                report_at = now + 5
+            done, _ = wait(pending, timeout=min(0.25, deadline - now), return_when=FIRST_COMPLETED)
+            for future in done:
+                for candidate in pending.pop(future):
+                    checked.add(candidate[0])
+                    yield (*candidate, future)
 
 
 def _route_matches(row, start, end):
@@ -183,15 +272,19 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
         raise UiError("正式环境按实际航班数据触发。请选「自动查询真实航班」，可指定真实航班号。")
     if source == "manual" and not number:
         raise UiError("手动填写必须提供航班号")
-    errors = []
+    errors = _FlightRejections(runner if phase == "delay" else None)
     closed_trips = {row.get("id") for row in (records or ()) if row.get("closed")}
     dep_key = flight_routes.normalize_city(dep_city)
     arr_key = flight_routes.normalize_city(arr_city)
-    candidates = ([(number, "", "")] if source == "manual"
-                  else _candidate_flights(number, dep_key, arr_key, phase, lead_hours, runner))
+    production_delay = production and phase == "delay"
+    candidates = (iter([(number, "", "")]) if source == "manual"
+                  else _candidate_flights(number, dep_key, arr_key, phase, lead_hours, runner,
+                                          delay_day=day if phase == "delay" else None))
+    details = (_delay_details(candidates, day, runner, production=production) if phase == "delay" and source == "query"
+               else ((*candidate, None) for candidate in candidates))
     looked_up = {}
     lookup = (lambda path, query: post(path, query, production=True)) if production else post
-    for candidate, start_city, end_city in candidates:
+    for candidate, start_city, end_city, future in details:
         if runner:
             runner.check()
         if production and phase == "transfer" and f"{candidate}_{day.isoformat()}" in closed_trips:
@@ -203,10 +296,10 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
         query = {"flightNo": candidate, "flightDate": day.isoformat()}
         try:
             if candidate not in looked_up:
-                looked_up[candidate] = lookup("/api/flight/detail", query)
+                looked_up[candidate] = future.result() if future else lookup("/api/flight/detail", query)
             original = looked_up[candidate]
-        except FlightLookupError as exc:
-            if source == "manual":
+        except UiError as exc:
+            if source == "manual" or number:
                 raise
             errors.append(f"{candidate}：{exc}")
             continue
@@ -260,6 +353,10 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
         effective_depart = depart
         if phase == "delay":
             if production:
+                boarding = str(row.get("BoardState") or "").strip().lower()
+                if boarding in ("登机结束", "登机截止", "boarding closed", "boarding ended"):
+                    errors.append(candidate + " 已结束登机，无法触发桌面延误提醒")
+                    continue
                 try:
                     effective_depart = _time(row.get("FlightDeptimeReadyDate"))
                 except UiError:
@@ -308,6 +405,14 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
                 raise UiError(f"{candidate} 没有公布行李转盘号，请换一班或清空航班号自动查找")
             errors.append(f"{candidate} 未公布转盘号")
             continue
+        if runner and phase == "delay":
+            runner.log(f"航班搜索 · 采用 {candidate} {start_city or dep_key or '任意出发地'} → "
+                       f"{end_city or arr_key or '任意目的地'}，计划 {depart:%H:%M}，"
+                       + (f"正式环境已公布预计 {effective_depart:%H:%M}"
+                          if production else f"测试环境模拟延误至 {effective_depart:%H:%M}"))
+            runner.emit({"t": "flight_search", "status": "selected", "number": candidate,
+                         "detail": (f"已公布延误至 {effective_depart:%H:%M}" if production
+                                    else f"测试模拟延误至 {effective_depart:%H:%M}")})
         if production:
             return dict(query=query, row=row, depart=depart, effective_depart=effective_depart,
                         arrive=arrive, source=source, requested=number, skipped=errors,
@@ -331,13 +436,16 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
                     dep_city=start_city or dep_key, arr_city=end_city or arr_key,
                     business_simulation=True, server_restored=True)
     tail = "可更换路线或指定真实航班号。" if production else "可更换路线或手动填写测试行程。"
+    if production_delay:
+        tail = ("未找到符合提醒窗口的已公布延误航班。正式环境没有可模拟的延误；"
+                "请确认手机日期，或指定已公布延误的航班号。")
     if dep_key and arr_key and not errors:
         raise UiError(f"{dep_key} → {arr_key} 没有真实航班候选。{tail}")
     scope = f"{dep_key or '任意出发地'} → {arr_key or '任意目的地'}" if dep_key or arr_key else "上海及全国其他城市"
     hint = "；".join(errors[:8])
     if len(errors) > 8:
         hint += f"；共排除 {len(errors)} 个候选"
-    raise UiError(f"{day} {scope}没有找到可用航班。{hint}。{tail}")
+    raise UiError(f"{day} {scope}已排除 {len(errors)} 个候选，没有找到可用航班。{hint}。{tail}")
 
 
 def _business(response):

@@ -23,6 +23,10 @@ $env:TMP = $temp
 $env:NUGET_HTTP_CACHE_PATH = Join-Path $temp 'nuget-http'
 $env:NUGET_PACKAGES = Join-Path $root '.dsh-tmp/desktop-nuget-cache'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+# 构建机的 Roaming\NuGet\NuGet.Config 可能无读取权限；隔离 NuGet 用户配置。
+$env:APPDATA = $temp
+$nugetConfig = Join-Path $temp 'NuGet.Config'
+Set-Content -LiteralPath $nugetConfig -Encoding UTF8 -Value '<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
 $stage = Join-Path $root ('dist/desktop-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss'))
 $app = Join-Path $stage 'app'
 $backend = Join-Path $stage 'backend-build'
@@ -49,7 +53,7 @@ try {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     $version = (& $BuildPython -c "import app_version; print(app_version.VERSION)").Trim()
-    & $dotnet publish desktop/PhoneRemote.Desktop.csproj -c Release -r win-x64 --self-contained true "-p:Version=$version" -o $app
+    & $dotnet publish desktop/PhoneRemote.Desktop.csproj -c Release -r win-x64 --self-contained true "-p:Version=$version" "-p:RestoreConfigFile=$nugetConfig" -o $app
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $src = if ($SkipBackend) { Join-Path $root 'dist/手机遥控台' } else { Join-Path $backend '手机遥控台' }
     & $BuildPython -c "import shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], dirs_exist_ok=True)" $src (Join-Path $app 'backend')

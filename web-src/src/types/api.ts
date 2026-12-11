@@ -114,6 +114,15 @@ export interface LogEvent extends EventBase {
   requested_travel_date?: string;
 }
 
+export interface FlightSearchEvent extends EventBase {
+  t: "flight_search";
+  status: "checking" | "excluded" | "selected";
+  number: string;
+  route?: string;
+  detail?: string;
+  index?: number;
+}
+
 export interface ShotEvent extends EventBase {
   t: "shot";
   no: number;
@@ -187,6 +196,7 @@ export interface CardEvent extends EventBase {
 export type RunEvent =
   | StepEvent
   | LogEvent
+  | FlightSearchEvent
   | ShotEvent
   | TickEvent
   | ErrorEvent
@@ -317,6 +327,9 @@ export interface FansInfo {
  *
  *  `is_note` 为 `null` 表示读不到 —— 这时前端**不**拦。 */
 export interface ModelInfo {
+  /** Transsion 系统版本，例 hios17.1.0 */
+  tranos_version?: string;
+  is_17_1?: boolean;
   /** `ro.product.model`（实测这台是占位名 "XYZ"，不可靠，仅展示） */
   model: string;
   /** 更可信的型号串，形如 "X6766-OP" */
@@ -428,12 +441,12 @@ export interface UpdateCheckResponse {
   bytes?: number;
   /** 需要删除的文件数 */
   removals?: number;
-  channel?: "http" | "file";
+  channel?: "http" | "file" | "github" | "share";
 }
 
 /** 更新进度：前端轮询 /api/update/status */
 export interface UpdateStatusResponse {
-  state: "idle" | "checking" | "downloading" | "applying" | "restarting" | "done" | "error";
+  state: "idle" | "checking" | "downloading" | "downloaded" | "applying" | "ready_to_restart" | "restarting" | "done" | "error";
   detail: string;
   done: number;
   total: number;

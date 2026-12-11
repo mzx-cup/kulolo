@@ -2,154 +2,128 @@
 import { computed, defineComponent } from "vue";
 import { state } from "@/stores/core";
 import { useModal } from "@/lib/modal";
-import { updateInfo, checkUpdate, applyUpdate, fmtBytes } from "@/actions/update";
+import {
+  updateInfo, checkUpdate, downloadUpdate, prepareUpdate, restartUpdate,
+  setAutoCheck, setAutoDownload, setUpdateSource, fmtBytes,
+} from "@/actions/update";
 
-/** 检查更新。
- *
- *  安装版：显示 GitHub 的当前版本、最新版本和安装包大小。
- *  源码直跑：只显示版本号并说明「自动更新只在安装版可用」—— 免得开发时
- *  点了之后后端 409、用户以为坏了。
- */
 export default defineComponent({
   name: "ModalUpdate",
   setup() {
     const { shown, hidden } = useModal(computed(() => state.updateOpen));
-
-    function dismiss(): void {
-      if (updateInfo.applying) return;   // 正在替换文件，别让浮层中途消失
-      state.updateOpen = false;
-    }
-
     const st = computed(() => updateInfo.status);
+    const phase = computed(() => st.value?.state || "idle");
+    const busy = computed(() => updateInfo.applying || ["downloading", "applying", "restarting"].includes(phase.value));
     const pct = computed(() => {
       const s = st.value;
       if (!s) return 0;
-      if (s.bytes_total > 0) return Math.min(100, Math.round((s.bytes_done / s.bytes_total) * 100));
-      if (s.total > 0) return Math.min(100, Math.round((s.done / s.total) * 100));
-      return 0;
+      if (s.bytes_total > 0) return Math.min(100, Math.round(s.bytes_done / s.bytes_total * 100));
+      return s.total > 0 ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
     });
-
-    const busy = computed(
-      () => updateInfo.applying || (st.value?.state ?? "idle") === "downloading" ||
-        (st.value?.state ?? "idle") === "applying" || (st.value?.state ?? "idle") === "restarting",
+    const mascotMood = computed(() =>
+      ["downloaded", "ready_to_restart", "done"].includes(phase.value) ? "happy"
+        : busy.value || updateInfo.checking ? "busy" : "idle",
     );
-
-    return { shown, hidden, dismiss, updateInfo, checkUpdate, applyUpdate, fmtBytes, st, pct, busy };
+    function dismiss(): void { if (!["applying", "restarting"].includes(phase.value)) state.updateOpen = false; }
+    return { shown, hidden, dismiss, updateInfo, checkUpdate, downloadUpdate,
+      prepareUpdate, restartUpdate, setAutoCheck, setAutoDownload, fmtBytes,
+      setUpdateSource,
+      st, phase, busy, pct, mascotMood };
   },
 });
 </script>
 
 <template>
-  <div
-    id="update-modal"
-    class="modal"
-    :class="{ show: shown }"
-    :hidden="hidden"
-    data-dismissible="true"
-    @click.self="dismiss"
-  >
-    <div class="modal-card upd-card tone-blue" role="dialog" aria-modal="true" aria-labelledby="upd-title">
-      <span class="modal-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 3.5v10" />
-          <path d="M8 9.5l4 4 4-4" />
-          <path d="M4.5 15.5v2.2a2.3 2.3 0 0 0 2.3 2.3h10.4a2.3 2.3 0 0 0 2.3-2.3v-2.2" />
-        </svg>
-      </span>
-      <span class="eyebrow">GitHub Releases</span>
-      <h3 id="upd-title">检查更新</h3>
+  <div id="update-modal" class="modal" :class="{ show: shown }" :hidden="hidden"
+    data-dismissible="true" @click.self="dismiss">
+    <div class="modal-card upd-card" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+      <div class="upd-hero">
+        <div class="upd-mascot-wrap" aria-hidden="true">
+          <span class="upd-sparkle upd-sparkle-a">✦</span>
+          <span class="upd-mascot" :class="'mood-' + mascotMood" />
+          <span class="upd-sparkle upd-sparkle-b">✧</span>
+        </div>
+        <div>
+          <span class="eyebrow">MIYU'S UPDATE DESK</span>
+          <h3 id="upd-title">和 Miyu 一起更新 ✨</h3>
+          <p>新版本的小惊喜，交给我来准备吧。</p>
+        </div>
+      </div>
 
-      <!-- 版本行 -->
       <div class="upd-vers">
-        <span class="upd-ver">
-          <em>当前</em><b>v{{ updateInfo.current || "…" }}</b>
-        </span>
-        <span class="upd-arrow" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 12h15M14 7l5 5-5 5" />
-          </svg>
-        </span>
+        <span class="upd-ver"><em>正在使用</em><b>v{{ updateInfo.current || "—" }}</b></span>
+        <span class="upd-arrow" aria-hidden="true">→</span>
         <span class="upd-ver" :class="{ dim: !updateInfo.check?.newer }">
-          <em>最新</em>
-          <b>{{ updateInfo.check?.latest ? "v" + updateInfo.check.latest : "—" }}</b>
+          <em>最新版本</em><b>{{ updateInfo.check?.latest ? "v" + updateInfo.check.latest : "—" }}</b>
         </span>
       </div>
 
-      <!-- 渠道未配置 -->
-      <p v-if="updateInfo.check && !updateInfo.check.configured" class="v-detail upd-msg">
-        {{ updateInfo.check.message || "没有连上 GitHub。" }}
-      </p>
+      <fieldset class="upd-sources" :disabled="busy || updateInfo.checking || ['downloaded', 'ready_to_restart'].includes(phase)">
+        <legend>选择下载来源</legend>
+        <label :class="{ selected: updateInfo.source === 'share' }">
+          <input type="radio" name="update-source" value="share" :checked="updateInfo.source === 'share'"
+            @change="setUpdateSource('share')" />共享盘 <small>局域网内通常更快</small>
+        </label>
+        <label :class="{ selected: updateInfo.source === 'github' }">
+          <input type="radio" name="update-source" value="github" :checked="updateInfo.source === 'github'"
+            @change="setUpdateSource('github')" />GitHub <small>外网可用</small>
+        </label>
+      </fieldset>
 
-      <!-- 已是最新 -->
-      <p
-        v-else-if="updateInfo.check?.configured && !updateInfo.check.newer"
-        class="v-detail upd-msg"
-      >
-        已经是最新版本，不需要更新。
-      </p>
+      <div class="upd-preferences">
+        <label class="upd-pref">
+          <span><b>自动检测更新</b><small>启动时检查，每 6 小时最多一次</small></span>
+          <input type="checkbox" :checked="updateInfo.autoCheck" @change="setAutoCheck(($event.target as HTMLInputElement).checked)" />
+          <i aria-hidden="true" />
+        </label>
+        <label class="upd-pref">
+          <span><b>自动获取并下载</b><small>发现新版本后，自动下载并校验安装包</small></span>
+          <input type="checkbox" :checked="updateInfo.autoDownload" @change="setAutoDownload(($event.target as HTMLInputElement).checked)" />
+          <i aria-hidden="true" />
+        </label>
+      </div>
 
-      <!-- 有新版本 -->
-      <template v-else-if="updateInfo.check?.newer">
-        <p class="v-detail upd-msg">
-          发现 <b>v{{ updateInfo.check.latest }}</b>，Windows 安装包
-          <b>{{ fmtBytes(updateInfo.check.bytes || 0) }}</b>。
-        </p>
-        <pre v-if="updateInfo.check.notes" class="upd-notes">{{ updateInfo.check.notes }}</pre>
-      </template>
-
-      <!-- 还没查过 -->
-      <p v-else-if="!updateInfo.check && !updateInfo.checking && !updateInfo.error" class="v-detail upd-msg">
-        点下面的「检查更新」看看有没有新版本。
-      </p>
-
-      <!-- 源码模式提示 -->
       <p v-if="!updateInfo.frozen && updateInfo.current" class="upd-mode">
-        当前是源码直跑（{{ updateInfo.installRoot }}），自动更新只在安装版里可用。
+        当前为源码运行模式，自动安装仅在独立 APP 中可用。
       </p>
+      <p v-else-if="updateInfo.check && !updateInfo.check.configured" class="upd-msg">
+        {{ updateInfo.check.message || "暂时没能连接更新来源，可以切换另一个试试。" }}
+      </p>
+      <p v-else-if="phase === 'ready_to_restart'" class="upd-msg">
+        安装包已经校验并准备好。点击重启后，程序会自动安装并打开新版本。
+      </p>
+      <p v-else-if="phase === 'downloaded'" class="upd-msg">
+        安装包已经下载好啦，点击“安装”进行最后的校验和准备。
+      </p>
+      <p v-else-if="updateInfo.check?.configured && !updateInfo.check.newer" class="upd-msg">
+        已经是最新版本，今天也很闪亮！
+      </p>
+      <p v-else-if="updateInfo.check?.newer" class="upd-msg">
+        发现 <b>v{{ updateInfo.check.latest }}</b>，安装包约 {{ fmtBytes(updateInfo.check.bytes || 0) }}。
+      </p>
+      <p v-else class="upd-msg">点一下“检查更新”，看看有没有新的惊喜。</p>
 
-      <!-- 进度 -->
-      <div v-if="busy || st?.state === 'error' || st?.state === 'done'" class="upd-prog">
+      <pre v-if="updateInfo.check?.newer && updateInfo.check.notes" class="upd-notes">{{ updateInfo.check.notes }}</pre>
+
+      <div v-if="busy || ['downloaded', 'ready_to_restart', 'error', 'done'].includes(phase)" class="upd-prog" aria-live="polite">
         <div class="upd-bar"><i :style="{ width: pct + '%' }" /></div>
         <span class="upd-prog-txt">
-          {{ st?.detail || "准备中…" }}
-          <template v-if="st?.state === 'downloading' && st.bytes_total">
+          {{ st?.detail || "正在准备…" }}
+          <template v-if="phase === 'downloading' && st?.bytes_total">
             · {{ fmtBytes(st.bytes_done) }} / {{ fmtBytes(st.bytes_total) }}
           </template>
         </span>
       </div>
-
-      <p v-if="updateInfo.error" class="upd-err">{{ updateInfo.error }}</p>
+      <p v-if="updateInfo.error" class="upd-err" role="alert">{{ updateInfo.error }}</p>
 
       <div class="v-actions upd-actions">
-        <button
-          v-if="updateInfo.check?.newer && updateInfo.frozen"
-          id="btn-update-apply"
-          class="vbtn ok"
-          type="button"
-          :disabled="busy"
-          @click="applyUpdate"
-        >
-          {{ busy ? "正在更新…" : "下载并安装" }}
+        <button v-if="phase === 'ready_to_restart'" class="vbtn ok" type="button" @click="restartUpdate">重启并完成更新</button>
+        <button v-else-if="phase === 'downloaded'" class="vbtn ok" type="button" :disabled="busy" @click="prepareUpdate">安装</button>
+        <button v-else-if="updateInfo.check?.newer && updateInfo.frozen && !busy" class="vbtn ok" type="button" @click="downloadUpdate">下载更新</button>
+        <button v-else class="vbtn ok" type="button" :disabled="updateInfo.checking || busy" @click="checkUpdate()">
+          {{ updateInfo.checking ? "寻找中…" : busy ? "准备中…" : "检查更新" }}
         </button>
-        <button
-          v-else
-          id="btn-update-check"
-          class="vbtn ok"
-          type="button"
-          :disabled="updateInfo.checking || busy"
-          @click="checkUpdate"
-        >
-          {{ updateInfo.checking ? "检查中…" : "检查更新" }}
-        </button>
-        <button
-          id="btn-update-close"
-          class="vbtn plain"
-          type="button"
-          :disabled="busy"
-          @click="dismiss"
-        >
-          {{ busy ? "更新中，请勿关闭程序" : "关闭" }}
-        </button>
+        <button class="vbtn plain" type="button" :disabled="['applying', 'restarting'].includes(phase)" @click="dismiss">{{ phase === 'downloading' ? '后台下载' : '关闭' }}</button>
       </div>
     </div>
   </div>

@@ -15,6 +15,7 @@ import errno
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,6 +60,13 @@ import scenario_anti_peek_notice
 import scenario_app_lock
 import scenario_train_card
 import scenario_power_outage
+import scenario_power_outage_171
+import scenario_power_outage_171_24
+import scenario_power_outage_restore_171
+import scenario_traffic_warning_171
+import scenario_traffic_restore_171
+import scenario_water_outage_warning_171
+import scenario_water_outage_restore_171
 import scenario_power_restore
 import scenario_power_saving
 import scenario_satellite
@@ -193,6 +201,13 @@ _WAIT_PARAM = {"key": "wait_sec", "type": "number", "label": "实时检查",
 _ACCUM_PARAM = {"key": "accum_min", "type": "number",
                 "label": "补前台时长（0 = 按差额自动算）",
                 "value": 0, "min": 0, "max": 60, "unit": "分钟"}
+_MUSIC_HEADSET_PARAM = {
+    "key": "headset", "type": "select", "label": "耳机模式", "inline": True,
+    "value": "disconnected", "options": [
+        {"v": "disconnected", "t": "不带耳机"},
+        {"v": "connected", "t": "带耳机"},
+    ],
+}
 
 # 音乐卡用哪个 App 发推荐事件。留空 = 自动，按「网易云 → 酷狗 →
 # YouTube Music」挑第一个已装的；一个都没装就按同样顺序去共享盘找包安装。
@@ -366,6 +381,35 @@ ALIPAY_APP_PARAM = {
         {"v": "none", "t": "卸掉 → 真实链路出不了卡、点了也没反应"},
     ],
 }
+
+
+def _notice_171_card(sid: str, title: str, module, group: str, icon: str,
+                     country: str, city: str, region_note: str) -> dict:
+    """Register a 17.1 notice card with the same inputs as its run() function."""
+    notice_type = module.SPEC["notice_type"]
+    if isinstance(notice_type, tuple):
+        notice_type = notice_type[0]
+    return {
+        "id": sid, "title": title, "tag": f"公告 · 17.1 · {notice_type}",
+        "desc": "自动切换测试环境，设置 Mock 地区，拉取真实公告并读取展示时间窗；"
+                "将手机时间调到窗口中间，亮屏后确认智慧建议实卡。",
+        "module": module, "group": group, "icon": icon, "retryable": False,
+        "card_keywords": module.SPEC["keywords"],
+        "params": [
+            {"key": "country", "type": "text", "label": "国家码", "value": country},
+            {"key": "county", "type": "text", "label": "County", "value": ""},
+            {"key": "city", "type": "text", "label": "City", "value": city},
+            {"key": "area", "type": "text", "label": "Area", "value": ""},
+            {"key": "wait_sec", "type": "number", "label": "每次等待公告", "value": 35,
+             "min": 20, "max": 60, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "系统", "v": "17.1"},
+            {"k": "测试数据", "v": region_note},
+            {"k": "验收", "v": "公告展示窗口内的智慧建议实卡"},
+            {"k": "运行后", "v": "保留展示时间，可从设备面板恢复自动校时"},
+        ],
+    }
 
 
 SCENARIOS = [
@@ -1035,17 +1079,17 @@ SCENARIOS = [
         cid="qqmusic_played_widget",
         title="听歌卡片（QQ 音乐）",
         tag="life · music · qqmusic",
-        desc="通过 QQ 音乐使用习惯触发桌面智慧建议。未连接耳机且 QQ 音乐前台累计满 30 分钟时，"
-             "发送 AppSuggestEvent 评估规则 10044；卡面以测试环境下发的样式为准。",
+        desc="通过 QQ 音乐使用习惯触发桌面智慧建议。带耳机时先连接蓝牙或有线耳机，"
+             "再由系统检查当前时段的常用记录和前台时长。",
         icon="music",
         card="qqmusic",
         keywords=scenario_life_card.QQMUSIC_KEYWORDS,
-        params=[_WAIT_PARAM, _ACCUM_PARAM],
+        params=[_MUSIC_HEADSET_PARAM, _WAIT_PARAM, _ACCUM_PARAM],
         specs=[
             {"k": "应用", "v": "QQ 音乐"},
-            {"k": "时机", "v": "未连耳机 + 不在播放"},
+            {"k": "时机", "v": "音乐未在播放；带耳机时需符合常用时段"},
             {"k": "门槛", "v": "前台满 30 分钟"},
-            {"k": "规则", "v": "10044 / music_recommend"},
+            {"k": "规则", "v": "不带耳机 10044 / 带耳机 10023"},
         ],
     ),
     _life_card(
@@ -1073,19 +1117,17 @@ SCENARIOS = [
         cid="music_recent_widget",
         title="通用音乐卡片",
         tag="life · music",
-        desc="桌面智慧建议里的通用音乐卡（「为你推荐 / 专属音乐」）：没插耳机、"
-                "当前没在放音乐时，基于用户使用音乐 App 的习惯推荐。发 "
-                "AppSuggestEvent（app_list 取白名单里已装的音乐 App）后回桌面"
-                "实时找卡；每天上限 2 次、距上次出卡要隔 2 小时。"
-                "插耳机时的分支是另一条规则（10042，能力 18 要求已连耳机）。",
+        desc="桌面智慧建议里的通用音乐卡（「为你推荐 / 专属音乐」）。可以指定音乐 App。"
+             "不带耳机时按所选 App 投递推荐事件；带耳机时固件还会按当前时段的使用习惯选 App，"
+             "若选中其他 App 会明确报错。",
         icon="music",
         card="music",
         keywords=scenario_life_card.MUSIC_KEYWORDS,
-        params=[_WAIT_PARAM, _MUSIC_PKG_PARAM],
+        params=[_MUSIC_HEADSET_PARAM, _WAIT_PARAM, _MUSIC_PKG_PARAM],
         specs=[
-            {"k": "应用", "v": "白名单任一（网易云 / 酷狗 / 酷我 / YouTube Music）；没装会自动从共享盘装"},
-            {"k": "时机", "v": "未插耳机 + 不在播放 + 10:00~22:00"},
-            {"k": "规则", "v": "10043 / music_recommend"},
+            {"k": "应用", "v": "网易云 / 酷狗 / YouTube Music；没装会自动从共享盘装"},
+            {"k": "时机", "v": "不在播放 + 10:00~22:00"},
+            {"k": "规则", "v": "不带耳机 10043 / 带耳机 10042"},
             {"k": "每天上限", "v": "2 次"},
             {"k": "出卡间隔", "v": "距上次至少 2 小时（能力 21）"},
         ],
@@ -1629,6 +1671,73 @@ SCENARIOS = [
         ],
     },
     {
+        "id": "power_outage_warning_171",
+        "title": "停电预警卡片（72小时）",
+        "tag": "Mercalco · 17.1 · 72h",
+        "desc": "提前 72 小时的停电预警，卡面有水龙头底图。自动切测试环境，"
+                "从 Rizal、San Pablo City、Nagcarlan 依次查公告并在展示窗口内验卡。",
+        "module": scenario_power_outage_171,
+        "group": "停电建议",
+        "icon": "bolt",
+        "retryable": False,
+        "card_keywords": ("停电预警", "Power Outage Alert", "power_outage_warning"),
+        "params": [
+            {"key": "country", "type": "text", "label": "国家码", "value": "PH"},
+            {"key": "county", "type": "text", "label": "County", "value": ""},
+            {"key": "city", "type": "text", "label": "City", "value": "Rizal"},
+            {"key": "area", "type": "text", "label": "Area", "value": ""},
+            {"key": "wait_sec", "type": "number", "label": "每次等待公告", "value": 35,
+             "min": 20, "max": 60, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "系统", "v": "17.1"},
+            {"k": "测试数据", "v": "PH / Rizal、San Pablo City、Nagcarlan"},
+            {"k": "验收", "v": "startTime - showTime = 72 小时；智慧建议实卡"},
+            {"k": "运行后", "v": "保留展示时间，可从设备面板恢复自动校时"},
+        ],
+    },
+    {
+        "id": "power_outage_warning_171_24",
+        "title": "停电预警卡片（24小时）",
+        "tag": "Mercalco · 17.1 · 24h",
+        "desc": "提前 24 小时的停电预警，使用无水龙头底图的样式。自动切测试环境，"
+                "从 Rizal、San Pablo City、Nagcarlan 依次查公告并在展示窗口内验卡。",
+        "module": scenario_power_outage_171_24,
+        "group": "停电建议",
+        "icon": "bolt",
+        "retryable": False,
+        "card_keywords": ("停电预警", "Power Outage Alert", "power_outage_warning"),
+        "params": [
+            {"key": "country", "type": "text", "label": "国家码", "value": "PH"},
+            {"key": "county", "type": "text", "label": "County", "value": ""},
+            {"key": "city", "type": "text", "label": "City", "value": "Rizal"},
+            {"key": "area", "type": "text", "label": "Area", "value": ""},
+            {"key": "wait_sec", "type": "number", "label": "每次等待公告", "value": 35,
+             "min": 20, "max": 60, "unit": "秒"},
+        ],
+        "specs": [
+            {"k": "系统", "v": "17.1"},
+            {"k": "测试数据", "v": "PH / Rizal、San Pablo City、Nagcarlan"},
+            {"k": "验收", "v": "startTime - showTime = 24 小时；智慧建议实卡"},
+            {"k": "运行后", "v": "保留展示时间，可从设备面板恢复自动校时"},
+        ],
+    },
+    _notice_171_card("power_outage_restore_171", "停电恢复卡片（17.1）",
+                     scenario_power_outage_restore_171, "停电建议", "bolt",
+                     "PH", "San Pablo City", "PH / Nagcarlan、San Pablo City、Rizal"),
+    _notice_171_card("traffic_warning_171", "交通管制预警卡片（17.1）",
+                     scenario_traffic_warning_171, "交通管制", "road",
+                     "NG", "Lagos", "NG / Lagos、Abuja"),
+    _notice_171_card("traffic_restore_171", "交通恢复卡片（17.1）",
+                     scenario_traffic_restore_171, "交通管制", "road",
+                     "NG", "Lagos", "NG / Lagos、Abuja"),
+    _notice_171_card("water_outage_warning_171", "停水预警卡片（17.1）",
+                     scenario_water_outage_warning_171, "停水建议", "wave",
+                     "TZ", "Pwani", "TZ / Pwani、Dar es Salaam"),
+    _notice_171_card("water_outage_restore_171", "停水恢复卡片（17.1）",
+                     scenario_water_outage_restore_171, "停水建议", "wave",
+                     "TZ", "Pwani", "TZ / Pwani、Dar es Salaam"),
+    {
         "id": "power_outage_saving",
         "title": "停电省电提醒卡片",
         "tag": "kplc · outage · saving",
@@ -1660,9 +1769,9 @@ SCENARIOS = [
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
-             "value": 12, "min": 1, "max": 12},
+             "value": 9, "min": 1, "max": 12},
             {"key": "day", "type": "number", "label": "触发日",
-             "value": 2, "min": 1, "max": 31},
+             "value": 18, "min": 1, "max": 31},
             {"key": "hour", "type": "number", "label": "触发小时",
              "value": 12, "min": 0, "max": 23},
             {"key": "minute", "type": "number", "label": "触发分钟",
@@ -1712,9 +1821,9 @@ SCENARIOS = [
             {"key": "year", "type": "number", "label": "触发年份",
              "value": 2026, "min": 2024, "max": 2100},
             {"key": "month", "type": "number", "label": "触发月份",
-             "value": 12, "min": 1, "max": 12},
+             "value": 9, "min": 1, "max": 12},
             {"key": "day", "type": "number", "label": "触发日",
-             "value": 2, "min": 1, "max": 31},
+             "value": 18, "min": 1, "max": 31},
             {"key": "hour", "type": "number", "label": "触发小时",
              "value": 16, "min": 0, "max": 23},
             {"key": "minute", "type": "number", "label": "触发分钟",
@@ -2392,7 +2501,7 @@ for _media_sce in SCENARIOS:
     _media_sce["params"] = [p for p in _media_sce["params"]
                             if p.get("key") not in ("trigger_no", "auto_retry")]
     _media_sce["specs"].append({"k": "自动频控", "v":
-        "每天 2 次；满额切下一天，10044 无 2 小时间隔" if _media_sce["id"] == "qqmusic_played_widget"
+        "每天 2 次；满额切下一天，无 2 小时间隔" if _media_sce["id"] == "qqmusic_played_widget"
         else "每天 2 次、间隔 2 小时；仅 10:00–22:00，满额切下一天 10:00"})
 # 火车短信入口统一使用 SmsMock 的 UTF-8 脚本写入方式。
 for _train_sce in SCENARIOS:
@@ -2433,7 +2542,7 @@ for _train_sce in SCENARIOS:
                                {"k": "设备", "v": "root"}]
 _flight_form = next(s for s in SCENARIOS if s["id"] == "flight_reminder")
 _delay_form = next(s for s in SCENARIOS if s["id"] == "flight_delay")
-_delay_form.update(title="航班延误提醒", desc="正式环境自动查找已公布延误的航班，写短信后由原生规则出卡。已在测试环境时，可模拟延误。",
+_delay_form.update(title="航班延误提醒", desc="按当前设备云环境运行：正式环境只采用当天已公布延误的真实航班；测试环境查询当天航班后模拟延误。搜索过程会显示每班与排除原因。若当天没有可用航班，可在测试环境选「手动填写测试行程」。",
     params=[dict(p) for p in _flight_form["params"] if p["key"] != "mode"] + [
         {"key": "delay_minutes", "type": "number", "label": "模拟延误（测试环境）", "value": 60, "min": 1, "max": 360}],
     hidden={"mode": "sms", "variant": "delay", "sender": scenario_flight.DEFAULT_SENDER},
@@ -3027,7 +3136,8 @@ def _device_model_info(dev) -> dict:
         return hit[1]
 
     keys = ("ro.product.model", "ro.product.device", "ro.product.name",
-            "ro.build.product", "ro.product.odm.model", "ro.product.marketname")
+            "ro.build.product", "ro.product.odm.model", "ro.product.marketname",
+            "ro.tranos.version")
     props: dict[str, str] = {}
     # 走 _read_props：一次 getprop 就把六条全拿到，而且带 8 秒超时。
     # 以前是六条串行 dev.shell("getprop <key>")，每条默认 600 秒 socket
@@ -3052,6 +3162,9 @@ def _device_model_info(dev) -> dict:
         "props": props,
         "is_note": bool(hit),
         "note_match": hit,
+        "tranos_version": props.get("ro.tranos.version", ""),
+        "is_17_1": bool(re.search(r"(?:^|[^0-9])17\.1(?:\.|$)",
+                                 props.get("ro.tranos.version", ""), re.I)),
     }
     _model_info_cache[serial] = (now, out)
     return out
@@ -4464,7 +4577,7 @@ class Handler(BaseHTTPRequestHandler):
                                "frozen": runtime_paths.is_frozen(),
                                "install_root": str(updater.install_root())})
         if path == "/api/update/check":
-            return self._json(github_update.check())
+            return self._json(github_update.check((q.get("source", ["github"])[0] or "github").strip()))
         if path == "/api/update/status":
             return self._json(updater.snapshot())
         if path == "/api/health":
@@ -4797,7 +4910,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/device/restore-locale":
             return self._restore_locale()
         if path == "/api/update/apply":
-            return self._apply_update()
+            return self._download_update()
+        if path == "/api/update/download":
+            return self._download_update()
+        if path == "/api/update/prepare":
+            return self._prepare_update()
+        if path == "/api/update/restart":
+            return self._restart_update()
         self._json({"error": "not found"}, 404)
 
     def _ctrl_action(self, action: str):
@@ -4947,6 +5066,34 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=github_update.apply, name="github-updater", daemon=True).start()
         self._json({"ok": True, "started": True})
 
+    def _download_update(self):
+        source = str(self._body().get("source") or "github").strip()
+        with _lock:
+            rejection = github_update.reserve(source)
+            if rejection:
+                return self._json({"error": rejection}, 409)
+        threading.Thread(target=github_update.download, args=(source,),
+                         name="update-downloader", daemon=True).start()
+        self._json({"ok": True, "started": True})
+
+    def _prepare_update(self):
+        self._body()
+        if updater.snapshot()["state"] != "downloaded":
+            return self._json({"error": "请先下载更新"}, 409)
+        updater._set(state="applying", detail="正在校验安装包…")
+        threading.Thread(target=github_update.prepare_install, name="github-preparer", daemon=True).start()
+        self._json({"ok": True, "started": True})
+
+    def _restart_update(self):
+        self._body()
+        with _lock:
+            if any(s.run["running"] for s in _all_sessions()):
+                return self._json({"error": "有场景正在运行，请结束后再重启"}, 409)
+            rejection = github_update.restart()
+            if rejection:
+                return self._json({"error": rejection}, 409)
+        self._json({"ok": True, "started": True})
+
     def _start(self, scenario_id: str):
         sce = SCENARIOS_BY_ID.get(scenario_id)
         if sce is None:
@@ -4956,14 +5103,19 @@ class Handler(BaseHTTPRequestHandler):
         serial = _resolve_serial(want)
         sess = _session(serial)
         with _lock:
-            if updater.snapshot()["state"] in github_update.UPDATE_BUSY:
-                return self._json({"error": "正在更新，请更新完成后再运行场景"}, 409)
+            # 下载安装包只占用网络和磁盘，不触碰正在运行的场景；只有安装/重启才阻止运行。
+            if updater.snapshot()["state"] in ("applying", "restarting"):
+                return self._json({"error": "正在安装更新，请完成后再运行场景"}, 409)
             if sess.run["running"]:
                 return self._json({"error": "已有任务在运行"}, 409)
             sess.run.update(running=True, result=None, error=None,
                             started_at=time.time(), finished_at=None)
         try:
             allowed = _allowed_params(sce, body)
+            if (sce.get("module") is scenario_life_card
+                    and allowed.get("card") in scenario_life_card.MUSIC_HEADSET_RULES
+                    and allowed.get("headset") == "connected"):
+                scenario_life_card.require_music_headset(get_device(serial or None))
         except UiError as exc:
             with _lock:
                 sess.run.update(running=False, error=str(exc), finished_at=time.time())
@@ -5094,6 +5246,7 @@ def main():
     # 跑起来了，把它们清掉（占用中的文件删不掉会静默跳过，不影响启动）。
     updater.cleanup_old()
     github_update.restore_result()
+    github_update.restore_pending()
 
     print(f"手机遥控台 v{app_version.VERSION} 已启动: {url}", flush=True)
     print(f"scrcpy: {_find_scrcpy() or '未找到（网页上对应按钮会置灰）'}")

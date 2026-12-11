@@ -42,18 +42,19 @@ MOCK_BUTTONS = {
 OPEN_TIMEOUT = 20.0
 
 
-def _install(dev: Device, r: Runner, problem: str | None) -> None:
-    rc, out = _adb(dev, "install", "-r", "-t", "-d", ATOMIC_APK)
+def _install(dev: Device, r: Runner, problem: str | None, apk_path: str = ATOMIC_APK) -> None:
+    rc, out = _adb(dev, "install", "-r", "-t", "-d", apk_path)
     if rc != 0 or not _app_installed(dev, ATOMIC_PACKAGE):
         hint = f"根因：{problem}。" if problem else ""
         raise UiError(
             f"从网络共享安装 {ATOMIC_PACKAGE} 失败，{hint}"
-            f"adb 输出：{out.strip()[:300]}。共享路径：{ATOMIC_APK}")
+            f"adb 输出：{out.strip()[:300]}。共享路径：{apk_path}")
     ver = dev.shell(f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionName").strip()
     r.ok(f"安装成功 {ver.split('=')[-1] if '=' in ver else ''}".strip())
 
 
-def ensure_installed(dev: Device, r: Runner) -> None:
+def ensure_installed(dev: Device, r: Runner, *, apk_path: str | None = None,
+                     version_code: int | None = None) -> None:
     """确保 atomicbrain 在位**且它的调试页能打开** —— 不比对 versionCode。
 
     早先这里比 `versionCode >= ATOMIC_MIN_VERSION_CODE`（171000000），
@@ -79,6 +80,10 @@ def ensure_installed(dev: Device, r: Runner) -> None:
     """
     r.step(f"检查 Mock 测试 App 是否在位：{ATOMIC_PACKAGE}")
     installed = _app_installed(dev, ATOMIC_PACKAGE)
+    if installed and version_code is not None:
+        version = dev.shell(f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionCode=")
+        if f"versionCode={version_code} " not in version:
+            installed = False
     if installed:
         # `dumpsys package | grep` 的 stderr 有时会混进 stdout
         # （"Failed to write while dumping service package: Broken pipe"），
@@ -92,11 +97,12 @@ def ensure_installed(dev: Device, r: Runner) -> None:
         r.ok(f"已安装{f' {ver}' if ver else ''}（不校验版本号，就地使用）")
         return
 
-    r.log(f"{ATOMIC_PACKAGE} 没装，从网络共享安装：{ATOMIC_APK}")
-    problem = _zip_broken(ATOMIC_APK, None)   # None = 不拿大小白名单当门槛
+    source = apk_path or ATOMIC_APK
+    r.log(f"安装调试版 {ATOMIC_PACKAGE}：{source}")
+    problem = _zip_broken(source, None)   # None = 不拿大小白名单当门槛
     if problem:
         r.log(f"预检提示：{problem}")
-    _install(dev, r, problem)
+    _install(dev, r, problem, source)
 
 
 def open_mock_page(dev: Device, r: Runner) -> None:

@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -49,14 +50,30 @@ internal sealed class PreviewWindow : Window
 {
     private const string ReadyPrefix = "PHONE_REMOTE_READY ";
     private const string ReusePrefix = "PHONE_REMOTE_REUSE ";
+    // 页面自己报「第一帧已经画出来了」用的消息；见 web-src/index.html 里的内联脚本。
+    private const string PaintMessage = "phone-remote:first-paint";
     private static readonly Uri Vite = new("http://127.0.0.1:5273");
     private static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false })
     {
         Timeout = TimeSpan.FromSeconds(2)
     };
     private readonly CancellationTokenSource lifetime = new();
-    private readonly TextBlock status = new() { Text = "正在启动手机遥控台…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24) };
+    private readonly TextBlock status = new()
+    {
+        Text = "正在启动手机遥控台…",
+        TextWrapping = TextWrapping.Wrap,
+        TextAlignment = TextAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        MaxWidth = 780,
+        Margin = new Thickness(24),
+        Visibility = Visibility.Collapsed,
+        Foreground = new SolidColorBrush(Color.FromRgb(0xEF, 0xDA, 0xE7))
+    };
     private readonly WebView2 browser = new() { Visibility = Visibility.Collapsed };
+    private readonly SplashView splash = new();
+    private bool revealed;
+    private readonly TaskCompletionSource<bool> firstPaint = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Process? backend;
     private Process? vite;
     private Uri? backendUrl;
@@ -75,8 +92,14 @@ internal sealed class PreviewWindow : Window
         MinWidth = 900;
         MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        // 底色和启动幕布一致：WebView2 还没画第一帧时不会闪白。
+        Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x08, 0x14));
+        // 窗口底色盖不住 WebView2 自己的合成层：它默认铺纯白，页面出第一帧前就是一片白。
+        // 这个属性必须在 EnsureCoreWebView2Async 之前设才生效。
+        browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x0E, 0x08, 0x14);
         var layout = new Grid();
         layout.Children.Add(browser);
+        layout.Children.Add(splash);
         layout.Children.Add(status);
         Content = layout;
         Loaded += async (_, _) => await StartAsync(root, dev, installed);
@@ -129,10 +152,14 @@ internal sealed class PreviewWindow : Window
     {
         try
         {
+            splash.Report(0.05, "正在唤醒服务");
+            var browserReady = InitializeBrowserAsync(root, installed);
             backendUrl = (installed ? null : await ExistingSourceAsync(root)) ?? await StartBackendAsync(root, installed);
+            splash.Report(0.3, "服务已就绪");
             var page = backendUrl;
             if (dev)
             {
+                splash.Report(0.4, "正在启动 Vite 热更新");
                 var webRoot = Path.Combine(root, "web-src");
                 var portCheck = new TcpListener(IPAddress.Loopback, Vite.Port);
                 try { portCheck.Start(); }
@@ -147,34 +174,58 @@ internal sealed class PreviewWindow : Window
                 start.Environment["PHONE_REMOTE_DEV_API"] = backendUrl.GetLeftPart(UriPartial.Authority);
                 vite = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Vite。");
                 await WaitForPageAsync(Vite, vite);
+                splash.Report(0.6, "热更新已连接");
                 page = Vite;
             }
             else
             {
+                splash.Report(0.45, "正在等待页面响应");
                 await WaitForPageAsync(page, backend);
+                splash.Report(0.6, "页面已就绪");
             }
-            var environment = await CreateEnvironmentAsync(root, installed);
-            lifetime.Token.ThrowIfCancellationRequested();
-            await browser.EnsureCoreWebView2Async(environment);
+            splash.Report(0.68, "正在初始化 WebView2");
+            await browserReady;
+            splash.Report(0.82, "正在渲染界面");
             lifetime.Token.ThrowIfCancellationRequested();
             var origin = page.GetLeftPart(UriPartial.Authority);
             browser.CoreWebView2.Settings.AreDevToolsEnabled = dev;
             browser.CoreWebView2.NewWindowRequested += (_, e) => e.Handled = true;
+            // 页面真正画出第一帧时会发一条字符串消息；幕布要等它，不能只等 NavigationCompleted。
+            browser.CoreWebView2.WebMessageReceived += (_, e) =>
+            {
+                // postMessage("字符串") 在宿主侧是 JSON 形式（带引号），TryGetWebMessageAsString 会抛异常；
+                // 两种形态都要认，否则页面明明报了首帧，这边永远等不到。
+                string? text = null;
+                try { text = e.TryGetWebMessageAsString(); }
+                catch (InvalidOperationException) { }
+                if (text is null)
+                {
+                    var json = e.WebMessageAsJson;
+                    if (json.Length >= 2 && json[0] == '"' && json[^1] == '"')
+                        text = json.Substring(1, json.Length - 2);
+                }
+                if (text == PaintMessage) firstPaint.TrySetResult(true);
+            };
             browser.CoreWebView2.NavigationStarting += (_, e) =>
             {
                 if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) ||
                     target.GetLeftPart(UriPartial.Authority) != origin)
                     e.Cancel = true;
             };
-            browser.CoreWebView2.NavigationCompleted += (_, result) =>
+            browser.CoreWebView2.NavigationCompleted += async (_, result) =>
             {
                 if (result.IsSuccess)
                 {
-                    browser.Visibility = Visibility.Visible;
-                    status.Visibility = Visibility.Collapsed;
+                    // 导航完成不等于画出来了：DOM 刚到、样式和字体还没落地时，WebView2 那边就是一片空白。
+                    // 等页面自己报「第一帧已绘制」再揭幕；页面万一没报（改造过），按模式兜底放行。
+                    // dev 下 Vite 现编译 600+ 模块，首帧要 4~5 秒，兜底必须给够，否则幕布先退、页面还在编译。
+                    await Task.WhenAny(firstPaint.Task, Task.Delay(dev ? 20000 : 6000));
+                    await RevealAsync();
                 }
                 else
                 {
+                    splash.Visibility = Visibility.Collapsed;
+                    status.Visibility = Visibility.Visible;
                     status.Text = $"无法加载遥控台页面（{result.WebErrorStatus}）。";
                 }
             };
@@ -184,9 +235,76 @@ internal sealed class PreviewWindow : Window
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error)
         {
+            splash.Visibility = Visibility.Collapsed;
+            status.Visibility = Visibility.Visible;
             status.Text = $"无法启动手机遥控台\n\n{Describe(error)}\n\n{WriteCrashLog(error, dev, installed, root)}";
             StopOwnedProcesses();
         }
+    }
+
+    private async Task InitializeBrowserAsync(string root, bool installed)
+    {
+        var environment = await CreateEnvironmentAsync(root, installed);
+        lifetime.Token.ThrowIfCancellationRequested();
+        await browser.EnsureCoreWebView2Async(environment);
+    }
+
+    /// <summary>
+    /// 页面已渲染完成后立即交给页面，短暂的退场和入场动画同时播放。
+    /// </summary>
+    private async Task RevealAsync()
+    {
+        if (revealed) return;
+        revealed = true;
+        splash.Report(1, "准备完成");
+        if (lifetime.IsCancellationRequested) return;
+
+        browser.Visibility = Visibility.Visible;
+        status.Visibility = Visibility.Collapsed;
+        await PlayEntranceAsync();
+        splash.BeginExit();
+        await Task.Delay(35);
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(300))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        fade.Completed += (_, _) =>
+        {
+            splash.Visibility = Visibility.Collapsed;
+            splash.Opacity = 1;
+        };
+        splash.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private async Task PlayEntranceAsync()
+    {
+        // 页面的入场交给 CSS 做：只碰 #app 的 opacity/transform，不动布局和其它样式。
+        const string script = @"(function () {
+  var el = document.getElementById('app');
+  if (!el) return;
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) return;
+  el.style.transition = 'none';
+  el.style.opacity = '0';
+  el.style.transform = 'scale(0.984)';
+  el.style.transformOrigin = '50% 42%';
+  // 强制读一次布局把上面三条样式落地，再改回过渡——不能用 requestAnimationFrame：
+  // 窗口被别的窗口挡住时 WebView2 会把 rAF 停掉，入场动画永远不开始，
+  // #app 就一直是 opacity:0，肉眼看到的是「幕布退场后页面空白两秒」。
+  void el.offsetWidth;
+  el.style.transition = 'opacity .32s cubic-bezier(.22,.8,.28,1), transform .40s cubic-bezier(.22,.8,.28,1)';
+  el.style.opacity = '1';
+  el.style.transform = 'scale(1)';
+  setTimeout(function () {
+    el.style.transition = '';
+    el.style.opacity = '';
+    el.style.transform = '';
+    el.style.transformOrigin = '';
+  }, 700);
+})();";
+        try { await browser.CoreWebView2.ExecuteScriptAsync(script); }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
     }
 
     public void RegisterActivation(EventWaitHandle handle)

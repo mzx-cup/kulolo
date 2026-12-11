@@ -11,6 +11,7 @@ import ModalRetry from "@/components/ModalRetry.vue";
 import ModalStop from "@/components/ModalStop.vue";
 import ModalWidgetSetup from "@/components/ModalWidgetSetup.vue";
 import ModalUpdate from "@/components/ModalUpdate.vue";
+import UpdateDock from "@/components/UpdateDock.vue";
 import ShotLightbox from "@/components/ShotLightbox.vue";
 import CardZoom from "@/components/CardZoom.vue";
 import ResultFx from "@/components/ResultFx.vue";
@@ -44,6 +45,7 @@ export default defineComponent({
     ModalStop,
     ModalWidgetSetup,
     ModalUpdate,
+    UpdateDock,
     ShotLightbox,
     CardZoom,
     ResultFx,
@@ -129,8 +131,7 @@ export default defineComponent({
           return;
         }
         if (state.updateOpen) {
-          /* 正在替换文件时不让 Esc 关掉 —— 关了就看不到进度和报错了 */
-          if (!updateInfo.applying) state.updateOpen = false;
+          if (!["applying", "restarting"].includes(updateInfo.status?.state || "")) state.updateOpen = false;
           return;
         }
         if (state.stopOpen) {
@@ -450,6 +451,7 @@ export default defineComponent({
   <ModalStop />
   <ModalWidgetSetup />
   <ModalUpdate />
+  <UpdateDock />
   <ShotLightbox />
   <CardZoom />
   <ResultFx />
