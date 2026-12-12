@@ -9,13 +9,13 @@ const percent = computed(() => {
   const s = status.value;
   return s?.bytes_total ? Math.min(100, Math.round(s.bytes_done / s.bytes_total * 100)) : 0;
 });
-const title = computed(() => status.value?.state === "downloading" ? "Miyu 正在后台下载" :
+const title = computed(() => status.value?.state === "downloading" ? "Codi 正在后台下载" :
   status.value?.state === "error" ? "更新遇到问题" : "更新包已准备好");
 </script>
 
 <template>
   <button v-if="visible" class="update-dock" type="button" @click="openUpdate" aria-label="打开更新进度">
-    <span class="update-dock-mascot" :class="{ happy: status?.state === 'downloaded' || status?.state === 'ready_to_restart' }" aria-hidden="true" />
+    <span class="update-dock-mascot" :class="{ happy: status?.state === 'downloaded' || status?.state === 'ready_to_restart' }" aria-hidden="true"><i /></span>
     <span class="update-dock-body">
       <strong>{{ title }}</strong>
       <small>{{ status?.detail || '正在准备更新' }}</small>

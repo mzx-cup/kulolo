@@ -510,6 +510,19 @@ def run(dev: Device | None = None, emit=None, *,
     if mode == "sms" and device_date(dev) != starting_day:
         raise UiError("准备过程中手机日期发生变化，停止触发；不自动换日，请确认手机测试日期后再运行")
     target_day = dt.date.fromisoformat(travel_date) if travel_date else starting_day
+    if mode == "sms" and lead_hours == 24:
+        # 24 小时窗口的触发点（起飞前 24h 再减 1 分钟）必须落在手机当前日，
+        # 所以航班只能次日起飞。留空起飞日期时以前是「手机当天」，触发点落到
+        # 前一天，prepare 会把所有候选判成「提醒窗口不在手机当前日期」，
+        # 一键运行必然报错 —— 这里直接补成次日。
+        window_day = device_date(dev)
+        if not travel_date:
+            target_day = window_day + dt.timedelta(days=1)
+            r.log(f"起飞前 24 小时窗口：未填起飞日期，自动按次日 {target_day} 搜索航班")
+        elif target_day != window_day + dt.timedelta(days=1):
+            raise UiError(f"起飞前 24 小时窗口的触发点必须落在手机当前日 {window_day}，"
+                          f"起飞日期只能是次日 {window_day + dt.timedelta(days=1)}（当前填的是 {target_day}）。"
+                          "留空即可自动取次日；想跑当天请改选「起飞前6小时」。")
     depart = _depart_at(target_day, depart_hour, depart_minute)
 
     result = {

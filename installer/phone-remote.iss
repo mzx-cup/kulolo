@@ -75,7 +75,7 @@ Compression=lzma2/max
 SolidCompression=yes
 
 ; —— 外观 ——
-; 左栏与右上角使用 Miyu 角色；生成脚本是 installer/make_wizard_art.py，
+; 左栏与右上角使用 Codi 角色；生成脚本是 installer/make_wizard_art.py，
 ; 素材来源与 CC BY 4.0 署名见 assets/README.md。
 ; 逗号分隔的多分辨率写法：125%/200% 缩放时 Inno 会挑 @2x 的那张，不会糊。
 WizardStyle=modern light windows11 hidebevels

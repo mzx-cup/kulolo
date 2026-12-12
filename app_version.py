@@ -19,7 +19,7 @@
 """
 from __future__ import annotations
 
-VERSION = "1.7.7"
+VERSION = "1.7.8"
 
 
 def _parse(v: str) -> tuple[tuple[int, ...], bool]:

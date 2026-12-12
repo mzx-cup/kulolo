@@ -76,8 +76,19 @@ async function loadVersion(): Promise<void> {
   updateInfo.installRoot = v.install_root;
 }
 
+function sameStatus(a: UpdateStatusResponse | null, b: UpdateStatusResponse): boolean {
+  return !!a && a.state === b.state && a.detail === b.detail && a.done === b.done && a.total === b.total
+    && a.bytes_done === b.bytes_done && a.bytes_total === b.bytes_total && a.target === b.target;
+}
+
+function applyStatus(status: UpdateStatusResponse): void {
+  // 状态没变就原样留着，别每 450ms 换一个对象把整棵响应式树和动画重跑一遍。
+  if (sameStatus(updateInfo.status, status)) return;
+  updateInfo.status = status;
+}
+
 export async function refreshUpdateStatus(): Promise<void> {
-  try { updateInfo.status = await api.updateStatus(); } catch { /* Backend may be restarting. */ }
+  try { applyStatus(await api.updateStatus()); } catch { /* Backend may be restarting. */ }
 }
 
 export async function openUpdate(): Promise<void> {
@@ -128,7 +139,7 @@ async function startAndPoll(start: () => Promise<{ error?: string }>, terminal: 
     while (Date.now() < deadline) {
       await new Promise((resolve) => window.setTimeout(resolve, 450));
       const status = await api.updateStatus();
-      updateInfo.status = status;
+      applyStatus(status);
       if (status.state === "error") throw new Error(status.detail || "更新失败");
       if (terminal.includes(status.state)) return;
     }

@@ -267,6 +267,31 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "zh", label: "24 小时实拍", src: "./cards/power_outage_171_24.png", alt: "17.1 停电预警 24 小时样式：明天与无水龙头底图" },
   ],
 
+  /* 17.1 公告卡片（v1.7.5 新增的五张里除停电预警外的四张 + 停电恢复）。
+   *
+   *  这五张都只在 17.1 设备上开放，走的是「切测试环境 → 设 Mock 地区 → 拉真实公告
+   *  → 把系统时间调到展示窗口中间 → 亮屏认智慧建议实卡」的公告链路，没有 mock 直投，
+   *  所以图只能真机跑出来再抠（LK7K / TECNO_LK7k，hios17.1.0，2026-12-12 那轮实跑）。
+   *
+   *  图都由后端 `card_gallery` 落盘时顺手调 `make_card_art.cutout_png` 抠成 512x512
+   *  透明圆角，再原样拷进 public/cards/ 当静态兜底（卡片库在 %APPDATA%，换机器就没了）。
+   *  只有中文一版：公告文案来自各国真实公告源，没有中/英/阿三套。 */
+  traffic_warning_171: [
+    { lang: "zh", label: "实拍", src: "./cards/traffic_warning_171.png", alt: "17.1 交通管制预警卡片（中文）：交通管制" },
+  ],
+  traffic_restore_171: [
+    { lang: "zh", label: "实拍", src: "./cards/traffic_restore_171.png", alt: "17.1 交通恢复卡片（中文）：交通恢复" },
+  ],
+  power_outage_restore_171: [
+    { lang: "zh", label: "实拍", src: "./cards/power_outage_restore_171.png", alt: "17.1 停电恢复卡片（中文）：电力供应已恢复正常" },
+  ],
+  water_outage_warning_171: [
+    { lang: "zh", label: "实拍", src: "./cards/water_outage_warning_171.png", alt: "17.1 停水预警卡片（中文）：停水预警" },
+  ],
+  water_outage_restore_171: [
+    { lang: "zh", label: "实拍", src: "./cards/water_outage_restore_171.png", alt: "17.1 停水恢复卡片（中文）：供水已恢复正常" },
+  ],
+
   /* 停电省电建议卡片（停电建议组 / TPK 64379 的 pages/index_v2.json）。
    *
    *  不是独立 TPK：省电卡就是停电预警 TPK 64379 换到 index_v2 页，

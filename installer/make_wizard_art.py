@@ -1,4 +1,4 @@
-"""从 Miyu 图集生成安装向导插画（左栏大图 + 右上角小图）。
+"""从 Codi 图集生成安装向导插画（左栏大图 + 右上角小图）。
 
 角色图集来源及许可见 assets/README.md。
 `WizardImageFile` / `WizardSmallImageFile` 支持多分辨率（按 DPI 自动挑）：
@@ -58,7 +58,7 @@ def _centered(d: ImageDraw.ImageDraw, y: int, text: str, font, fill, w: int) -> 
     d.text(((w - (right - left)) / 2 - left, y - top), text, font=font, fill=fill)
 
 
-def _miyu_frame() -> Image.Image:
+def _mascot_frame() -> Image.Image:
     return Image.open(ASSETS / "miyu-loader.png").convert("RGBA").crop((0, 0, 192, 208))
 
 
@@ -67,7 +67,7 @@ def build_big(scale: int) -> Image.Image:
     im = _gradient((w, h)).convert("RGBA")
     d = ImageDraw.Draw(im)
 
-    # 柔光、贴纸底座与几颗小星星，和开屏里的 Miyu 保持同一套视觉语言。
+    # 柔光、贴纸底座与几颗小星星，和开屏里的 Codi 保持同一套视觉语言。
     glow = Image.new("RGBA", (w, h), (255, 255, 255, 0))
     gd = ImageDraw.Draw(glow)
     gd.ellipse((11 * scale, 38 * scale, 153 * scale, 184 * scale), fill=(255, 255, 255, 170))
@@ -85,7 +85,7 @@ def build_big(scale: int) -> Image.Image:
                    (x+r//3, y+r//3), (x, y+r), (x-r//3, y+r//3),
                    (x-r, y), (x-r//3, y-r//3)), fill=(242, 151, 204, 205))
 
-    character = _miyu_frame().resize((132 * scale, 143 * scale), Image.Resampling.LANCZOS)
+    character = _mascot_frame().resize((132 * scale, 143 * scale), Image.Resampling.LANCZOS)
     im.alpha_composite(character, (16 * scale, 41 * scale))
     d = ImageDraw.Draw(im)
 
@@ -108,7 +108,8 @@ def build_small(scale: int) -> Image.Image:
     draw = ImageDraw.Draw(im)
     draw.ellipse((2 * scale, 2 * scale, 53 * scale, 53 * scale),
                  fill=(255, 237, 248, 255), outline=(237, 181, 216, 255), width=2 * scale)
-    face = _miyu_frame().crop((18, 0, 174, 159)).resize((49 * scale, 50 * scale), Image.Resampling.LANCZOS)
+    # Codi 比 Miyu 窄（首帧 alpha bbox x=40..151），裁框按她的实际宽度收紧，否则脸会显得偏小。
+    face = _mascot_frame().crop((31, 0, 161, 133)).resize((49 * scale, 50 * scale), Image.Resampling.LANCZOS)
     character = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     character.alpha_composite(face, (3 * scale, 4 * scale))
     mask = Image.new("L", (size, size), 0)

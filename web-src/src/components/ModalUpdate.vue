@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent } from "vue";
+import { computed, defineComponent, onBeforeUnmount, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import { useModal } from "@/lib/modal";
 import {
@@ -20,10 +20,21 @@ export default defineComponent({
       if (s.bytes_total > 0) return Math.min(100, Math.round(s.bytes_done / s.bytes_total * 100));
       return s.total > 0 ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
     });
-    const mascotMood = computed(() =>
+    const rawMood = computed(() =>
       ["downloaded", "ready_to_restart", "done"].includes(phase.value) ? "happy"
         : busy.value || updateInfo.checking ? "busy" : "idle",
     );
+    // 轮询每 450ms 刷一次状态，mood 会在 idle/busy 之间来回跳；
+    // 每次切换都会重起 CSS 动画（duration 也跟着变），小人就一直在闪。
+    // 变忙立刻生效，缓回空闲要稳定 700ms 才认。
+    const mascotMood = ref(rawMood.value);
+    let settle = 0;
+    watch(rawMood, (next) => {
+      window.clearTimeout(settle);
+      if (next !== "idle") { mascotMood.value = next; return; }
+      settle = window.setTimeout(() => { mascotMood.value = next; }, 700);
+    });
+    onBeforeUnmount(() => window.clearTimeout(settle));
     function dismiss(): void { if (!["applying", "restarting"].includes(phase.value)) state.updateOpen = false; }
     return { shown, hidden, dismiss, updateInfo, checkUpdate, downloadUpdate,
       prepareUpdate, restartUpdate, setAutoCheck, setAutoDownload, fmtBytes,
@@ -40,12 +51,12 @@ export default defineComponent({
       <div class="upd-hero">
         <div class="upd-mascot-wrap" aria-hidden="true">
           <span class="upd-sparkle upd-sparkle-a">✦</span>
-          <span class="upd-mascot" :class="'mood-' + mascotMood" />
+          <span class="upd-mascot" :class="'mood-' + mascotMood"><i /></span>
           <span class="upd-sparkle upd-sparkle-b">✧</span>
         </div>
         <div>
-          <span class="eyebrow">MIYU'S UPDATE DESK</span>
-          <h3 id="upd-title">和 Miyu 一起更新 ✨</h3>
+          <span class="eyebrow">CODI'S UPDATE DESK</span>
+          <h3 id="upd-title">和 Codi 一起更新 ✨</h3>
           <p>新版本的小惊喜，交给我来准备吧。</p>
         </div>
       </div>

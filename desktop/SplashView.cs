@@ -10,7 +10,7 @@ using System.Windows.Media.Imaging;
 namespace PhoneRemote.Desktop;
 
 /// <summary>
-/// 启动幕布：Miyu 二次元角色逐帧动画、星光与分阶段进度条。
+/// 启动幕布：Codi 二次元角色逐帧动画、星光与分阶段进度条。
 /// 图集来源与许可见 assets/README.md。
 /// </summary>
 internal sealed class SplashView : FrameworkElement
