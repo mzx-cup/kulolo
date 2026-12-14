@@ -222,7 +222,8 @@ def apply() -> None:
                                     "sha256": asset["digest"][7:], "result": str(state / _RESULT),
                                     "log": str(directory / "install.log")}), encoding="utf-8")
         subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script)],
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(script)],
             env={**os.environ, "PHONE_REMOTE_UPDATE_PLAN": str(plan)},
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
@@ -301,7 +302,8 @@ def restart() -> str:
             "sha256": pending["sha256"], "result": str(runtime_paths.state_dir() / _RESULT),
             "log": str(directory / "install.log")}), encoding="utf-8")
         subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(script)],
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(script)],
             env={**os.environ, "PHONE_REMOTE_UPDATE_PLAN": str(plan)},
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
