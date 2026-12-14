@@ -364,18 +364,20 @@
   display: block; width: 768px; height: 312px;
   background: url('/miyu-update.png') 0 0 / 768px 312px no-repeat;
   will-change: transform; backface-visibility: hidden;
+  --cell-w: 96px; --cell-h: 104px;
 }
-/* 精灵图每行实际帧数不同（第 0 行 6 帧、第 1 行 4 帧、第 2 行 5 帧），
-   以前一律 steps(8)，每圈都会走到 2~4 帧空白 —— 小人周期性消失，就是「一直在闪」。 */
-.upd-mascot.mood-idle i { animation: miyu-idle 1.2s steps(6) infinite; }
-.upd-mascot.mood-busy i { animation: miyu-busy .9s steps(4) infinite; }
-.upd-mascot.mood-happy i { animation: miyu-happy 1s steps(5) infinite; }
+/* 动作不再由状态决定（idle/busy/happy 来回切），而是每次出现随机挑一个，整段只放它。
+   行号与帧数由组件内联传进来（--pose-row / --pose-frames），时长与 steps 也走内联；
+   帧数必须按每行实际内容给（6/4/5），否则会走到透明占位格 —— 小人周期性消失。
+   弹窗与悬浮条两处格子大小不同，所以位移用 --cell-w / --cell-h 换算。 */
+.upd-mascot i, .update-dock-mascot i { animation: mascot-play infinite; }
+@keyframes mascot-play {
+  from { transform: translate(0, calc(var(--pose-row) * var(--cell-h) * -1)); }
+  to { transform: translate(calc(var(--pose-frames) * var(--cell-w) * -1), calc(var(--pose-row) * var(--cell-h) * -1)); }
+}
 .upd-sparkle { position: absolute; color: #df9dca; font-size: 20px; animation: upd-twinkle 1.6s ease-in-out infinite alternate; }
 .upd-sparkle-a { top: 5px; right: 3px; }
 .upd-sparkle-b { left: 3px; bottom: 10px; animation-delay: .65s; }
-@keyframes miyu-idle { from { transform: translate(0, 0); } to { transform: translate(-576px, 0); } }
-@keyframes miyu-busy { from { transform: translate(0, -104px); } to { transform: translate(-384px, -104px); } }
-@keyframes miyu-happy { from { transform: translate(0, -208px); } to { transform: translate(-480px, -208px); } }
 @keyframes upd-twinkle { to { opacity: .25; transform: scale(.7) rotate(18deg); } }
 .upd-preferences { display: grid; gap: 7px; margin-bottom: 16px; }
 .upd-pref {
@@ -428,11 +430,8 @@
      不再每帧做 0.375 倍的非整数重采样。 */
   background: url('/miyu-update-dock.png') 0 0 / 576px 234px no-repeat;
   will-change: transform; backface-visibility: hidden;
-  animation: update-dock-walk .9s steps(4) infinite;
+  --cell-w: 72px; --cell-h: 78px;
 }
-.update-dock-mascot.happy i { animation: update-dock-happy 1.1s steps(5) infinite; }
-@keyframes update-dock-walk { from { transform: translate(0, -78px); } to { transform: translate(-288px, -78px); } }
-@keyframes update-dock-happy { from { transform: translate(0, -156px); } to { transform: translate(-360px, -156px); } }
 .update-dock-body { min-width: 0; flex: 1; display: grid; gap: 4px; }
 .update-dock-body strong { font-size: 12px; }
 .update-dock-body small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #8f7898; }

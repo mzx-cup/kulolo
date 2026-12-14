@@ -17,7 +17,6 @@ from scenario_birthday import (
     ensure_home_before_confirm,
     set_system_datetime,
 )
-from trip_environment import cloud_environment_type
 
 
 _NOTICE = re.compile(
@@ -37,22 +36,26 @@ FALLBACK_REGIONS = (
 
 
 def _set_field(dev: Device, rid: str, value: str) -> None:
+    # Gboard 的 Alphabet 子类型是纯英文；切换后 input text 不进入拼音组合态。
+    ime = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+    if ime in dev.shell("ime list -s"):
+        dev.shell("ime set " + ime)
+        dev.shell("settings put secure selected_input_method_subtype -1097284911")
     node = dev.find(rid=rid)
     current = node.text or ""
     if current == value or (not value and current.startswith("请输入")):
         return
     dev.tap_node(node, settle=0.1)
-    dev.shell("input keyevent 123")  # MOVE_END
-    for _ in range(len(current) if not current.startswith("请输入") else 0):
-        dev.shell("input keyevent 67")
+    # Ctrl+A 清整段，包括旧值里的换行；MOVE_END 只到当前行末，删不干净。
+    dev.shell("input keycombination 113 29")
+    dev.shell("input keyevent 67")
     if value:
         # adb input text uses %s for spaces. Restrict to table text supported by it.
         if not re.fullmatch(r"[A-Za-z0-9 .,'/-]+", value):
             raise UiError(f"Mock 字段包含 adb input 不支持的字符：{value!r}")
         dev.shell("input text " + shlex.quote(value.replace(" ", "%s")))
-        dev.shell("input keyevent 66")  # 拼音输入法需提交末尾的英文单词
     _hide_keyboard(dev)
-    actual = (dev.find(rid=rid).text or "").strip()
+    actual = dev.find(rid=rid).text or ""
     if actual != value and not (not value and actual.startswith("请输入")):
         raise UiError(f"Mock 字段 {rid} 写入失败：期望 {value!r}，实际 {actual!r}")
 
@@ -81,6 +84,12 @@ def _open_dev_options(dev: Device, width: int, height: int) -> None:
     直接等 rb_test 会一路超时（实测 15s 报超时，当前界面还是 NotificationShade）。
     所以先 dump 一次做判断，找不到就把内容往下拉（手指从上往下滑），最多试 4 次。
     """
+    # 新 ROM 默认关闭 atomic 日志；三个公告场景依赖 Notice 时间窗日志。
+    dev.shell("settings put global atomic_log_state 1")
+    dev.shell("setprop debug.tran.logd.limitation 0")
+    for tag in ("BrainNoticeManager", "NoticeApiClient", "NoticeDataRepository",
+                "NoticeAreaProvider", "NoticeAreaFilter"):
+        dev.shell(f"setprop log.tag.TAB.{tag} I")
     dev.shell(f"am start -W -n {card_inject.DEMO_HOST_ACTIVITY}")
     dev.wait_focus("CloudActivity", timeout=15)
     for _ in range(4):
@@ -131,20 +140,13 @@ def run(dev: Device | None = None, emit=None, *, country="PH", county="",
     # 先亮屏解锁：调试页只有在屏幕醒了、且不在锁屏/通知栏上时才点得到控件。
     # 之前的实现直接 am start 就去等 rb_test，屏幕灭着的时候 15 秒必然超时。
     width, height = _prepare(dev, r)
-    base_day = dt.date.fromisoformat(dev.shell("date +%F").strip())
-    original_env = cloud_environment_type(dev)
+    base_day = dt.date.today()
     original_auto_time = dev.shell("settings get global auto_time").strip()
     completed = False
     try:
         r.step("打开调试功能并切换测试环境")
         _open_dev_options(dev, width, height)
-        # 云环境接口有些固件返回 None；以调试页实际选中项为准保存原状态。
-        prod = dev.find(rid="rb_prod")
         test = dev.find(rid="rb_test")
-        if prod.attrs.get("checked") == "true":
-            original_env = 0
-        elif test.attrs.get("checked") == "true":
-            original_env = 1
         if test.attrs.get("checked") != "true":
             dev.tap_node(test)
         if dev.find(rid="rb_test").attrs.get("checked") != "true":
@@ -181,17 +183,20 @@ def run(dev: Device | None = None, emit=None, *, country="PH", county="",
                 dev.shell("logcat -c")
                 if attempt:
                     dev.shell("am force-stop com.transsion.atomicbrain")
-                    if "Success" not in dev.shell("pm clear com.transsion.atomiccore"):
-                        raise UiError("清 CORE 数据失败")
                 # 模拟器的「清 BRAIN 数据」只跳到系统应用详情；pm clear 执行实际清理。
                 if "Success" not in dev.shell("pm clear com.transsion.atomicbrain"):
                     raise UiError("清 BRAIN 数据失败")
                 _open_dev_options(dev, width, height)
                 dev.tap_node(dev.find(rid="btn_call_tds"))
                 deadline = time.monotonic() + wait_sec
+                pull_started = time.monotonic()
                 while time.monotonic() < deadline:
                     r.check()
                     logs = dev.shell("logcat -d -v time -s TAB.BrainNoticeManager:I TAB.NoticeApiClient:I TAB.NoticeDataRepository:I TAB.NoticeAreaProvider:I TAB.NoticeAreaFilter:I")
+                    scheduled = re.search(r"schedule delayMs=(\d+)", logs)
+                    if scheduled:
+                        deadline = max(deadline, pull_started + min(180, int(scheduled[1]) / 1000 + 35))
+                    r.tick(max(0, int(deadline - time.monotonic())))
                     window = _notice_window(logs, lead_hours)
                     if window:
                         break
@@ -243,12 +248,3 @@ def run(dev: Device | None = None, emit=None, *, country="PH", county="",
         # 失败时恢复自动校时，避免把后续场景留在错误日期。
         if original_auto_time == "1" and not completed:
             restore_auto_time(dev, log=r.log)
-        if original_env == 0:
-            try:
-                _open_dev_options(dev, width, height)
-                prod = dev.find_opt(rid="rb_prod")
-                if prod is not None and prod.attrs.get("checked") != "true":
-                    dev.tap_node(prod)
-            except UiError:
-                pass   # 还原环境失败不该盖住主流程的报错
-            dev.key(KEY_HOME)

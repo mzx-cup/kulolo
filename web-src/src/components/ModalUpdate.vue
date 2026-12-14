@@ -2,6 +2,7 @@
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import { useModal } from "@/lib/modal";
+import { pickMascotPose, type MascotPose } from "@/lib/mascot";
 import {
   updateInfo, checkUpdate, downloadUpdate, prepareUpdate, restartUpdate,
   setAutoCheck, setAutoDownload, setUpdateSource, fmtBytes,
@@ -20,26 +21,24 @@ export default defineComponent({
       if (s.bytes_total > 0) return Math.min(100, Math.round(s.bytes_done / s.bytes_total * 100));
       return s.total > 0 ? Math.min(100, Math.round(s.done / s.total * 100)) : 0;
     });
-    const rawMood = computed(() =>
-      ["downloaded", "ready_to_restart", "done"].includes(phase.value) ? "happy"
-        : busy.value || updateInfo.checking ? "busy" : "idle",
-    );
-    // 轮询每 450ms 刷一次状态，mood 会在 idle/busy 之间来回跳；
-    // 每次切换都会重起 CSS 动画（duration 也跟着变），小人就一直在闪。
-    // 变忙立刻生效，缓回空闲要稳定 700ms 才认。
-    const mascotMood = ref(rawMood.value);
-    let settle = 0;
-    watch(rawMood, (next) => {
-      window.clearTimeout(settle);
-      if (next !== "idle") { mascotMood.value = next; return; }
-      settle = window.setTimeout(() => { mascotMood.value = next; }, 700);
+    // 小人不再跟着状态换动作：状态每 450ms 轮询一次，来回切动作看着很闹。
+    // 改成每次打开弹窗随机挑一个动作，整段只放它。
+    const pose = ref<MascotPose>(pickMascotPose());
+    const poseStyle = computed(() => ({
+      "--pose-row": String(pose.value.row),
+      "--pose-frames": String(pose.value.frames),
+      animationDuration: pose.value.seconds + "s",
+      animationTimingFunction: `steps(${pose.value.frames})`,
+    }));
+    const stopPose = watch(() => state.updateOpen, (open) => {
+      if (open) pose.value = pickMascotPose();
     });
-    onBeforeUnmount(() => window.clearTimeout(settle));
+    onBeforeUnmount(stopPose);
     function dismiss(): void { if (!["applying", "restarting"].includes(phase.value)) state.updateOpen = false; }
     return { shown, hidden, dismiss, updateInfo, checkUpdate, downloadUpdate,
       prepareUpdate, restartUpdate, setAutoCheck, setAutoDownload, fmtBytes,
       setUpdateSource,
-      st, phase, busy, pct, mascotMood };
+      st, phase, busy, pct, poseStyle };
   },
 });
 </script>
@@ -51,7 +50,7 @@ export default defineComponent({
       <div class="upd-hero">
         <div class="upd-mascot-wrap" aria-hidden="true">
           <span class="upd-sparkle upd-sparkle-a">✦</span>
-          <span class="upd-mascot" :class="'mood-' + mascotMood"><i /></span>
+          <span class="upd-mascot"><i :style="poseStyle" /></span>
           <span class="upd-sparkle upd-sparkle-b">✧</span>
         </div>
         <div>

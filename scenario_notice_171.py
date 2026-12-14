@@ -38,7 +38,6 @@ from scenario_birthday import (
     set_system_datetime,
 )
 from scenario_power_outage_171 import _open_dev_options, _set_field
-from trip_environment import cloud_environment_type
 
 _FIELDS = {"country": "et_mock_country", "county": "et_mock_county",
            "city": "et_mock_city", "area": "et_mock_area"}
@@ -124,6 +123,10 @@ def _pull_brain(dev: Device, r: Runner, width: int, height: int, *,
         logs = dev.shell("logcat -d -v time -s TAB.BrainNoticeManager:I TAB.NoticeApiClient:I "
                          "TAB.NoticeDataRepository:I TAB.NoticeAreaProvider:I "
                          "TAB.NoticeAreaFilter:I")
+        scheduled = re.search(r"schedule delayMs=(\d+)", logs)
+        if scheduled:
+            deadline = max(deadline, started + min(180, int(scheduled[1]) / 1000 + 35))
+        r.tick(max(0, int(deadline - time.monotonic())))
         found = _pick_windows(logs, notice_type, probe_day)
         if found:
             break
@@ -196,19 +199,12 @@ def run_notice(dev: Device | None = None, emit=None, *, spec: dict,
     # （比如 2026-06-21），跟着设备走会让探测日一轮一轮漂到很远的过去，而公告
     # 数据是按「当前日期往前推」筛的，漂远了就一条都拉不到。
     base_day = dt.date.today()
-    original_env = cloud_environment_type(dev)
     original_auto_time = dev.shell("settings get global auto_time").strip()
     completed = False
     try:
         r.step("打开调试功能并切换测试环境")
         _open_dev_options(dev, width, height)
-        # 云环境接口有些固件返回 None；以调试页实际选中项为准保存原状态。
-        prod = dev.find(rid="rb_prod")
         test = dev.find(rid="rb_test")
-        if prod.attrs.get("checked") == "true":
-            original_env = 0
-        elif test.attrs.get("checked") == "true":
-            original_env = 1
         if test.attrs.get("checked") != "true":
             dev.tap_node(test)
         if dev.find(rid="rb_test").attrs.get("checked") != "true":
@@ -309,12 +305,3 @@ def run_notice(dev: Device | None = None, emit=None, *, spec: dict,
         # 失败时恢复自动校时，避免把后续场景留在错误日期。
         if original_auto_time == "1" and not completed:
             restore_auto_time(dev, log=r.log)
-        if original_env == 0:
-            try:
-                _open_dev_options(dev, width, height)
-                prod = dev.find_opt(rid="rb_prod")
-                if prod is not None and prod.attrs.get("checked") != "true":
-                    dev.tap_node(prod)
-            except UiError:
-                pass   # 还原环境失败不该盖住主流程的报错
-            dev.key(KEY_HOME)

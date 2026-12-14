@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, urlparse
 
 import adbutils
 import app_version
+_START_VERSION = app_version.VERSION
 import github_update
 import updater
 import card_gallery
@@ -4573,7 +4574,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             return self._status()
         if path == "/api/version":
+            if not runtime_paths.is_frozen():
+                # 源码版长期运行时，版本文件可能已被更新；不要返回 import 时的旧值。
+                import importlib
+                importlib.reload(app_version)
             return self._json({"version": app_version.VERSION,
+                               "runtime_version": _START_VERSION,
                                "frozen": runtime_paths.is_frozen(),
                                "install_root": str(updater.install_root())})
         if path == "/api/update/check":
@@ -5155,6 +5161,7 @@ def _phone_remote_is_listening(host: str, port: int) -> bool:
         return (
             isinstance(info, dict)
             and isinstance(info.get("version"), str)
+            and info.get("runtime_version", info.get("version")) == _START_VERSION
             and info.get("frozen") is runtime_paths.is_frozen()
             and isinstance(info.get("install_root"), str)
             and Path(info["install_root"]) == updater.install_root()

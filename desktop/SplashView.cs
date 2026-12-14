@@ -173,6 +173,10 @@ internal sealed class SplashView : FrameworkElement
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly List<Mote> motes = new();
     private readonly BitmapSource[][]? mascotFrames;
+    // 开屏小人每次启动随机挑一个动作，整段只放它 —— 以前是「先挥手 1.15 秒再换成等待」，
+    // 中途换动作看着很跳。
+    private readonly int mascotRow;
+    private readonly double mascotFps;
     private double progress;
     private double target = 0.03;
     private double exitStart = -1;
@@ -185,6 +189,9 @@ internal sealed class SplashView : FrameworkElement
         IsHitTestVisible = false;
         ClipToBounds = true;
         mascotFrames = LoadMascotFrames();
+        var pose = new Random();
+        mascotRow = pose.Next(0, 3);
+        mascotFps = 4.5 + pose.NextDouble() * 1.5;
         var random = new Random(20261210);
         for (var i = 0; i < 18; i++)
             motes.Add(new Mote
@@ -306,11 +313,12 @@ internal sealed class SplashView : FrameworkElement
         DrawOrbit(dc, t);
         if (mascotFrames is not null)
         {
-            var row = exitK > 0 ? 2 : t < 1.15 ? 1 : 0;
-            var frame = row == 2
-                ? Math.Min(4, (int)(exitK * 12))
-                : (int)(t * 6) % mascotFrames[row].Length;
-            dc.DrawImage(mascotFrames[row][frame], new Rect(-100, -130, 200, 217));
+            // 退场不换动作，只把当前动作加速播到最后一帧收尾。
+            var frames = mascotFrames[mascotRow];
+            var frame = exitK > 0
+                ? Math.Min(frames.Length - 1, (int)(exitK * frames.Length * 1.6))
+                : (int)(t * mascotFps) % frames.Length;
+            dc.DrawImage(frames[frame], new Rect(-100, -130, 200, 217));
             dc.Pop();
             dc.Pop();
             dc.Pop();

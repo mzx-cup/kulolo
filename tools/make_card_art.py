@@ -335,6 +335,16 @@ def _trim_to_card(rgb: np.ndarray, tol: float = 48.0,
     h, w, _ = rgb.shape
     if h < 32 or w < 32:
         return None
+    # 桌面轮播的下一张卡常在右侧/底部露出橙色，四角并非同一种背景。
+    # 用中段多数行列共同出现的边界定位主卡，避开文字和局部插画。
+    dx = np.median(np.abs(np.diff(rgb[h//4:3*h//4], axis=1)).max(axis=2), axis=0)
+    dy = np.median(np.abs(np.diff(rgb[:, w//4:3*w//4], axis=0)).max(axis=2), axis=1)
+    xs = np.flatnonzero(dx[int(w*.82):] > 16) + int(w*.82)
+    ys = np.flatnonzero(dy[int(h*.82):] > 16) + int(h*.82)
+    if len(xs) or len(ys):
+        right = max(int(w*.82), int(xs[0]) - 1) if len(xs) else w
+        bottom = max(int(h*.82), int(ys[0]) - 1) if len(ys) else h
+        return (0, 0, right, bottom)
     k = max(2, min(8, min(h, w) // 20))
     corners = np.concatenate([
         rgb[:k, :k].reshape(-1, 3), rgb[:k, -k:].reshape(-1, 3),
@@ -412,8 +422,14 @@ def _render_boxed(rgb: np.ndarray, box: tuple[int, int, int, int],
     r = max(2.0, radius - inset)
     side = max(flat.shape[0], flat.shape[1])
     pad_v, pad_h = side - flat.shape[0], side - flat.shape[1]
-    flat = np.pad(flat, ((0, pad_v), (0, pad_h), (0, 0)), mode="edge")
-    mask = rounded_mask(side, r)
+    # 非正方卡片不能复制边缘填满：这会把桌面背景烤入底部和右侧。
+    from PIL import ImageDraw
+    fh, fw = flat.shape[:2]
+    flat = np.pad(flat, ((0, pad_v), (0, pad_h), (0, 0)), mode="constant")
+    alpha = Image.new("L", (side * SS, side * SS), 0)
+    ImageDraw.Draw(alpha).rounded_rectangle((0, 0, fw * SS - 1, fh * SS - 1),
+                                           radius=r * SS, fill=255)
+    mask = np.asarray(alpha.resize((side, side), Image.Resampling.LANCZOS)) / 255.0
     out_rgb = Image.fromarray(np.clip(flat, 0, 255).astype(np.uint8), "RGB")
     out_a = Image.fromarray((np.clip(mask, 0, 1) * 255).astype(np.uint8), "L")
     big = side * SS

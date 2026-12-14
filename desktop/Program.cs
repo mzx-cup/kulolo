@@ -450,6 +450,9 @@ internal sealed class PreviewWindow : Window
 
     private async Task<Uri?> ExistingSourceAsync(string root)
     {
+        var versionFile = Path.Combine(root, "app_version.py");
+        var expected = System.Text.RegularExpressions.Regex.Match(
+            File.ReadAllText(versionFile), "(?m)^VERSION\\s*=\\s*\"([^\"]+)\"").Groups[1].Value;
         // 与源码版共用已有服务，避免两个进程同时调度同一台手机。
         foreach (var port in new[] { 8765, 18765 })
         {
@@ -461,6 +464,7 @@ internal sealed class PreviewWindow : Window
                 using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(lifetime.Token));
                 var data = body.RootElement;
                 if (data.ValueKind == JsonValueKind.Object &&
+                    (data.TryGetProperty("runtime_version", out var version) || data.TryGetProperty("version", out version)) && version.GetString() == expected &&
                     data.TryGetProperty("frozen", out var frozen) && frozen.ValueKind == JsonValueKind.False &&
                     data.TryGetProperty("install_root", out var install) &&
                     install.ValueKind == JsonValueKind.String &&

@@ -95,14 +95,11 @@ export async function openUpdate(): Promise<void> {
   state.updateOpen = true;
   updateInfo.error = "";
   await refreshUpdateStatus();
-  if (!updateInfo.current) {
-    try { await loadVersion(); } catch { /* Keep the dialog usable offline. */ }
-  }
+  try { await loadVersion(); } catch { /* Keep the dialog usable offline. */ }
 }
 
 export async function autoCheckUpdate(): Promise<void> {
   try { await loadVersion(); } catch { return; }
-  if (!updateInfo.frozen) return;
   await refreshUpdateStatus();
   if (!updateInfo.autoCheck) return;
   try {
