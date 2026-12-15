@@ -6,13 +6,15 @@
 
 /* ── 最近使用 ─────────────────────────────────────────────────── */
 .recentbar {
+  --ink-4: color-mix(in srgb, var(--ink-2) 65%, var(--ink-3));
   position: relative;
 }
 .recentbar-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  min-height: 28px;
+  margin-bottom: 6px;
   padding: 0 4px;
 }
 /* 运行中压成一行：卡片正在跑的时候「最近使用」没有点击价值，
@@ -64,8 +66,9 @@
   gap: 10px;
   padding: 11px 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
+  border-radius: 17px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--g-tone) 9%, transparent), transparent 66%), var(--panel-solid);
+  box-shadow: inset 0 1px 0 #ffffff12;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -82,9 +85,36 @@
   box-shadow: var(--shadow-card);
 }
 .recentbar-card.on {
+  border-color: color-mix(in srgb, var(--g-tone) 52%, var(--line));
+  background: linear-gradient(120deg, color-mix(in srgb, var(--g-tone) 13%, transparent), transparent), var(--panel-solid);
+  box-shadow: inset 0 1px 0 #ffffff24;
+}
+.recentbar-card.on::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 16px;
+  width: 32px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--g-tone);
+}
+.recent-total, .recent-nav button {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--ink-2);
+}
+.recent-total { font: 12px/20px var(--mono); min-width: 22px; padding: 0 5px; }
+.recent-nav { display: flex; gap: 6px; }
+.recent-nav button { width: 28px; height: 28px; cursor: pointer; }
+.recent-nav button:disabled { opacity: .34; cursor: default; }
+.recent-nav button:enabled:hover {
+  background: var(--amber-soft);
+  color: var(--amber);
   border-color: var(--amber-line);
-  background: var(--card-active);
-  box-shadow: inset 0 0 0 1px var(--amber-line);
 }
 
 .recentbar-glyph {

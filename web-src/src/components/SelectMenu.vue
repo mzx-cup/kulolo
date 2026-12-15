@@ -6,12 +6,16 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  watch,
+  useId,
   type CSSProperties,
 } from "vue";
 
 export interface SelectOption {
   v: string;
   t?: string;
+  disabled?: boolean;
+  hint?: string;
 }
 
 const GAP = 6;
@@ -36,6 +40,9 @@ export default defineComponent({
   props: {
     options: { type: Array as () => SelectOption[], default: () => [] },
     modelValue: { type: String, default: "" },
+    disabled: Boolean,
+    placeholder: { type: String, default: "" },
+    searchPlaceholder: { type: String, default: "" },
     label: { type: String, default: "" },
   },
   emits: ["update:modelValue"],
@@ -45,6 +52,20 @@ export default defineComponent({
     const btn = ref<HTMLElement | null>(null);
     const menu = ref<HTMLElement | null>(null);
     const style = ref<CSSProperties>({});
+
+    const listId = useId();
+    const search = ref<HTMLInputElement | null>(null);
+    const query = ref("");
+    const active = ref(-1);
+    const filtered = computed(() => {
+      const q = query.value.trim().toLowerCase();
+      return q ? props.options.filter(o => (o.t ?? o.v).toLowerCase().includes(q)) : props.options;
+    });
+    watch(() => props.disabled, disabled => { if (disabled) open.value = false; });
+    watch(query, () => {
+      active.value = -1;
+      if (menu.value) menu.value.scrollTop = 0;
+    });
 
     const current = computed(
       () =>
@@ -75,12 +96,14 @@ export default defineComponent({
       const el = btn.value;
       if (!el) return;
       const r = el.getBoundingClientRect();
-      const roomBelow = window.innerHeight - r.bottom - GAP;
+      const dock = props.searchPlaceholder ? document.querySelector(".dockbar-shell") : null;
+      const limit = dock?.getBoundingClientRect().top ?? window.innerHeight;
+      const roomBelow = limit - r.bottom - GAP - (dock ? 6 : 0);
       const roomAbove = r.top - GAP;
-      const wanted = Math.min(MAX_H, Math.max(props.options.length * 34 + 12, 60));
+      const wanted = props.searchPlaceholder ? MAX_H : Math.min(MAX_H, Math.max(props.options.length * 34 + 12, 60));
       const openUp = roomBelow < wanted && roomAbove > roomBelow;
 
-      const width = Math.min(Math.max(r.width, 120, longestOptionWidth()), 320);
+      const width = props.searchPlaceholder ? r.width : Math.min(Math.max(r.width, 120, longestOptionWidth()), 320);
       const next: CSSProperties = {
         minWidth: `${Math.round(r.width)}px`,
         width: `${Math.round(width)}px`,
@@ -100,16 +123,48 @@ export default defineComponent({
     }
 
     function toggle(): void {
+      if (props.disabled) return;
       open.value = !open.value;
+      query.value = "";
+      active.value = -1;
       if (open.value) {
         place();
-        void nextTick(place);
+        void nextTick(() => {
+          place();
+          search.value?.focus({ preventScroll: true });
+        });
       }
     }
 
-    function pick(v: string): void {
-      emit("update:modelValue", v);
+    function pick(option: SelectOption): void {
+      if (option.disabled || props.disabled) return;
+      emit("update:modelValue", String(option.v));
+      if (props.searchPlaceholder) btn.value?.focus({ preventScroll: true });
       open.value = false;
+    }
+
+    function searchKey(e: KeyboardEvent): void {
+      if (e.isComposing) return;
+      const items = filtered.value;
+      if (e.key === "Escape" || e.key === "Tab") {
+        open.value = false;
+        btn.value?.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const option = active.value < 0 ? items.find(o => !o.disabled) : items[active.value];
+        if (option) pick(option);
+        return;
+      }
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      let i = active.value < 0 && step < 0 ? items.length : active.value;
+      do { i += step; } while (items[i]?.disabled);
+      if (!items[i]) return;
+      active.value = i;
+      document.getElementById(listId + "-" + i)?.scrollIntoView({ block: "nearest" });
     }
 
     /** 点外面关掉。触发器在 root 里、浮层挂在 body 上，两处都要放行 */
@@ -144,7 +199,7 @@ export default defineComponent({
       window.removeEventListener("resize", onViewportChange);
     });
 
-    return { open, root, btn, menu, style, current, pick, toggle };
+    return { open, root, btn, menu, style, current, pick, toggle, search, searchKey, listId, query, active, filtered };
   },
 });
 </script>
@@ -154,13 +209,14 @@ export default defineComponent({
     <button
       ref="btn"
       class="sel-btn"
+      :disabled="disabled"
       type="button"
       aria-haspopup="listbox"
       :aria-expanded="open ? 'true' : 'false'"
       :aria-label="label"
       @click="toggle"
     >
-      <span class="sel-val">{{ current }}</span>
+      <span class="sel-val">{{ current || placeholder }}</span>
       <svg class="sel-caret" viewBox="0 0 12 12" aria-hidden="true">
         <path
           d="M2.6 4.4 6 7.8l3.4-3.4"
@@ -175,41 +231,52 @@ export default defineComponent({
 
     <Teleport to="body">
       <transition name="sel-pop">
-        <ul
+        <div
           v-if="open"
           ref="menu"
           class="sel-menu"
-          role="listbox"
-          :aria-label="label"
+          :class="{ searchable: searchPlaceholder }"
           :style="style"
         >
-          <li
-            v-for="o in options"
-            :key="String(o.v)"
-            class="sel-opt"
-            :class="{ on: String(o.v) === modelValue }"
-            role="option"
-            :aria-selected="String(o.v) === modelValue ? 'true' : 'false'"
-            @click="pick(String(o.v))"
-          >
-            <span class="sel-opt-txt">{{ o.t ?? o.v }}</span>
-            <svg
-              v-if="String(o.v) === modelValue"
-              class="sel-tick"
-              viewBox="0 0 12 12"
-              aria-hidden="true"
+          <input v-if="searchPlaceholder" ref="search" v-model="query" class="sel-search"
+            type="text" role="combobox" aria-expanded="true" :aria-controls="listId"
+            :aria-activedescendant="active >= 0 ? listId + '-' + active : undefined"
+            :placeholder="searchPlaceholder" :aria-label="searchPlaceholder" @keydown.stop="searchKey" />
+          <ul :id="listId" role="listbox" :aria-label="label">
+            <li
+              v-for="(o,i) in filtered"
+              :id="listId + '-' + i"
+              :key="String(o.v)"
+              class="sel-opt"
+              :class="{ on: String(o.v) === modelValue, active: active === i }"
+              :aria-disabled="o.disabled || undefined"
+              :title="o.hint"
+              role="option"
+              :aria-selected="String(o.v) === modelValue ? 'true' : 'false'"
+              @click="pick(o)"
             >
-              <path
-                d="M2.2 6.3 4.7 8.8 9.8 3.4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </li>
-        </ul>
+              <slot name="icon" :option="o" />
+              <span class="sel-opt-txt">{{ o.t ?? o.v }}</span>
+              <small v-if="o.disabled">不可用</small>
+              <svg
+                v-if="String(o.v) === modelValue"
+                class="sel-tick"
+                viewBox="0 0 12 12"
+                aria-hidden="true"
+              >
+                <path
+                  d="M2.2 6.3 4.7 8.8 9.8 3.4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </li>
+          </ul>
+          <div v-if="searchPlaceholder && !filtered.length" class="sel-empty">没有匹配的卡片</div>
+        </div>
       </transition>
     </Teleport>
   </span>

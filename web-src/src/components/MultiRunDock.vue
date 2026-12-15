@@ -3,23 +3,16 @@ import { computed, defineComponent } from "vue";
 import { state } from "@/stores/core";
 import {
   anyRunning,
-  clearMultiSelect,
-  isMultiSelected,
   multiPause,
   multiStop,
   multiRows,
-  selectAllDevices,
-  toggleMultiSelect,
   viewDevice,
 } from "@/actions/multi";
 import { toast } from "@/actions/toast";
 
 /** 右下角的多机进度浮层：哪台机型正在跑哪张卡、跑到哪了。
  *
- *  什么时候出现
- *  ------------
- *  单机 + 空闲时完全不出现 —— 保持原来「一台机器一个工作区」的观感。
- *  一旦插了两台以上、或者有任何一台在跑，就浮出来。
+ *  设备选择在组合面板完成，此处只保留运行进度、结果和单机控制。
  *
  *  为什么用环形而不是长条
  *  --------------------
@@ -36,13 +29,6 @@ export default defineComponent({
     const rows = computed(() => multiRows());
     const running = computed(() => rows.value.filter((r) => r.running).length);
     const total = computed(() => state.devices.length || rows.value.length);
-    /* 什么时候浮出来
-       ----------------
-       · 有机器在跑        —— 必须看得见，这是它存在的理由
-       · 刚跑完三分钟内    —— 留着结果让人复盘，之后自己退场
-       · 插了两台以上      —— 显示「都勾了谁、各自准备跑哪张」
-       单机 + 空闲时不出现：那种情况下顶栏那颗设备灯已经说完了，
-       右下角再挂一块面板纯属挡视线。 */
     const recentlyDone = computed(() => {
       const now = Date.now() / 1000;
       return Object.values(state.multiRuns).some(
@@ -51,7 +37,7 @@ export default defineComponent({
     });
     const visible = computed(() => {
       if (!rows.value.length) return false;
-      return anyRunning() || recentlyDone.value || state.devices.length >= 2;
+      return anyRunning() || recentlyDone.value;
     });
 
     function dash(p: number): string {
@@ -61,22 +47,6 @@ export default defineComponent({
 
     function toggle(): void {
       state.multiDockOpen = !state.multiDockOpen;
-    }
-
-    /** 「一起跑」名单的开关在浮层行上，全选/清空也放这里 —— 顶栏那排胶囊
-     *  退成纯显示（高亮=正在看哪台），「看哪台」和「哪些台一起跑」各归各。 */
-    const allSelected = computed(
-      () => state.devices.length > 0 && state.devices.every((d) => isMultiSelected(d.serial)),
-    );
-
-    function onSelectAll(): void {
-      if (allSelected.value) {
-        clearMultiSelect();
-        toast("已清空「一起跑」，只跑正在查看的那一台");
-      } else {
-        selectAllDevices();
-        toast(`已把 ${state.devices.length} 台设备加入「一起跑」`);
-      }
     }
 
     /** 切主视图：顺手说一句去哪儿了，否则点完界面悄悄变了都不知道 */
@@ -94,9 +64,8 @@ export default defineComponent({
     );
 
     return {
-      state, rows, running, total, visible, ballTitle, R, C, allSelected,
-      dash, toggle, focus, multiPause, multiStop, onSelectAll,
-      isMultiSelected, toggleMultiSelect,
+      state, rows, running, total, visible, ballTitle, R, C,
+      dash, toggle, focus, multiPause, multiStop,
     };
   },
 });
@@ -119,13 +88,6 @@ export default defineComponent({
       <header class="mdock-head">
         <span class="mdock-title">多机运行</span>
         <span class="mdock-count">{{ running }}/{{ total }}</span>
-        <button
-          v-if="state.devices.length >= 2"
-          class="mdock-all"
-          type="button"
-          :title="allSelected ? '清空「一起跑」名单，只跑正在查看的那一台' : '把所有在线设备都加入「一起跑」'"
-          @click="onSelectAll"
-        >{{ allSelected ? "清空" : "全选" }}</button>
         <button class="mdock-fold" type="button" title="收起" aria-label="收起" @click="toggle">
           <svg viewBox="0 0 12 12" aria-hidden="true">
             <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -163,23 +125,7 @@ export default defineComponent({
 
           <span class="mdock-state" :title="r.detail">{{ r.text }}</span>
 
-          <span class="mdock-acts">
-            <button
-              class="mdock-btn roster"
-              :class="{ on: isMultiSelected(r.serial) }"
-              type="button"
-              :title="isMultiSelected(r.serial) ? '已加入「一起跑」名单，点击移出' : '加入「一起跑」名单：点「一键运行」时这台也跑'"
-              :aria-pressed="isMultiSelected(r.serial)"
-              @click="toggleMultiSelect(r.serial)"
-            >
-              <svg v-if="isMultiSelected(r.serial)" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M2.4 6.3 5 8.9 9.6 3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <svg v-else viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M6 2.6v6.8M2.6 6h6.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              </svg>
-            </button>
-            <template v-if="r.running">
+          <span v-if="r.running" class="mdock-acts">
             <button
               class="mdock-btn"
               type="button"
@@ -200,7 +146,6 @@ export default defineComponent({
                 <rect x="3" y="3" width="6" height="6" rx="1.1" fill="currentColor" />
               </svg>
             </button>
-            </template>
           </span>
         </li>
       </ul>

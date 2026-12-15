@@ -22,6 +22,7 @@
       "stage"
       "device"
       "recent"
+      "tasks"
       "flow";
   }
   /* 单列后 steps / log 恢复纵向堆叠，避免半宽太挤 */
@@ -113,4 +114,25 @@
   :root { --stage-card-h: 296px; --stage-viewport-pad: 52px; }
   .stage { min-height: 350px; }
   .device-screen { max-width: 168px; }
+}
+
+// 矮屏把最近使用排成一行，给底部 Dock 留出间隔。
+@media (min-width: 1081px) and (max-height: 800px) {
+  .page-trigger .workspace { row-gap: 16px; }
+  .page-trigger .stage { gap: 10px; }
+  .page-trigger .stage-card { padding-block: 16px 14px; }
+  .page-trigger .stage-actions { margin-top: 12px; }
+  .page-trigger .recentbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+  }
+  .page-trigger .recentbar-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin: 0;
+  }
+  .page-trigger .recentbar-track { padding-block: 4px; }
 }

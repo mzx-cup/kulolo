@@ -216,30 +216,76 @@ $ErrorActionPreference = 'Stop'
 $plan = Get-Content -LiteralPath $env:PHONE_REMOTE_UPDATE_PLAN -Raw -Encoding UTF8 | ConvertFrom-Json
 $state = 'error'
 $detail = ''
-$restart = $false
+$restart = Test-Path -LiteralPath $plan.host
+$scriptLog = Join-Path (Split-Path -Parent $plan.log) 'install-script.log'
+function Write-UpdateLog([string]$text) {
+    try {
+        $line = ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $text)
+        Add-Content -LiteralPath $scriptLog -Value $line -Encoding UTF8
+    } catch { }
+}
 try {
+    Write-UpdateLog "install script started (windowPid=$($plan.windowPid) backendPid=$($plan.backendPid) version=$($plan.version))"
     foreach ($id in @($plan.windowPid, $plan.backendPid)) {
-        $running = Get-Process -Id $id -ErrorAction SilentlyContinue
-        if ($running) { Wait-Process -InputObject $running -Timeout 30 }
+        if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { continue }
+        # 给程序一点自己退出的时间（宿主读到 restarting 会关窗，后端随 stdin 关闭退出）。
+        # 旧版用 Wait-Process -Timeout 30：超时直接抛错，结果既不安装也不重启。
+        $deadline = (Get-Date).AddSeconds(8)
+        while ((Get-Date) -lt $deadline) {
+            if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        if (Get-Process -Id $id -ErrorAction SilentlyContinue) {
+            Write-UpdateLog "process $id still running after grace period, terminating it"
+            # 只杀这一个进程，不能带 /T：本脚本自己是后端的子进程，杀进程树会把脚本自己也带走。
+            try { Stop-Process -Id $id -Force -ErrorAction Stop } catch { Write-UpdateLog "stop $id failed: $($_.Exception.Message)" }
+            $killDeadline = (Get-Date).AddSeconds(5)
+            while ((Get-Date) -lt $killDeadline -and (Get-Process -Id $id -ErrorAction SilentlyContinue)) {
+                Start-Sleep -Milliseconds 150
+            }
+        }
     }
-    $restart = $true
+    # PyInstaller 单文件后端还有一个 bootloader 父进程（和 Python 子进程不同 pid），
+    # 以及可能残留的宿主进程：同目录下的 手机遥控台.exe 全部收掉，避免安装器替换文件失败。
+    $installDir = (Split-Path -Parent $plan.host).TrimEnd('\') + '\'
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='手机遥控台.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($installDir, [System.StringComparison]::OrdinalIgnoreCase) })
+    foreach ($proc in $left) {
+        Write-UpdateLog "stopping leftover process $($proc.ProcessId) $($proc.ExecutablePath)"
+        try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop } catch { Write-UpdateLog "stop $($proc.ProcessId) failed: $($_.Exception.Message)" }
+    }
+    if ($left.Count -gt 0) { Start-Sleep -Milliseconds 600 }
     $actual = (Get-FileHash -LiteralPath $plan.setup -Algorithm SHA256).Hash
     if ($actual -ne $plan.sha256) { throw 'Installer checksum changed after download' }
     $dirArg = '/DIR="' + (Split-Path -Parent $plan.host) + '"'
     $logArg = '/LOG="' + $plan.log + '"'
+    Write-UpdateLog "running installer $($plan.setup) -> $(Split-Path -Parent $plan.host)"
     $setup = Start-Process -FilePath $plan.setup -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NORESTARTAPPLICATIONS',
         '/NOCLOSEAPPLICATIONS', $dirArg, $logArg
     ) -WindowStyle Hidden -Wait -PassThru
+    Write-UpdateLog "installer exited with $($setup.ExitCode)"
     if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)" }
     $state = 'done'
 } catch {
     $detail = $_.Exception.Message
+    Write-UpdateLog "install failed: $detail"
 } finally {
-    @{state=$state; detail=$detail; target=$plan.version} | ConvertTo-Json -Compress |
-        Set-Content -LiteralPath $plan.result -Encoding UTF8
+    try {
+        $resultDir = Split-Path -Parent $plan.result
+        if ($resultDir -and -not (Test-Path -LiteralPath $resultDir)) {
+            New-Item -ItemType Directory -Path $resultDir -Force | Out-Null
+        }
+        @{state=$state; detail=$detail; target=$plan.version} | ConvertTo-Json -Compress |
+            Set-Content -LiteralPath $plan.result -Encoding UTF8
+    } catch {
+        Write-UpdateLog "write result failed: $($_.Exception.Message)"
+    }
+    # 不管安装成功与否，只要宿主还在就把它拉起来（失败时用户看到的是旧版本，而不是窗口消失）。
     if ($restart -and (Test-Path -LiteralPath $plan.host)) {
-        Start-Process -FilePath $plan.host -WorkingDirectory (Split-Path -Parent $plan.host) -WindowStyle Hidden
+        Start-Sleep -Milliseconds 500
+        Write-UpdateLog "restarting host $($plan.host)"
+        Start-Process -FilePath $plan.host -WorkingDirectory (Split-Path -Parent $plan.host)
     }
 }
 """

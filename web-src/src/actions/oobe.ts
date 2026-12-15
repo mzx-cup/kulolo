@@ -68,9 +68,10 @@ function tripRequiresRoot(id: string): boolean {
  *  取值优先级：参数浮层里正在编辑的值（state.params）> 注册表里的默认值。
  *  注意 state.params 只对**当前选中的场景**有效，别的场景（比如左侧目录里
  *  逐条打「不可用」点）一律按它自己的注册默认值算，不能借用当前这台的输入。 */
-function realModeChosen(sc: Scenario, key = "mode"): boolean {
+function realModeChosen(sc: Scenario, params?: Record<string, string>): boolean {
+  const key = "mode";
   const decl = sc.params?.find((p) => p.key === key);
-  const editing = sc.id === state.selected?.id ? state.params[key] : undefined;
+  const editing = params ? params[key] : sc.id === state.selected?.id ? state.params[key] : undefined;
   return String(editing ?? decl?.value ?? "") === "real";
 }
 
@@ -112,6 +113,7 @@ const BD_REQUIRED_IDS = new Set(["worship_mode"]);
 export function oobeBlockReason(
   sc: Scenario | null | undefined,
   caps?: DeviceCaps | null,
+  params?: Record<string, string>,
 ): string | null {
   if (!sc) return null;
   // 多机并发：每台设备的 country / root / modelInfo / fans 各不相同，
@@ -152,7 +154,7 @@ export function oobeBlockReason(
   // ── 停电建议：只有「只走真实链路」才必须 root ────────────────
   //  默认档是直投（mode=mock），不需要 root。以前这里不看 mode 就整卡拦掉，
   //  非 root 机型连直投都跑不了 —— 后端能跑、前端调不出来。
-  if (ROOT_REQUIRED_IDS.has(sc.id) && realModeChosen(sc)) {
+  if (ROOT_REQUIRED_IDS.has(sc.id) && realModeChosen(sc, params)) {
     const rt = root;
     if (rt && rt.is_root === false) {
       return "设备未 root：停电建议卡片默认走真实链路，需要向 TceService 注入常住区"

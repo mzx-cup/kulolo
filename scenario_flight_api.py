@@ -28,6 +28,7 @@ _DELAY_QUERY_SECONDS = 180
 _OTHER_QUERY_SECONDS = 90
 _DELAY_QUERY_WORKERS = 12
 _delay_queries = ThreadPoolExecutor(max_workers=_DELAY_QUERY_WORKERS, thread_name_prefix="flight-delay")
+_schedule_queries = ThreadPoolExecutor(max_workers=3, thread_name_prefix="flight-schedule")
 
 # 「上次这趟城市对用的是哪班」记在状态目录里：同城对下次一键运行先试它，
 # 它被取消再自动换下一班。这样既不会每次从头扫候选池，也不会一直钉在
@@ -136,6 +137,46 @@ def _time(value):
         raise UiError(f"接口计划起降时间无效：{value}") from exc
 
 
+def _with_public_schedules(candidates, runner):
+    """首选未命中时补充携程国际版时刻表，仍由业务接口核实日期和状态。"""
+    first = next(candidates, None)
+    routes = (("上海", "北京"), ("广州", "北京"), ("成都", "上海"))
+    if runner:
+        runner.log("查询携程国际版 Trip.com 公开时刻表，计划班次仍需正式云核实")
+    jobs = {_schedule_queries.submit(flight_routes.live_candidates, *route): route for route in routes}
+    deadline = time.monotonic() + 18
+    if first:
+        yield first
+    done, pending = wait(jobs, timeout=max(0, deadline - time.monotonic()))
+    if runner and pending:
+        runner.log(f"携程时刻表 · {len(pending)} 条航线超时，继续使用已取得的候选和本地索引")
+    for job in pending:
+        job.cancel()
+    pools = deque()
+    for job, route in jobs.items():
+        if job not in done:
+            continue
+        try:
+            rows = job.result()
+        except (OSError, ValueError):
+            rows = []
+        if runner:
+            runner.log(f"携程时刻表 · {route[0]} → {route[1]}，读取 {len(rows)} 个计划班次")
+        pools.append(iter([(row["no"], *route) for row in rows]))
+    seen = {first} if first else set()
+    while pools:
+        pool = pools.popleft()
+        item = next(pool, None)
+        if item is None:
+            continue
+        pools.append(pool)
+        for candidate in (item, next(candidates, None)):
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                yield candidate
+    yield from (item for item in candidates if item not in seen)
+
+
 def _candidate_flights(number, origin, destination, phase, lead, runner, *, delay_day=None):
     seen = set()
     if number and (delay_day or not (origin or destination)):
@@ -189,8 +230,16 @@ def _candidate_flights(number, origin, destination, phase, lead, runner, *, dela
                 pools.append(pool)
                 yield item
 
+    groups = flight_routes.route_groups(origin, destination)
+    if phase == "checkin" and not origin:
+        # 先取上海首班，然后穿插各城市，避免上海耗尽整个查询时限。
+        groups = iter(groups)
+        _, local = next(groups, ("", []))
+        others = chain.from_iterable(routes for _, routes in groups)
+        routes = list(round_robin(deque([iter(local), others])))
+        groups = [("上海及全国其他城市出发", routes)]
     previous_scope = None
-    for scope, routes in flight_routes.route_groups(origin, destination):
+    for scope, routes in groups:
         if runner and scope and scope != previous_scope:
             runner.step(f"查询{scope}的候选航班")
         previous_scope = scope
@@ -278,23 +327,27 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
         raise UiError("手动填写必须提供航班号")
     errors = _FlightRejections(runner)
     closed_trips = {row.get("id") for row in (records or ()) if row.get("closed")}
+    if production and phase == "transfer" and number and f"{number}_{day.isoformat()}" in closed_trips:
+        raise UiError(f"{number} 的抵达行程已被手机关闭，重复写短信无法重建。请更换航班或留空自动选班。")
     dep_key = flight_routes.normalize_city(dep_city)
     arr_key = flight_routes.normalize_city(arr_city)
     production_delay = production and phase == "delay"
     candidates = (iter([(number, "", "")]) if source == "manual"
                   else _candidate_flights(number, dep_key, arr_key, phase, lead_hours, runner,
                                           delay_day=day if phase == "delay" else None))
+    if production and phase == "checkin" and not (number or dep_key or arr_key):
+        candidates = _with_public_schedules(candidates, runner)
     details = (_query_details(candidates, day, runner, production=production, phase=phase) if source == "query"
                else ((*candidate, None) for candidate in candidates))
     looked_up = {}
+    unavailable = set()
+    origins = set()
     lookup = (lambda path, query: post(path, query, production=True)) if production else post
     for candidate, start_city, end_city, future in details:
         if runner:
             runner.check()
         if production and phase == "transfer" and f"{candidate}_{day.isoformat()}" in closed_trips:
             reason = f"{candidate} 的抵达行程已被手机关闭，重复写短信无法重建"
-            if candidate == number:
-                raise UiError(reason + "。请更换航班或留空自动选班。")
             errors.append(reason)
             continue
         query = {"flightNo": candidate, "flightDate": day.isoformat()}
@@ -308,10 +361,17 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
             errors.append(f"{candidate}：{exc}")
             continue
         source_data = original.get("data") or {}
-        if not production and source_data.get("status") == "FAILED" \
-                and "数据源暂不可用" in str(source_data.get("message") or ""):
-            raise UiError(f"测试云 {day} 的航班数据源暂不可用，无法准备航班"
-                          f"（首班 {candidate}：{source_data.get('message')}）。")
+        if source == "query" and source_data.get("status") == "FAILED":
+            message = str(source_data.get("message") or "未返回原因")
+            errors.append(f"{candidate} 航班查询失败：{message}")
+            if "数据源暂不可用" in message:
+                unavailable.add(candidate)
+                if start_city:
+                    origins.add(start_city)
+                # 首班及后续四批均报告上游故障时，避免持续请求。
+                if len(unavailable) >= 1 + 4 * _DELAY_QUERY_WORKERS and len(unavailable) == len(looked_up):
+                    break
+            continue
         rows = (original.get("data") or {}).get("flights") or []
         matching = [row for row in rows if row.get("FlightNo", "").upper() == candidate
                     and str(row.get("FlightDeptimePlanDate", "")).startswith(day.isoformat())
@@ -444,6 +504,11 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
                     arrive=arrive, effective_depart=effective_depart, source=source, requested=number, skipped=errors,
                     dep_city=start_city or dep_key, arr_city=end_city or arr_key,
                     business_simulation=True, server_restored=True)
+    if unavailable:
+        cloud = "正式云" if production else "测试云"
+        scope = f"涉及 {len(origins)} 个出发城市，" if origins else ""
+        raise UiError(f"{cloud} {day} 航班数据源暂不可用，{scope}{len(unavailable)} 个航班号无法核实。"
+                      "时刻表只能提供计划班次，手机仍需云端核验才能出卡，请稍后重试。")
     tail = "可更换路线或指定真实航班号。" if production else "可更换路线或手动填写测试行程。"
     if production_delay:
         tail = ("未找到符合提醒窗口的已公布延误航班。正式环境没有可模拟的延误；"

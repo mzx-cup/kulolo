@@ -25,7 +25,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 236px;
+  max-width: 100%;
   padding: 5px 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -33,6 +33,61 @@
   backdrop-filter: var(--glass);
   -webkit-backdrop-filter: var(--glass);
   box-shadow: var(--glass-float), var(--shadow-card);
+}
+
+.dock-tabs {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  width: 206px;
+  min-width: 0;
+}
+.dock-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: var(--line-strong);
+}
+.dock-console {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: none;
+  padding: 0 12px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: 550 12.5px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dock-console:hover, .dock-console[aria-expanded="true"] { background: var(--panel-2); }
+.dock-state {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  max-width: 74px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-state.doing { color: var(--amber); }
+.dock-state.ok { color: var(--jade); }
+.dock-state.fail { color: var(--rust); }
+.dock-console svg { width: 15px; height: 15px; color: var(--ink-2); }
+.dock-console[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .dock-console svg { transition: transform .25s var(--ease-out); }
+}
+@media (max-width: 440px) {
+  .dock-console { gap: 5px; padding: 0 7px; }
+  .dock-tabs .dock-btn { padding-inline: 3px; gap: 3px; white-space: nowrap; }
+  .dock-state { max-width: 45px; }
+}
+@media (max-width: 360px) {
+  .dock-tabs .dock-btn svg { display: none; }
 }
 
 .dock-btn {
@@ -82,10 +137,8 @@
 /* 滑动指示块：跟着当前页左右滑，切换动画的"锚点" */
 .dock-ink {
   position: absolute;
-  top: 5px;
-  bottom: 5px;
-  left: 6px;
-  width: calc((100% - 16px) / 2); /* 两侧 padding 6+6 + 中缝 4 = 16 */
+  inset: 0 auto 0 0;
+  width: calc((100% - 4px) / 2);
   border: 1px solid color-mix(in srgb, var(--amber) 30%, transparent);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--amber) 12%, transparent);

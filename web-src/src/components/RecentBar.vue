@@ -52,12 +52,20 @@ export default defineComponent({
       const right = max > 2 && el.scrollLeft < max - 2;
       if (left !== edges.value.left || right !== edges.value.right) edges.value = { left, right };
     }
+    function page(direction: number): void {
+      const el = track.value;
+      if (!el) return;
+      el.scrollBy({
+        left: direction * el.clientWidth * .85,
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+    }
     let ro: ResizeObserver | null = null;
     onMounted(() => {
       void nextTick(updateEdges);
-      if (typeof ResizeObserver !== "undefined" && track.value) {
+      if (typeof ResizeObserver !== "undefined") {
         ro = new ResizeObserver(updateEdges);
-        ro.observe(track.value);
+        if (track.value) ro.observe(track.value);
       }
       window.addEventListener("resize", updateEdges, { passive: true });
     });
@@ -66,10 +74,14 @@ export default defineComponent({
       ro = null;
       window.removeEventListener("resize", updateEdges);
     });
+    watch(track, (el, prev) => {
+      if (prev) ro?.unobserve(prev);
+      if (el) ro?.observe(el);
+    });
     watch(items, () => void nextTick(updateEdges));
     watch(busy, () => void nextTick(updateEdges));
 
-    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, track, edges, updateEdges };
+    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, track, edges, updateEdges, page };
   },
 });
 </script>
@@ -79,7 +91,16 @@ export default defineComponent({
     <div class="recentbar-head">
       <div class="panel-title">
         <h3>最近使用</h3>
-        <span class="head-note">recent</span>
+        <span class="recent-total">{{ items.length }}</span>
+      </div>
+      <div v-if="edges.left || edges.right" class="recent-nav">
+        <button v-for="dir in [-1, 1]" :key="dir" type="button"
+          :disabled="dir < 0 ? !edges.left : !edges.right"
+          :aria-label="dir < 0 ? '上一组最近使用' : '下一组最近使用'" @click="page(dir)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path :d="dir < 0 ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5'" />
+          </svg>
+        </button>
       </div>
     </div>
 

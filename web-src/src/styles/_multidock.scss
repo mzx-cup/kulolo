@@ -261,35 +261,6 @@
   border-color: color-mix(in srgb, var(--rust) 40%, transparent);
 }
 
-/* 「一起跑」名单开关：常驻在每一行上（不只在跑的时候）。
-   虚线空心 = 不在名单，实心琥珀 = 在名单。 */
-.mdock-btn.roster { border-style: dashed; }
-.mdock-btn.roster:hover { color: var(--amber); border-color: var(--amber-line); }
-.mdock-btn.roster.on {
-  background: var(--amber);
-  border-color: var(--amber);
-  border-style: solid;
-  color: var(--on-accent);
-}
-.mdock-btn.roster.on:hover {
-  color: var(--on-accent);
-  border-color: var(--amber);
-  filter: brightness(1.08);
-}
-
-/* 头部「全选 / 清空」：标题是 flex:1，这里自然排在计数旁边 */
-.mdock-all {
-  padding: 2px 7px;
-  border: 1px dashed var(--line);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-3);
-  font: 9.5px/1.4 var(--mono);
-  cursor: pointer;
-  transition: color .18s var(--ease-out), border-color .18s var(--ease-out);
-}
-.mdock-all:hover { color: var(--amber); border-color: var(--amber-line); }
-
 /* ── 三种状态色：跑着 / 成了 / 挂了 ───────────────────────────── */
 .mdock-row.doing .mdock-ring .fill { stroke: var(--amber); }
 .mdock-row.doing .mdock-ring { animation: mdockBreathe 2.4s var(--ease-in-out) infinite; }

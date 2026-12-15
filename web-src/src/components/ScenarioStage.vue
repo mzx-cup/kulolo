@@ -8,7 +8,7 @@ import { pad2 } from "@/lib/format";
 import { previewUrl } from "@/actions/cards";
 import { isInlineParam, setParam, specValue as specVal } from "@/actions/params";
 import { oobeBlockReason, oobeBlockLabel } from "@/actions/oobe";
-import { capsOf } from "@/actions/multi";
+import { capsOf, labelOf, primarySerial } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
 import { toast } from "@/actions/toast";
 import SelectMenu from "@/components/SelectMenu.vue";
@@ -849,6 +849,10 @@ export default defineComponent({
 
     /** 设备前置条件门禁：节日卡要 OOBE=中国、停电卡要 root。
      *  判断逻辑集中在 actions/oobe.ts，这里只取当前居中场景的原因/短文案。 */
+    const runTarget = computed(() => {
+      const serial = primarySerial();
+      return state.devices.length > 1 && serial ? labelOf(serial) : undefined;
+    });
     const viewCaps = computed(() => capsOf(state.selectedSerial));
     const oobeBlock = computed(() => oobeBlockReason(center.value, viewCaps.value));
     const oobeBlockTxt = computed(() => oobeBlockLabel(center.value, viewCaps.value));
@@ -909,7 +913,7 @@ export default defineComponent({
       paramCount,
       favorited,
       runningThis,
-      runLabel,
+      runLabel, runTarget,
       dragging,
       settling,
       stageEl,
@@ -1111,14 +1115,17 @@ export default defineComponent({
               :class="{ busy: state.runBusy }"
               type="button"
               :disabled="!isCenterSlot(it) || state.runDisabled || Boolean(it.card.wip_note) || Boolean(it.card.unsupported_note) || Boolean(isCenterSlot(it) && oobeBlock)"
-              :title="it.card.wip_note || (isCenterSlot(it) ? oobeBlockTxt || undefined : undefined)"
+              :title="it.card.wip_note || (isCenterSlot(it) ? oobeBlockTxt || (runTarget ? '仅在 ' + runTarget + ' 运行' : undefined) : undefined)"
               :tabindex="isCenterSlot(it) ? undefined : -1"
               @click="isCenterSlot(it) && onRun()"
             >
               <svg class="play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M8.5 5.8c0-.8.9-1.3 1.6-.9l8.2 5.9c.6.4.6 1.3 0 1.7l-8.2 5.9c-.7.4-1.6-.1-1.6-.9z" />
               </svg>
-              <span class="lbl">{{ it.card.wip_note ? "未完成" : (it.card.unsupported_note ? "此机型不支持" : (isCenterSlot(it) && oobeBlock ? oobeBlockTxt : (runningThis ? "运行中" : state.runLabel))) }}</span>
+              <span v-if="isCenterSlot(it) && runTarget && !it.card.wip_note && !it.card.unsupported_note && !oobeBlock" class="lbl stage-target">
+                {{ runLabel }}<small>{{ runTarget }}</small>
+              </span>
+              <span v-else class="lbl">{{ it.card.wip_note ? "未完成" : (it.card.unsupported_note ? "此机型不支持" : (isCenterSlot(it) && oobeBlock ? oobeBlockTxt : (runningThis ? "运行中" : state.runLabel))) }}</span>
               <span class="spin" aria-hidden="true" />
             </button>
 

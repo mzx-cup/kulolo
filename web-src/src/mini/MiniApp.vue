@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api } from "@/lib/api";
 import { STORAGE_KEYS, readJSON, readText, writeJSON } from "@/lib/storage";
 import { recallScenario, rememberScenario } from "@/lib/viewMemory";
@@ -21,7 +21,7 @@ interface MiniLog {
 }
 type Tone = "idle" | "doing" | "paused" | "ok" | "fail";
 interface HostWindow {
-  chrome?: { webview?: { postMessage: (msg: string) => void } };
+  chrome?: { webview?: EventTarget & { postMessage: (msg: string) => void } };
 }
 
 const scenarios = ref<Scenario[]>([]);
@@ -43,11 +43,19 @@ const countdown = ref("");
 const apiError = ref("");
 const loadError = ref("");
 const nowTick = ref(Date.now());
-/* 折叠过渡：宿主任意缩放窗口时，页面按 窗口宽在 [76, 360] 的区间里算出一个 0~1 的折叠度，
-   一次性驱动 --fold，同一份 CSS 变量同时控制展开层淡出/缩小和圆球淡入/放大，
-   两层的过渡就能跟着宿主那一帧的尺寸严丝合缝地对上（而不是两个各自play的动画）。 */
-const foldT = ref(0);
-const rootStyle = computed(() => ({ "--fold": foldT.value.toFixed(3) }));
+const host = (window as unknown as HostWindow).chrome?.webview;
+const ready = ref(!host);
+async function onHostState(event: Event): Promise<void> {
+  const state = (event as MessageEvent).data;
+  if (state !== "ball" && state !== "panel") return;
+  folded.value = state === "ball";
+  ready.value = true;
+  if (!folded.value) return;
+  await nextTick();
+  const shell = document.querySelector(".mini-root");
+  await Promise.allSettled(shell?.getAnimations().map(a => a.finished) ?? []);
+  if (folded.value && !shell?.getAnimations().length) send("phone-remote:mini-settled");
+}
 let ballDownX = 0;
 let ballDownY = 0;
 let ballMoved = false;
@@ -68,7 +76,8 @@ let alive = true;
 /* ── 宿主通信 ─────────────────────────────────────────────────── */
 function send(msg: string): void {
   try {
-    (window as unknown as HostWindow).chrome?.webview?.postMessage(msg);
+    if (!host && msg === "phone-remote:mini-fold") folded.value = !folded.value;
+    host?.postMessage(msg);
   } catch {
     /* 浏览器里直接开 mini.html 调试时没有宿主，忽略即可 */
   }
@@ -100,14 +109,6 @@ function onBallClick(e: Event): void {
   }
   send("phone-remote:mini-fold");
 }
-function measure(): void {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  folded.value = w <= 120 || h <= 120;
-  const t = folded.value ? 1 : Math.max(0, Math.min(1, (360 - w) / (360 - 76)));
-  foldT.value = t;
-}
-
 /* ── 小工具 ───────────────────────────────────────────────────── */
 function showTip(text: string, bad = false): void {
   tip.value = { text, bad };
@@ -364,6 +365,10 @@ const blocked = computed(() => {
   if (!sel.value) return "请先选一张卡片";
   return blockOf(sel.value.id);
 });
+const statusHint = computed(() => {
+  if (!busy.value && blocked.value) return blocked.value;
+  return stepTitle.value || (busy.value ? "等待步骤…" : "点「运行」开始");
+});
 const tailLogs = computed(() => logs.value.slice(-3));
 const runningRows = computed(() =>
   devices.value
@@ -474,8 +479,8 @@ onMounted(() => {
   if (t && /^(dark|light|rose|mint|violet|midnight)$/.test(t)) document.documentElement.dataset.theme = t;
   recentIds.value = readJSON<string[]>(STORAGE_KEYS.recent, []);
   favIds.value = readJSON<string[]>(STORAGE_KEYS.favorites, []);
-  measure();
-  window.addEventListener("resize", measure);
+  host?.addEventListener("message", onHostState);
+  send("phone-remote:mini-ready");
   void (async () => {
     await loadScenarios();
     await loop();
@@ -487,12 +492,12 @@ onBeforeUnmount(() => {
   window.clearTimeout(tipTimer);
   window.clearTimeout(armTimer);
   window.clearInterval(tickTimer);
-  window.removeEventListener("resize", measure);
+  host?.removeEventListener("message", onHostState);
 });
 </script>
 
 <template>
-  <div class="mini-root" :class="{ 'is-folded': folded }" :style="rootStyle">
+  <div v-show="ready" class="mini-root" :class="{ 'is-folded': folded }">
     <div class="mini-ball-layer" :inert="!folded">
     <button
       class="mini-ball"
@@ -518,7 +523,10 @@ onBeforeUnmount(() => {
         <svg v-else-if="tone === 'paused'" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12" /></svg>
         <svg v-else-if="tone === 'ok'" viewBox="0 0 24 24"><path d="m5.6 12.6 4.2 4.2 8.6-9.4" /></svg>
         <svg v-else-if="tone === 'fail'" viewBox="0 0 24 24"><path d="M12 6.2v8" /><path d="M12 18.2h.01" /></svg>
-        <i v-else class="mini-ball-dot" />
+        <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="6" y="2" width="12" height="20" rx="3" />
+          <path d="M11 18h2" />
+        </svg>
       </span>
     </button>
     </div>
@@ -547,47 +555,45 @@ onBeforeUnmount(() => {
           <img v-if="artSrc(sel?.id)" :src="artSrc(sel?.id)" alt="" draggable="false" />
           <svg v-else viewBox="0 0 24 24" v-html="iconBody(sel || {})" />
         </span>
-        <div class="mini-status-top">
-          <b class="mini-card">{{ sel?.title ?? "未选卡片" }}</b>
-          <span :key="tone" class="mini-state" :class="tone">{{ stateText }}</span>
+        <div class="mini-summary">
+          <div class="mini-status-top">
+            <b class="mini-card" :title="sel?.title">{{ sel?.title ?? "未选卡片" }}</b>
+            <span :key="tone" class="mini-state" :class="tone">{{ stateText }}</span>
+          </div>
+          <div class="mini-status-sub">
+            <span class="mini-step" :title="statusHint">{{ statusHint }}</span>
+            <span class="mini-time">{{ countdown || elapsedText }}</span>
+          </div>
         </div>
       </div>
-      <div class="mini-bar" :class="tone"><i :style="{ width: Math.round(progress * 100) + '%' }" /></div>
-      <div class="mini-status-sub">
-        <span class="mini-step">{{
-          stepTitle || (run?.running ? "等待步骤…" : blocked || "点「运行」开始")
-        }}</span>
-        <span class="mini-time">{{ countdown || elapsedText }}</span>
+      <div v-if="busy || progress > 0" class="mini-bar" :class="tone"><i :style="{ width: Math.round(progress * 100) + '%' }" /></div>
+      <div class="mini-actions">
+        <button
+          class="mini-btn primary"
+          type="button"
+          :disabled="!serial || busy || Boolean(blocked)"
+          @click="runNow"
+        >
+          <svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8L19 12z" /></svg>
+          <span>{{ starting ? "启动中…" : busy ? "运行中" : "运行" }}</span>
+        </button>
+        <button class="mini-btn" type="button" :disabled="!run?.running" @click="pauseOrResume">
+          <svg v-if="run?.paused" class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8L19 12z" /></svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
+          <span>{{ run?.paused ? "继续" : "暂停" }}</span>
+        </button>
+        <button
+          class="mini-btn"
+          :class="{ danger: stopArmed }"
+          type="button"
+          :disabled="!run?.running"
+          @click="onStop"
+        >
+          <svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" /></svg>
+          <span>{{ stopArmed ? "确认取消" : "取消" }}</span>
+        </button>
       </div>
     </section>
-
-    <section class="mini-actions">
-      <button
-        class="mini-btn primary"
-        type="button"
-        :disabled="!serial || busy || Boolean(blocked)"
-        @click="runNow"
-      >
-        <svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8L19 12z" /></svg>
-        <span>{{ starting ? "启动中…" : busy ? "运行中" : "运行" }}</span>
-      </button>
-      <button class="mini-btn" type="button" :disabled="!run?.running" @click="pauseOrResume">
-        <svg v-if="run?.paused" class="solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.6v12.8L19 12z" /></svg>
-        <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12" /></svg>
-        <span>{{ run?.paused ? "继续" : "暂停" }}</span>
-      </button>
-      <button
-        class="mini-btn"
-        :class="{ danger: stopArmed }"
-        type="button"
-        :disabled="!run?.running"
-        @click="onStop"
-      >
-        <svg class="solid" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" /></svg>
-        <span>{{ stopArmed ? "确认取消" : "取消" }}</span>
-      </button>
-    </section>
-    <p v-if="blocked && !busy" class="mini-hint">{{ blocked }}</p>
     <p v-if="tip" class="mini-tip" :class="{ bad: tip.bad }">{{ tip.text }}</p>
 
     <section v-if="runningRows.length > 1" class="mini-devs">
@@ -650,7 +656,7 @@ onBeforeUnmount(() => {
         </template>
 
         <div v-for="g in grouped" :key="g.name" class="mini-group">
-          <h4>{{ g.name }}</h4>
+          <h4>{{ g.name }}<span>{{ g.list.length }}</span></h4>
           <button
             v-for="s in g.list"
             :key="s.id"
@@ -674,11 +680,11 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <footer class="mini-log">
+    <footer class="mini-log" :class="{ empty: !tailLogs.length }">
       <p v-for="l in tailLogs" :key="l.id" class="mini-line" :class="l.kind">
         <span class="ts">{{ l.ts }}</span>{{ l.text }}
       </p>
-      <p v-if="!tailLogs.length" class="mini-line">暂无日志</p>
+      <p v-if="!tailLogs.length" class="mini-line">暂无运行日志</p>
     </footer>
     </div>
   </div>

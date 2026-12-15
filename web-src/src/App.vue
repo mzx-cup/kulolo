@@ -1,5 +1,5 @@
 <script lang="ts">
-import { defineComponent, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { defineComponent, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import TheTopbar from "@/components/TheTopbar.vue";
 import GlassOptics from "@/components/GlassOptics.vue";
 import TriggerPage from "@/components/TriggerPage.vue";
@@ -22,11 +22,11 @@ import { state } from "@/stores/core";
 import { initTheme, loadScenarios } from "@/actions/boot";
 import { applyTheme } from "@/actions/theme";
 import { refreshStatus, statusSchedule } from "@/actions/device";
-import { poll, runScenario } from "@/actions/run";
+import { poll, runScenario, syncView } from "@/actions/run";
 import { shotSchedule, shotStateRefresh, setVisible, fetchShot, closeLightbox } from "@/actions/shot";
 import { cycleScenario } from "@/actions/catalog";
 import { oobeBlockReason } from "@/actions/oobe";
-import { capsOf, multiTargets } from "@/actions/multi";
+import { capsOf, primarySerial } from "@/actions/multi";
 import { toast } from "@/actions/toast";
 import { openTour, tourSeen } from "@/actions/tour";
 import { autoCheckUpdate, updateInfo } from "@/actions/update";
@@ -54,6 +54,7 @@ export default defineComponent({
     OnboardingTour,
   },
   setup() {
+    watch(primarySerial, syncView);
     /** 轮播组件实例引用，用来把 ← / → 键盘事件转发进去 */
     const stageRef = ref<{ onKey: (dir: number) => void } | null>(null);
 
@@ -99,18 +100,10 @@ export default defineComponent({
           return;
         }
         // OOBE 国家门禁：节日卡片要求设备国家=中国，不对时快捷键也不放行。
-        // 多机时逐台判：一台能跑一台不能跑，就让能跑的那几台开跑，
-        // 不能跑的报出来，别因为其中一台把整批都拦死。
-        const caps = capsOf(state.selectedSerial);
-        const blocked = oobeBlockReason(state.selected, caps);
+        const blocked = oobeBlockReason(state.selected, capsOf(state.selectedSerial));
         if (blocked) {
-          const others = multiTargets().filter((s) => s !== state.selectedSerial);
-          const okOthers = others.filter((s) => !oobeBlockReason(state.selected, capsOf(s)));
-          if (!okOthers.length) {
-            toast(blocked, true);
-            return;
-          }
-          toast(`${blocked}（改由另外 ${okOthers.length} 台运行）`, true);
+          toast(blocked, true);
+          return;
         }
         void runScenario();
         return;

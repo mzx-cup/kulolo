@@ -119,44 +119,36 @@ export function labelOf(serial: string): string {
   return deviceDisplayName(d.label, d.model, d.serial, state.devices);
 }
 
-/** 是不是「要一起跑」的那批之一。 */
+/** 普通触发只跟顶栏设备。多机未确定视图时禁止猜测目标。 */
+export function primarySerial(): string | null {
+  return state.selectedSerial || (state.devices.length === 1 ? state.devices[0].serial : null);
+}
+
+export function multiTargets(): string[] {
+  if (state.manualTargets || state.multiSelected.length) return [...state.multiSelected];
+  const current = primarySerial();
+  return current ? [current] : [];
+}
+
 export function isMultiSelected(serial: string): boolean {
-  return state.multiSelected.includes(serial);
+  return multiTargets().includes(serial);
 }
 
 export function toggleMultiSelect(serial: string): void {
+  state.manualTargets = true;
   const i = state.multiSelected.indexOf(serial);
   if (i >= 0) state.multiSelected.splice(i, 1);
   else state.multiSelected.push(serial);
 }
 
-/** 全选 / 全不选（只作用于当前在线设备）。 */
 export function selectAllDevices(): void {
-  state.multiSelected = state.devices.map((d) => d.serial);
+  state.manualTargets = true;
+  state.multiSelected = state.devices.map(d => d.serial);
 }
 
-export function clearMultiSelect(): void {
+export function followCurrent(): void {
+  state.manualTargets = false;
   state.multiSelected = [];
-}
-
-/** 真正要派活的设备集合。
- *
- *  一台都没勾时退回「当前正在看的那台」，这样单机用法与以前完全一致；
- *  勾了但设备掉线，就用剩下的那些，一个都不剩也退回当前设备，
- *  免得出按钮点了没反应。 */
-export function multiTargets(): string[] {
-  const online = new Set(state.devices.map((d) => d.serial));
-  const picked = state.multiSelected.filter((s) => online.has(s));
-  if (picked.length) return picked;
-  const cur = state.selectedSerial;
-  /* 单机、还没显式挑过机器时 selectedSerial 是 null —— 但状态栏明明认出了机型。
-     以前这里直接回 []，「一键运行」就报「没有在线设备」。后端 /api/status 的
-     「正在看的那台」本来就是 good[0]，这里保持一致：退回第一台在线的机器。
-     注意：cur 只要设了就照发（哪怕它刚掉线），让后端给出「某台状态异常」这种
-     明确报错，而不是偷偷换成别的机器去跑。 */
-  if (cur) return [cur];
-  const first = state.devices[0]?.serial;
-  return first ? [first] : [];
 }
 
 /** 后端 /api/status 的 runs / caps / targets 落到 store。 */
@@ -164,11 +156,8 @@ export function syncMulti(s: StatusResponse): void {
   if (s.runs) state.multiRuns = s.runs;
   if (s.caps) state.multiCaps = s.caps;
   if (s.targets) state.multiTargets = s.targets;
-  // 掉线的设备不该继续占着「一起跑」的名单
-  const online = new Set((s.devices || []).filter((d) => d.state === "device").map((d) => d.serial));
-  state.multiSelected = state.multiSelected.filter((x) => online.has(x));
-  /* 记账：只有 /api/status 带 adb 在线列表，掉线多久只能靠它算。
-     注意这里必须在上面过滤之后调，markOnline 内部要读 multiSelected 清垃圾键。 */
+  // 离线保留组合名单，交给用户移除，不能把任务改派给当前设备。
+  const online = new Set((s.devices || []).filter(d => d.state === "device").map(d => d.serial));
   markOnline(online);
 }
 
@@ -201,8 +190,7 @@ export function anyRunning(): boolean {
 }
 
 /** 某台设备的进度 0~1。 */
-export function multiProgressOf(serial: string): number {
-  const run = state.multiRuns[serial];
+export function multiProgressOf(serial: string, run = state.multiRuns[serial]): number {
   if (!run) return 0;
   /* 跑完（含失败）一律满格：进度环表示「这一轮跑了多少」，跑完了就是 100%，
      出没出卡、成没成功由颜色和文字说 —— 失败也停在 0% 会像卡死。 */
@@ -343,9 +331,8 @@ export function multiRows(): MultiRow[] {
 export async function multiRun(
   scenarioId: string,
   body: Record<string, string | number>,
-  only?: string[],
+  targets: string[],
 ): Promise<{ started: string[]; failed: { serial: string; error: string }[] }> {
-  const targets = only && only.length ? only : multiTargets();
   const started: string[] = [];
   const failed: { serial: string; error: string }[] = [];
   await Promise.all(
@@ -402,6 +389,7 @@ export async function viewDevice(serial: string): Promise<void> {
   void fetchShot("切换到 " + labelOf(serial));
   try {
     const r = await api.pickDevice(serial);
+    if (state.selectedSerial !== serial) return;
     if (r.error) {
       state.viewWanted = null;
       state.selectedSerial = prev;
@@ -413,6 +401,7 @@ export async function viewDevice(serial: string): Promise<void> {
        后端 selected === 想看的那台，才确认落地并清掉（见 device.ts）。
        这里一清，高光就会被那次旧轮询弹回去，左上角和右下角看着就"对不上"。 */
   } catch (err) {
+    if (state.selectedSerial !== serial) return;
     state.viewWanted = null;
     state.selectedSerial = prev;
     toast(`切换主视图失败：${err instanceof Error ? err.message : String(err)}`, true);

@@ -3,7 +3,8 @@ import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from "vue"
 import { state } from "@/stores/core";
 import { recheckDevice, launchScrcpy, deviceLabel } from "@/actions/device";
 import { toggleTheme, THEMES } from "@/actions/theme";
-import { isMultiSelected } from "@/actions/multi";
+import { batch } from "@/actions/sequence";
+import { isMultiSelected, viewDevice } from "@/actions/multi";
 import { openTour } from "@/actions/tour";
 import { openUpdate, updateInfo } from "@/actions/update";
 
@@ -42,20 +43,13 @@ export default defineComponent({
       document.removeEventListener("keydown", onEsc);
     });
 
-    /** 设备胶囊是纯显示的：高亮 = 正在查看的机型，点它【不切换】。
-     *  切换机型统一走右下角「多机运行」浮层里点行（focus() → viewDevice），
-     *  「一起跑」名单的开关也在那里的每一行上 —— 这样「看哪台」和
-     *  「哪几台一起跑」两件事各有一个入口，不会再出现左上角亮着 A、
-     *  右下角亮着 B 的错位观感。 */
+    function inCombo(serial: string) {
+      return batch.active ? batch.devices.includes(serial) : isMultiSelected(serial);
+    }
     function chipTitle(d: { serial: string }): string {
-      const view =
-        d.serial === state.selectedSerial
-          ? "● 正在查看这台（高亮）"
-          : "点右下角「多机运行」里的行可切到这台";
-      const roster = isMultiSelected(d.serial)
-        ? "● 点了「一键运行」会一起跑（名单开关在浮层行上）"
-        : "○ 不在「一起跑」名单里";
-      return `${d.serial}\n${view}\n${roster}`;
+      const view = d.serial === state.selectedSerial ? "正在查看" : "点击查看这台设备";
+      const roster = inCombo(d.serial) ? "已选为组合设备" : "未选为组合设备";
+      return [d.serial, view, roster + " · 在组合任务中选择执行设备"].join("\n");
     }
 
     /** 悬浮小窗：宿主懒创建第二个置顶小窗，再点一次隐藏。
@@ -78,8 +72,8 @@ export default defineComponent({
       openTour,
       openUpdate,
       updateInfo,
-      chipTitle,
-      isMultiSelected,
+      chipTitle, viewDevice,
+      inCombo,
       deviceLabel,
       THEMES,
       themeLabel,
@@ -148,15 +142,15 @@ export default defineComponent({
       </button>
       <span id="devpick" class="devpick" :hidden="state.devices.length < 2">
         <span class="devpick-list">
-          <span
+          <button type="button" @click="viewDevice(d.serial)" :aria-pressed="d.serial === state.selectedSerial"
             v-for="d in state.devices"
             :key="d.serial"
             class="chip"
             :class="{ sel: d.serial === state.selectedSerial }"
             :title="chipTitle(d)"
           >
-            <span class="chip-dot" :class="{ on: isMultiSelected(d.serial) }" aria-hidden="true" />{{ deviceLabel(d) }}
-          </span>
+            <span class="chip-dot" :class="{ on: inCombo(d.serial) }" aria-hidden="true" />{{ deviceLabel(d) }}
+          </button>
         </span>
       </span>
     </div>

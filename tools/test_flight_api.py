@@ -57,7 +57,7 @@ class FlightApiTest(unittest.TestCase):
             {"FlightNo": "MU5137", "FlightDeptimePlanDate": "2026-11-26 09:25:00",
              "FlightArrtimePlanDate": "2026-11-26 11:50:00", "FlightState": "到达",
              "BaggageID": "34"}]}}
-        def post(path, body):
+        def post(path, body, *, production=False):
             return cancelled if body.get("flightNo") == "FM9101" else flying
         shanghai = [("上海", "重庆")]
         rows = [{"no": "FM9101", "dep_t": "18:15"}, {"no": "MU5137", "dep_t": "09:25"}]
@@ -69,41 +69,52 @@ class FlightApiTest(unittest.TestCase):
         self.assertTrue(any("已取消" in item for item in plan["skipped"]))
         self.assertTrue(len(poster.call_args_list) >= 2)
 
-    def test_blank_route_uses_online_candidates_then_expands_past_shanghai(self):
+    def test_blank_route_tries_guangzhou_before_exhausting_shanghai(self):
         def search(start, end):
             number = {"上海": "FM9101", "广州": "CZ3101"}[start]
             return [{"no": number, "dep_t": "18:15"}]
 
-        def post(_path, query):
+        def post(_path, query, *, production=False):
             response = original()
             row = response["data"]["flights"][0]
             row["FlightNo"] = query["flightNo"]
             if row["FlightNo"] == "FM9101":
-                row["FlightState"] = "取消"
+                return {"code": 0, "data": {"status": "FAILED", "message": "航班数据源暂不可用"}}
             else:
                 row.update(FlightDepAirport="广州白云", FlightArrAirport="重庆江北")
             return response
 
-        groups = [("上海出发", [("上海", "杭州")]), ("全国其他城市出发", [("广州", "重庆")])]
-        self.live_search.side_effect = search
+        groups = [("上海出发", [("上海", "杭州"), ("上海", "北京")]), ("全国其他城市出发", [("广州", "重庆")])]
+        local = Mock(side_effect=search)
         with patch.object(api.flight_routes, "route_groups", return_value=groups), \
-                patch.object(api.flight_routes, "candidates", return_value=[]), \
+                patch.object(api.flight_routes, "candidates", local), \
                 patch.object(api, "post", side_effect=post):
             plan = api.prepare(**dict(self.args(), number=""))
         self.assertEqual(plan["dep_city"], "广州")
         self.assertEqual(plan["arr_city"], "重庆")
-        self.assertEqual([call.args for call in self.live_search.call_args_list], [("上海", "杭州"), ("广州", "重庆")])
+        self.assertEqual([call.args for call in local.call_args_list[:2]], [("上海", "杭州"), ("广州", "重庆")])
 
     def test_preferred_shanghai_route_yields_before_fetching_other_routes(self):
-        self.live_search.return_value = [{"no": "FM9101", "dep_t": "18:15"}]
+        local = Mock(return_value=[{"no": "FM9101", "dep_t": "18:15"}])
         shanghai = [("上海", "广州"), ("上海", "重庆")]
         national = [("成都", "深圳")]
         groups = [("上海出发", shanghai), ("全国其他城市出发", national)]
         with patch.object(api.flight_routes, "route_groups", return_value=groups), \
-                patch.object(api.flight_routes, "candidates", return_value=[]), \
+                patch.object(api.flight_routes, "candidates", local), \
                 patch.object(api, "post", return_value=original()):
             api.prepare(**dict(self.args(), number=""))
-        self.live_search.assert_called_once_with("上海", "广州")
+        local.assert_called_once_with("上海", "广州")
+
+    def test_schedule_candidates_mix_with_local_and_deduplicate(self):
+        self.live_search.side_effect = lambda start, end: (
+            [{"no": "MU5127"}] if start == "上海" else [])
+        local = [("FM9101", "上海", "北京"), ("CZ3165", "广州", "北京"), ("MU5127", "上海", "北京")]
+        self.assertEqual(list(api._with_public_schedules(iter(local), None)), [local[0], local[2], local[1]])
+
+    def test_production_outage_is_not_no_flights(self):
+        failure = {"code": 0, "data": {"status": "FAILED", "message": "航班数据源暂不可用"}}
+        with patch.object(api, "post", return_value=failure), self.assertRaisesRegex(UiError, "正式云.*数据源暂不可用"):
+            api.prepare(**self.args(), production=True)
 
     def test_public_schedule_parser_keeps_nonstop_flights(self):
         raw = """
@@ -149,7 +160,7 @@ class FlightApiTest(unittest.TestCase):
         flying = {"code": 0, "data": {"status": "SUCCESS", "flights": [
             {"FlightNo": "MU5137", "FlightDeptimePlanDate": "2026-11-26 09:25:00",
              "FlightArrtimePlanDate": "2026-11-26 11:50:00", "FlightState": "计划"}]}}
-        def post(path, body):
+        def post(path, body, *, production=False):
             return cancelled if body.get("flightNo") == "CA1532" else flying
         with patch.object(api.flight_routes, "candidates", return_value=rows), \
                 patch.object(api, "last_flight", return_value="CA1532"), \
@@ -162,7 +173,7 @@ class FlightApiTest(unittest.TestCase):
         empty = {"code": 0, "data": {"status": "SUCCESS", "dataUpdateSource": "QUERY",
                                      "flights": [{"FlightNo": "X", "FlightState": "提前取消",
                                                   "FlightDeptimePlanDate": "2026-11-26 00:00:00"}]}}
-        def post(path, body):
+        def post(path, body, *, production=False):
             item = copy.deepcopy(empty)
             item["data"]["flights"][0]["FlightNo"] = body.get("flightNo", "X")
             return item
@@ -225,7 +236,7 @@ class FlightApiTest(unittest.TestCase):
     def run_transaction(self, fail_body=False, fail_prepare=False, fail_restore=False):
         current = original()
         calls = []
-        def post(path, body):
+        def post(path, body, *, production=False):
             nonlocal current
             calls.append((path, copy.deepcopy(body)))
             if path == "/api/flight/detail":
@@ -274,7 +285,7 @@ class FlightApiTest(unittest.TestCase):
     def stateful(detail_map):
         """模拟服务端的 flight 业务存储：写进去的数据再读就是刚写的。"""
         current = {}
-        def post(path, body):
+        def post(path, body, *, production=False):
             number = body.get("flightNo")
             if path == "/api/flight/detail":
                 return copy.deepcopy(current.get(number) or detail_map.get(number)

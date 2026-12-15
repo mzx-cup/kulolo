@@ -56,9 +56,9 @@ export function isVisibleParam(key: string): boolean {
 }
 
 /** 场景切换时把参数重置成默认值 */
-export function resetParams(): void {
+export function defaultParams(params: ScenarioParam[]): Record<string, string> {
   const next: Record<string, string> = {};
-  for (const p of state.selected?.params ?? []) {
+  for (const p of params) {
     if (p.type === "time") {
       next[`${p.key}.h`] = String(p.h ?? 9);
       next[`${p.key}.m`] = String(p.m ?? 30);
@@ -70,7 +70,11 @@ export function resetParams(): void {
       next[p.key] = String(p.value ?? "");
     }
   }
-  state.params = next;
+  return next;
+}
+
+export function resetParams(): void {
+  state.params = defaultParams(state.selected?.params ?? []);
 }
 
 /** 单个字段变化 */
@@ -79,17 +83,16 @@ export function setParam(key: string, value: string): void {
 }
 
 /** 拼提交体。空值不提交（后端会用自己的默认值），number 型转成数字。 */
-export function collectParams(): Record<string, string | number> {
+export function collectParams(params: ScenarioParam[] = state.selected?.params ?? [], values = state.params): Record<string, string | number> {
   const body: Record<string, string | number> = {};
-  const params: ScenarioParam[] = state.selected?.params ?? [];
   for (const p of params) {
     if (p.type === "time") {
-      const h = state.params[`${p.key}.h`];
-      const m = state.params[`${p.key}.m`];
+      const h = values[`${p.key}.h`];
+      const m = values[`${p.key}.m`];
       if (h !== undefined) body.hour = Number(h);
       if (m !== undefined) body.minute = Number(m);
     } else {
-      const raw = (state.params[p.key] ?? "").trim();
+      const raw = (values[p.key] ?? "").trim();
       if (raw !== "") body[p.key] = p.type === "number" ? Number(raw) : raw;
     }
   }

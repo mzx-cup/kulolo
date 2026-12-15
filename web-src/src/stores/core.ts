@@ -162,7 +162,7 @@ export const state = reactive({
   scrcpyDisabled: true,
   devices: [] as DeviceEntry[],
   /** 「正在看哪台」—— 决定主界面（大截图 / 步骤 / 日志 / 置灰判据）描述谁。
-   *  和下面的 multiSelected 是两件事：这个只影响显示，那个决定跑不跑。 */
+   *  和下面的 multiSelected 是两件事：同时决定普通触发目标，组合任务另行选择。 */
   selectedSerial: null as string | null,
   /** 本地刚点选、还在等后端确认的视图设备。
    *  轮询回来的 /api/status 里 selected 可能还是旧值（那次请求早在点选前就发出去了），
@@ -170,7 +170,8 @@ export const state = reactive({
   viewWanted: null as string | null,
 
   /* ── 多机并发 ─────────────────────────────────────────────── */
-  /** 「要一起跑哪几台」—— 勾选集合。空 = 只跑当前查看的那台。 */
+  /** 组合任务的显式名单。手动清空后不应自动改派给主设备。 */
+  manualTargets: false,
   multiSelected: [] as string[],
   /** 每个串号一份运行快照（/api/status 的 runs） */
   multiRuns: {} as Record<string, RunSnapshot>,

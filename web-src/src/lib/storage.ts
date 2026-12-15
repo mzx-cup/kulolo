@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
      不需要靠猜。 */
   collapsed: "ui.collapsedGroups.v2",
   favorites: "ui.favorites",
+  taskSequence: "ui.taskSequence.v1",
   dockPage: "ui.dockPage",
   dismissObs: "ui.dismissObs",
   /** 本机运行历史，只保留轻量统计字段；卡片数据页据此生成真实图表 */

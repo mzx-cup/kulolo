@@ -174,7 +174,7 @@
   background: var(--bg-elev);
   color: var(--ink-3);
   font: 10px/1 var(--mono);
-  cursor: default;
+  cursor: pointer;
   white-space: nowrap;
   transition: border-color .18s var(--ease-out),
               color .18s var(--ease-out),
@@ -182,9 +182,7 @@
               transform .14s var(--ease-out);
 }
 .chip:hover { border-color: var(--amber-line); color: var(--ink); }
-/* sel = 当前正在查看的机型。这排胶囊是纯显示的：高亮只回答「现在看的是哪台」，
-   点击不切换 —— 切换统一走右下角「多机运行」浮层里的行，「一起跑」名单的
-   开关也在那里。这样顶栏和浮层的高亮永远指同一台，不会再错位。 */
+/* 高亮表示当前视图，圆点表示组合任务勾选的设备。 */
 .chip.sel {
   background: var(--amber);
   border-color: var(--amber);
@@ -192,8 +190,6 @@
   box-shadow: 0 0 0 2px var(--amber), 0 0 12px color-mix(in srgb, var(--amber) 42%, transparent);
 }
 
-/* 小圆点：「一起跑」名单的只读指示。实心=名单里，空心=不在
-   （名单的开关在右下角浮层的每一行上，这里只看不动）。 */
 .chip-dot {
   width: 6px;
   height: 6px;

@@ -625,6 +625,18 @@
   height: 52px;
   border-radius: 15px;
 }
+.stage-target {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  small {
+    font: 500 10.5px/1.1 var(--sans);
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 .stage-icbtn {
   position: relative;
   width: 46px;

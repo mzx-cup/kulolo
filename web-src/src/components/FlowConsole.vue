@@ -2,6 +2,8 @@
 import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import { autoConsole, consoleState, loadConsole, setConsoleMode, type ConsoleMode } from "@/lib/consoleState";
+import { batch, cancelPending, cancelSequence, viewingBatch } from "@/actions/sequence";
+import { useConsoleStatus } from "@/lib/consoleStatus";
 import StepsPanel from "./StepsPanel.vue";
 import LogPanel from "./LogPanel.vue";
 
@@ -28,58 +30,20 @@ export default defineComponent({
     loadConsole();
 
     const mode = computed<ConsoleMode>(() => consoleState.mode);
-    const busy = computed(() => state.starting || state.running);
-    const statusText = computed(() => {
-      if (state.starting) return "启动中";
-      if (state.running) return state.paused ? "已暂停" : "运行中";
-      if (state.runTone === "fail") return "失败";
-      if (state.runTone === "ok") return "已完成";
-      return "空闲";
-    });
-    const tone = computed(() => (busy.value ? "doing" : state.runTone));
+    const { busy, statusText, tone, progressPct, toggle } = useConsoleStatus();
 
     /* 运行开始/结束自动升降档。watch 只在翻转的那一刻触发一次。 */
     watch(busy, (on) => autoConsole(on), { immediate: true });
 
-    /* ── 抽屉打开时给「最近使用」让路 ─────────────────────────────
-     * 抽屉是 position:fixed 钉在视口底的，页面的 padding-bottom 只在滚到最底时
-     * 才起作用：一般滚动位置下，半开/全开后的抽屉顶边会直接压住「最近使用」那排卡。
-     * 档位一打开就在高度过渡结束后量一次：recent 的下沿若被抽屉顶边盖住，
-     * 就把页面往上滚刚好够的距离（多留 14px 呼吸），保证卡片整排可见。
-     * 用 rAF 轮询到过渡结束（高度到目标值）而不是写死定时器，慢机器也不会量早。 */
-    let revealRaf = 0;
-    let revealVerifyTimer = 0;
-    function cancelReveal(): void {
-      if (revealRaf) {
-        cancelAnimationFrame(revealRaf);
-        revealRaf = 0;
-      }
-      window.clearTimeout(revealVerifyTimer);
-    }
-    function scheduleReveal(): void {
-      cancelReveal();
+    // 等高度动画结束后只测量一次。切档或卸载时作废上一次回调。
+    let revealVersion = 0;
+    function cancelReveal(): void { revealVersion++; }
+    async function scheduleReveal(): Promise<void> {
+      const version = ++revealVersion;
       if (mode.value !== "half" && mode.value !== "full") return;
-      const started = performance.now();
-      let lastTop = Number.NaN;
-      let stable = 0;
-      const tick = (): void => {
-        revealRaf = 0;
-        if (mode.value !== "half" && mode.value !== "full") return;
-        const el = document.querySelector<HTMLElement>(".flow");
-        if (!el) return;
-        const top = el.getBoundingClientRect().top;
-        stable = Math.abs(top - lastTop) < 0.5 ? stable + 1 : 0;
-        lastTop = top;
-        // 连续 3 帧顶边不再动 = 高度过渡结束；最多等 1.4s 兜底（后台标签/慢机器帧率低）
-        if (stable >= 3 || performance.now() - started >= 1400) {
-          revealRecent();
-          // 平滑滚动结束后再核一次：过渡若晚于兜底时间才收尾，这里把差的距离补上
-          revealVerifyTimer = window.setTimeout(revealRecent, 620);
-          return;
-        }
-        revealRaf = requestAnimationFrame(tick);
-      };
-      revealRaf = requestAnimationFrame(tick);
+      const transitions = bodyEl.value?.getAnimations() ?? [];
+      await Promise.allSettled(transitions.map(animation => animation.finished));
+      if (version === revealVersion && dragH.value === null) revealRecent();
     }
     function revealRecent(): void {
       if (mode.value !== "half" && mode.value !== "full") return;
@@ -94,7 +58,7 @@ export default defineComponent({
       const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       const next = Math.min(max, Math.ceil(window.scrollY + overlap));
       if (next <= window.scrollY + 1) return;
-      window.scrollTo({ top: next, behavior: "smooth" });
+      window.scrollTo({ top: next, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     }
     watch(mode, () => {
       void nextTick(scheduleReveal);
@@ -104,15 +68,6 @@ export default defineComponent({
     /* ── 档位胶囊：滑动指示块跟着当前档位走 ───────────────────── */
     const thumbIndex = computed(() => Math.max(0, MODE_ORDER.indexOf(mode.value)));
     const expanded = computed(() => mode.value === "half" || mode.value === "full");
-    const progressPct = computed(() => {
-      const p = Number.isFinite(state.progress) ? state.progress : 0;
-      return Math.max(0, Math.min(100, Math.round(p * 100)));
-    });
-
-    function toggle(): void {
-      setConsoleMode(expanded.value ? "folded" : "half");
-    }
-
     /* ── 顶边把手：按住上下拖，松手吸附到最近的档位 ──────────── */
     const bodyEl = ref<HTMLElement | null>(null);
     const dragH = ref<number | null>(null);
@@ -125,6 +80,7 @@ export default defineComponent({
 
     function onGripDown(e: PointerEvent): void {
       if (mode.value === "inline" || e.button !== 0) return;
+      cancelReveal();
       dragging = true;
       dragStartY = e.clientY;
       dragStartH = bodyEl.value ? bodyEl.value.getBoundingClientRect().height : expanded.value ? halfPx() : 0;
@@ -168,6 +124,7 @@ export default defineComponent({
     return {
       state,
       mode,
+      batch, cancelPending, cancelSequence, viewingBatch,
       statusText,
       tone,
       busy,
@@ -192,7 +149,7 @@ export default defineComponent({
 
 <template>
   <Teleport to="body" :disabled="mode === 'inline'">
-    <section class="flow" :class="[`console-${mode}`, { 'is-drag': dragH !== null }]" aria-label="执行序列与运行日志">
+    <section v-show="state.dockPage === 'trigger'" id="execution-console" :inert="mode === 'folded'" class="flow" :class="[`console-${mode}`, { 'is-drag': dragH !== null }]" aria-label="执行序列与运行日志">
       <span
         v-if="mode !== 'inline'"
         class="console-grip"
@@ -235,6 +192,10 @@ export default defineComponent({
         </span>
         <i class="console-prog" :class="{ live: busy }" :style="{ width: busy ? progressPct + '%' : '0%' }" aria-hidden="true" />
       </header>
+      <div v-if="viewingBatch" class="console-sequence">
+        <span>组合任务 · {{ batch.message }}</span>
+        <button type="button" :disabled="cancelPending" @click="cancelSequence">取消后续</button>
+      </div>
       <div ref="bodyEl" class="flow-body" :class="{ shut: bodyShut }" :style="bodyStyle" :inert="bodyInert">
         <StepsPanel />
         <LogPanel />

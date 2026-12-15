@@ -42,14 +42,15 @@ const runMemory = new Map<string, RunMemory>();
 
 export function rememberRun(id: string | null | undefined, rec: RunMemory | null): void {
   if (!id) return;
-  if (rec) runMemory.set(id, rec);
-  else runMemory.delete(id);
+  const key = JSON.stringify([state.selectedSerial, id]);
+  if (rec) runMemory.set(key, rec);
+  else runMemory.delete(key);
 }
 
 /** 把当前选中卡片自己的状态套回界面（没有就回到「就绪」） */
 export function applyRunMemory(): void {
   const id = state.selected?.id;
-  const rec = id ? runMemory.get(id) : undefined;
+  const rec = id ? runMemory.get(JSON.stringify([state.selectedSerial, id])) : undefined;
   if (rec) {
     state.runTone = rec.tone;
     state.runStateText = rec.text;

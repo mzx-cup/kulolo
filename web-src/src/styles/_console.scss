@@ -7,7 +7,7 @@
 //
 // 档位（class 挂在 .flow 上，DOM 结构不变）：
 //   console-inline  停靠页面，grid-area: flow，原来的位置
-//   console-folded  只留一条 46px 状态条
+//   console-folded  收进底部 Dock
 //   console-half    半开，正文 250px
 //   console-full    全开，正文 46vh
 //
@@ -21,6 +21,7 @@
 
 /* ── 外框：停靠页面时的默认形态 ─────────────────────────────── */
 .flow {
+  --ink-4: color-mix(in srgb, var(--ink-2) 65%, var(--ink-3));
   grid-area: flow;
   min-width: 0;
   display: grid;
@@ -35,7 +36,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 22px;
   align-items: stretch;
-  transition: height .38s var(--ease-out), opacity .22s var(--ease-out);
+  transition: height .31s cubic-bezier(.22,.8,.25,1), opacity .18s ease-out;
 }
 
 /* 拖拽期间关掉高度过渡，跟手走 */
@@ -52,8 +53,7 @@
   padding: 8px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: var(--panel);
-  backdrop-filter: var(--glass-blur-md);
+  background: var(--panel-solid);
   transition: border-color .3s var(--ease-out);
 }
 
@@ -170,7 +170,7 @@
   width: calc((100% - 6px) / 4);
   border: 1px solid var(--amber-line);
   border-radius: 999px;
-  background: var(--card-active);
+  background: linear-gradient(155deg, #ffffff1a, transparent), var(--card-active);
   box-shadow: 0 2px 10px -6px var(--accent-glow);
   pointer-events: none;
   transition: transform .32s var(--ease-spring);
@@ -202,7 +202,8 @@
   left: 0;
   bottom: 0;
   width: 0;
-  height: 2px;
+  height: 3px;
+  border-radius: 3px;
   border-radius: 2px;
   background: var(--accent-grad);
   opacity: 0;
@@ -257,8 +258,10 @@
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
-  background: var(--panel-solid);
-  box-shadow: var(--shadow-pop);
+  background:
+    radial-gradient(75% 140px at 4% 0%, var(--amber-soft), transparent),
+    var(--panel-solid);
+  box-shadow: inset 0 1px 0 #ffffff1f, 0 14px 42px -14px #0005, var(--shadow-card);
   overflow: hidden;
 }
 
@@ -303,6 +306,7 @@
 .flow.console-half .flow-body,
 .flow.console-full .flow-body {
   gap: 0;
+  contain: layout paint;
   overflow: hidden;
 }
 .flow.console-folded .flow-body { height: 0; opacity: 0; }
@@ -312,13 +316,32 @@
 .flow.console-half .flow-body > .panel,
 .flow.console-full .flow-body > .panel {
   height: 100%;
-  transition: opacity .2s var(--ease-out);
+  transition: opacity .19s ease-out, transform .28s var(--ease-out);
 }
 /* 拖到接近全收（或已折叠）时把面板内容淡出，避免底部裁切的一行字露出来 */
-.flow-body.shut > .panel { opacity: 0; }
+.flow-body.shut > .panel { opacity: 0; transform: translateY(10px); }
+.flow:is(.console-half,.console-full):not(.is-drag) .flow-body:not(.shut) > .panel {
+  transition-delay: 40ms;
+}
+.flow:is(.console-half,.console-full) .panel-head {
+  background: linear-gradient(180deg, var(--panel-2), transparent);
+}
+.flow.is-drag .flow-body > .panel { transition: none; }
 
 /* ── 给抽屉让位：页面滚到底时最后一段内容不能被盖住 ─────────── */
-.page-trigger.console-folded { padding-bottom: 64px; }
+// 保留节点和日志滚动位置，折叠时只显示 Dock 中的入口。
+.flow.console-folded {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(16px) scale(.96);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .flow:is(.console-half,.console-full,.console-folded):not(.is-drag) {
+    transform-origin: 50% 100%;
+    transition: opacity .16s ease, transform .26s var(--ease-out), visibility .16s;
+  }
+}
 .page-trigger.console-half { padding-bottom: 312px; }
 .page-trigger.console-full { padding-bottom: calc(46vh + 64px); }
 
@@ -353,7 +376,9 @@
 }
 
 @media (max-width: 480px) {
-  .console-title b { display: none; }
+  .console-bar { flex-wrap: wrap; gap: 6px; }
+  .console-acts { flex: 1 0 100%; }
+  .console-count { max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
   .console-btn { padding: 3px 6px; font-size: 11px; }
 }
 

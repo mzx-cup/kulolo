@@ -4,7 +4,7 @@ import { STORAGE_KEYS, readText, writeText } from "@/lib/storage";
 /** 底部「执行序列 + 运行日志」控制台抽屉的档位。
  *
  *  inline = 停靠页面（原来的样子：跟在「最近使用」下面，滚到才能看）
- *  folded = 只留一条 46px 的状态条
+ *  folded = 收进底部 Dock
  *  half   = 半开（约 250px）
  *  full   = 全开（最多占视口 46%）
  *
@@ -21,7 +21,7 @@ export const consoleState = reactive({
   auto: true,
 });
 
-/** 读回上次选的档位。没存过就是 folded（钉在底部的一条状态条）。 */
+/** 读回上次选的档位。没存过就是 folded（底栏控制台入口）。 */
 export function loadConsole(): void {
   const m = readText(STORAGE_KEYS.consoleMode);
   if (m && (MODES as string[]).includes(m)) consoleState.mode = m as ConsoleMode;

@@ -9,7 +9,7 @@ import { isBusy, selectScenario } from "./catalog";
 import { recallScenario, rememberScenario } from "@/lib/viewMemory";
 import { refreshCards } from "./device";
 import { setShot, shotStateRefresh } from "./shot";
-import { capsOf, labelOf, multiRun, multiTargets, noteCard, syncRuns } from "./multi";
+import { capsOf, labelOf, multiRun, primarySerial, noteCard, syncRuns } from "./multi";
 import { oobeBlockReason } from "./oobe";
 import { syncRunHistory } from "./analytics";
 import {
@@ -49,6 +49,15 @@ let switchTok = 0;
 /* 上一轮轮询时主视图停在哪个串号，用来发现「用户切了设备」 */
 let lastView: string | null = null;
 
+// 切换设备立即清掉上一台的运行态，不等下一个轮询周期。
+export function syncView(): void {
+  const view = primarySerial();
+  if (view === lastView) return;
+  rememberScenario(lastView, state.selected?.id);
+  lastView = view;
+  void switchView(view);
+}
+
 export const isRunning = (): boolean => wasRunning;
 
 /** 主视图切到另一台设备后，重新对齐「这一台」的运行边沿。
@@ -56,7 +65,7 @@ export const isRunning = (): boolean => wasRunning;
  *  不调用的话，切过去的那一瞬间 poll 会把「上一台在跑 → 这一台没在跑」
  *  当成一次结束边沿，白放一遍结算动效、把进度条按旧场景算成完成。 */
 export function adoptView(): void {
-  const serial = state.selectedSerial;
+  const serial = primarySerial();
   const run = serial ? state.multiRuns[serial] : null;
   wasRunning = Boolean(run && run.running);
   /* 新设备可能是「刚跑完还挂着上一轮 result」，别把它当成本轮结论 */
@@ -72,7 +81,9 @@ export function adoptView(): void {
 async function switchView(serial: string | null): Promise<void> {
   const tok = ++switchTok;
   adoptView();
+  replaying = false;
   resetRunUi();
+  Object.assign(state, { starting: false, running: false, paused: false, runDisabled: false, runBusy: false, runLabel: "一键运行" });
   const run = serial ? (state.multiRuns[serial] ?? null) : null;
 
   /* 自动对到「这一台自己的卡片」：
@@ -123,13 +134,14 @@ async function switchView(serial: string | null): Promise<void> {
   replaying = true;
   try {
     const d = await api.events(0, serial);
-    if (tok !== switchTok) return; /* 中途又切走了，这批重放作废 */
+    if (tok !== switchTok || serial !== primarySerial()) return; /* 中途又切走了，这批重放作废 */
     const evs = Array.isArray(d?.events) ? d.events : [];
     /* 只重放这一轮：started_at 前 5 秒起（开跑时的准备日志也算上）。
        没有运行记录的设备回放最后 60 条就好，别把几千条历史全倒出来。 */
     const from = run?.started_at ? run.started_at - 5 : 0;
     const win = run?.started_at ? evs.filter((e) => (e.ts || 0) >= from) : evs.slice(-60);
     for (const e of win) {
+      if (e.serial && e.serial !== serial) continue;
       renderEvent(e, run);
       replayedUpTo = Math.max(replayedUpTo, e.id);
     }
@@ -142,9 +154,14 @@ async function switchView(serial: string | null): Promise<void> {
 
 /* ── 启动一轮 ─────────────────────────────────────────────────────── */
 
-export async function runScenario(extra: Record<string, string | number> = {}): Promise<void> {
+export async function runScenario(extra: Record<string, string | number> = {}, only?: string[]): Promise<string[] | undefined> {
   if (!state.selected || isBusy()) return;
 
+  const view = primarySerial();
+  if (!view || !state.devices.some(d => d.serial === view)) {
+    toast("请先选择在线设备", true);
+    return;
+  }
   const sid = state.selected.id;
   const params = collectParams();
   const checkTrainQuota = usesTrainQuota(sid, extra.mode ?? params.mode);
@@ -160,20 +177,13 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
   /* 选场景 / 新开跑时，先别把上一轮遗留的 result 当成这一轮的结论 */
   suppressStaleResult = true;
 
-  /* 要派给谁：勾了多台就是多台，一台没勾就是「正在看的这台」。
-     单机时 targets 只含当前设备，走的还是以前那条路径。 */
-  const all = multiTargets();
-  /* 主视图停在空串（后端一台设备都没识别出来）时，默认盯第一台 */
-  const view = state.selectedSerial ?? all[0] ?? null;
-  if (!all.length) {
-    settleStartFail(sid, "没有在线设备");
-    return;
-  }
+  // 只有组合任务可以传入多台设备，普通触发及重试永远只操作当前设备。
+  const all = only ?? [view];
 
   /* 逐台过设备前置条件：节日卡要 OOBE=中国、停电卡要 root、出行卡要 FANS……
      多机时这些条件各台不同，所以按每台自己的能力快照判，不满足的跳过并说明，
      而不是像单机那样「一台不满足就整批不动」。 */
-  const targets = all.filter((s) => !oobeBlockReason(state.selected, capsOf(s)));
+  const targets = all.filter(s => !oobeBlockReason(state.selected, capsOf(s) ?? (s === view ? undefined : {})));
   if (!targets.length) {
     settleStartFail(sid, oobeBlockReason(state.selected, capsOf(view)) || "没有可运行的设备");
     return;
@@ -187,6 +197,7 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
   try {
     const body = { ...params, ...extra };
     const { started, failed } = await multiRun(sid, body, targets);
+    if (view !== primarySerial()) return started;
     if (!started.length) {
       const why = failed[0]?.error ?? "本地服务无响应";
       settleStartFail(sid, why);
@@ -202,7 +213,7 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
     toast(`已开始${more}，全程自动执行`);
     /* 主界面的按钮态/时钟只跟「正在看的这台」走；其它设备由右下角浮层显示。
        正在看的这台没被派活时（用户只勾了别的机器），主界面保持待机。 */
-    if (!view || started.includes(view)) {
+    if (started.includes(view)) {
       state.runTone = "doing";
       state.runStateText = checkTrainQuota ? "已启动，正在核对手机上的共享额度…" : "已启动，正在接管手机…";
       startClock(estimateRunSeconds(state.selected, params as Record<string, string>));
@@ -214,8 +225,9 @@ export async function runScenario(extra: Record<string, string | number> = {}): 
       state.runTone = "idle";
       state.runStateText = `已派给 ${started.map((s) => labelOf(s)).join("、")}`;
     }
+    return started;
   } catch {
-    settleStartFail(sid, "启动失败：本地服务无响应");
+    if (view === primarySerial()) settleStartFail(sid, "启动失败：本地服务无响应");
   }
 }
 
@@ -386,16 +398,10 @@ export async function poll(): Promise<void> {
   if (!d || !d.run) return;
   // 统计独立于当前设备视图，切台/事件重放时也必须保存完成记录。
   syncRunHistory(d.runs);
-  const view = state.selectedSerial;
-  /* 主视图换了一台：整台重放这一台的运行现场（switchView）。
-     这一批是切台之前拉回来的，新旧两台的现场会混在一起，直接丢弃：
-     不推游标、不渲染 —— 重放拉的是全量，这一批里的东西它全都有。 */
+  const view = primarySerial();
+  syncRuns(d.runs);
   if (view !== lastView) {
-    /* 离开上一台之前先把它停在哪儿记下来 —— 此刻 state.selected 还是
-       上一台的卡，switchView 之后才会被自动切换改掉。 */
-    rememberScenario(lastView, state.selected?.id);
-    lastView = view;
-    void switchView(view);
+    syncView();
     return;
   }
   /* 重放还在进行中：同上丢弃。重放发出请求之后到的事件 id 都比它带回的
@@ -404,11 +410,11 @@ export async function poll(): Promise<void> {
   /* 不带 serial 拉的是「所有设备合并后的事件流」，每条都带自己的 serial。
      主界面只认正在看的那台；别的设备的事件全部静默跳过（但它们已经把
      runs 快照刷新了，右下角浮层照常动）。 */
-  const mine = (e: RunEvent): boolean => {
-    if (!view) return true;
-    return !e.serial || e.serial === view;
-  };
-  let run = view ? (d.runs?.[view] ?? d.run) : d.run;
+  // 未指定 serial 的 /events 在主设备空闲时会回退到任意运行中的设备。
+  // 只采用串号匹配的记录，保留全局游标用于多机进度和出卡统计。
+  const fallback = view && d.run.serial === view ? d.run : null;
+  const run = view ? d.runs?.[view] ?? fallback : null;
+  const mine = (e: RunEvent) => !!view && (e.serial ? e.serial === view : !!fallback && state.devices.length === 1);
   {
     for (const e of Array.isArray(d.events) ? d.events : []) {
       lastId = Math.max(lastId, e.id);
@@ -425,7 +431,6 @@ export async function poll(): Promise<void> {
     }
   }
   if (!run) return;
-  syncRuns(d.runs);
 
   if (run.running) {
     state.starting = false;
