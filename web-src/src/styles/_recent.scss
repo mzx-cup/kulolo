@@ -1,5 +1,9 @@
 // 底部最近使用横向条
 
+/* 注册成 <length> 才能让遮罩的渐隐宽度随滚动平滑过渡（否则 mask 只能瞬间切换）。 */
+@property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
 /* ── 最近使用 ─────────────────────────────────────────────────── */
 .recentbar {
   position: relative;
@@ -33,13 +37,23 @@
 .recentbar.folded .recentbar-title { font-size: 12.5px; }
 
 .recentbar-track {
+  --fade-l: 0px;
+  --fade-r: 0px;
+  position: relative;
   display: flex;
   gap: 12px;
   overflow-x: auto;
   overscroll-behavior: contain;
   padding: 4px 4px 10px;
   scroll-snap-type: x proximity;
+  /* 遮罩按两端状态变量渐入渐出：滚到头那一侧就是 0，卡片不会被无端切掉。 */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  transition: --fade-l .2s var(--ease-out), --fade-r .2s var(--ease-out);
 }
+.recentbar-track.fade-left { --fade-l: 32px; }
+.recentbar-track.fade-right { --fade-r: 32px; }
+
 
 .recentbar-card {
   position: relative;

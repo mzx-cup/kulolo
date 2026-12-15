@@ -43,6 +43,14 @@ const countdown = ref("");
 const apiError = ref("");
 const loadError = ref("");
 const nowTick = ref(Date.now());
+/* 折叠过渡：宿主任意缩放窗口时，页面按 窗口宽在 [76, 360] 的区间里算出一个 0~1 的折叠度，
+   一次性驱动 --fold，同一份 CSS 变量同时控制展开层淡出/缩小和圆球淡入/放大，
+   两层的过渡就能跟着宿主那一帧的尺寸严丝合缝地对上（而不是两个各自play的动画）。 */
+const foldT = ref(0);
+const rootStyle = computed(() => ({ "--fold": foldT.value.toFixed(3) }));
+let ballDownX = 0;
+let ballDownY = 0;
+let ballMoved = false;
 
 /* 每台一份事件游标；换台或后端重启（started_at 变了）就整台重放一次尾部。 */
 const cursors = new Map<string, number>();
@@ -65,14 +73,39 @@ function send(msg: string): void {
     /* 浏览器里直接开 mini.html 调试时没有宿主，忽略即可 */
   }
 }
-function onHeadDown(e: MouseEvent): void {
+function onHeadDown(e: PointerEvent): void {
   if (e.button !== 0) return;
   const t = e.target as HTMLElement | null;
   if (t && t.closest("button, select, input, option")) return;
   send("phone-remote:mini-drag");
 }
+/* 折叠球：本身既可拖动也可点击展开。宿主跟随光标移动窗口时，clientX/Y 不变、screenX/Y 在变，
+   所以用按下前后的屏幕坐标位移判断「这是拖拽不是点击」。 */
+function onBallDown(e: PointerEvent): void {
+  if (e.button !== 0) return;
+  ballDownX = e.screenX;
+  ballDownY = e.screenY;
+  ballMoved = false;
+  send("phone-remote:mini-drag");
+}
+function onBallMove(e: PointerEvent): void {
+  if ((e.buttons & 1) === 0) return;
+  if (Math.abs(e.screenX - ballDownX) + Math.abs(e.screenY - ballDownY) > 3) ballMoved = true;
+}
+function onBallClick(e: Event): void {
+  if (ballMoved) {
+    e.preventDefault();
+    ballMoved = false;
+    return;
+  }
+  send("phone-remote:mini-fold");
+}
 function measure(): void {
-  folded.value = window.innerWidth <= 120 || window.innerHeight <= 120;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  folded.value = w <= 120 || h <= 120;
+  const t = folded.value ? 1 : Math.max(0, Math.min(1, (360 - w) / (360 - 76)));
+  foldT.value = t;
 }
 
 /* ── 小工具 ───────────────────────────────────────────────────── */
@@ -459,13 +492,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="folded" class="mini-root mini-folded">
+  <div class="mini-root" :class="{ 'is-folded': folded }" :style="rootStyle">
+    <div class="mini-ball-layer" :inert="!folded">
     <button
       class="mini-ball"
       :class="tone"
       type="button"
-      :title="stateText + ' · ' + (sel?.title ?? '未选卡片') + '（点一下展开）'"
-      @click="send('phone-remote:mini-fold')"
+      :title="stateText + ' · ' + (sel?.title ?? '未选卡片') + '（点一下展开，按住可拖动）'"
+      @pointerdown="onBallDown"
+      @pointermove="onBallMove"
+      @click="onBallClick"
     >
       <svg viewBox="0 0 76 76" aria-hidden="true">
         <circle class="mini-ball-track" cx="38" cy="38" r="33" />
@@ -485,10 +521,10 @@ onBeforeUnmount(() => {
         <i v-else class="mini-ball-dot" />
       </span>
     </button>
-  </div>
+    </div>
 
-  <div v-else class="mini-root">
-    <header class="mini-head" @mousedown="onHeadDown">
+    <div class="mini-expanded" :inert="folded">
+    <header class="mini-head" @pointerdown="onHeadDown">
       <span class="mini-drag" aria-hidden="true"><i /><i /><i /><i /></span>
       <span class="mini-title">遥控小窗</span>
       <select class="mini-dev" :value="serial ?? ''" aria-label="目标设备" @change="onDevChange">
@@ -644,5 +680,6 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="!tailLogs.length" class="mini-line">暂无日志</p>
     </footer>
+    </div>
   </div>
 </template>

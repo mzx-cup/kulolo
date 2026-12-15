@@ -7,10 +7,9 @@
  *       折叠态 = 宿主席把窗口裁成 76×76 正圆，只画一个环形进度球。 */
 
 .mini-root {
+  --fold: 0;
   position: fixed;
   inset: 0;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
   background:
     radial-gradient(120% 70% at 100% 0%, color-mix(in srgb, var(--amber) 12%, transparent), transparent 62%),
@@ -44,6 +43,44 @@
   outline: 2px solid var(--amber);
   outline-offset: 2px;
 }
+
+/* ── 两个图层：展开面板 与 折叠球 ─────────────────────────────
+ * 宿主在折叠 / 展开时会逐帧缩放窗口（76↔360），页面不能只靠 innerWidth 跳变，
+ * 而是按 --fold（0=完全展开，1=完全折叠）把两层做交叉过渡：
+ *   展开层：opacity 1→0（前 74% 淡出），scale 1→.84（朝右下角收）
+ *   球层：  opacity 0→1（后 65% 淡入），scale .55→1
+ * 同一变量驱动，所以帧帧对得上宿主的尺寸动画，看起来是一个整体在收进圆球。 */
+.mini-expanded {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  height: 520px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform-origin: 100% 100%;
+  opacity: clamp(0, calc(1 - var(--fold) * 1.35), 1);
+  transform: scale(calc(1 - var(--fold) * .16));
+  transition: opacity .12s linear;
+  will-change: opacity, transform;
+}
+.mini-ball-layer {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 76px;
+  height: 76px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: clamp(0, calc((var(--fold) - .35) * 2), 1);
+  transform: scale(calc(.55 + var(--fold) * .45));
+  transition: opacity .12s linear;
+  will-change: opacity, transform;
+}
+.mini-root.is-folded .mini-expanded { pointer-events: none; }
+.mini-root.is-folded .mini-ball-layer { pointer-events: auto; }
 
 /* 细滚动条（WebView2 支持 ::-webkit-scrollbar） */
 .mini-root .mini-list::-webkit-scrollbar { width: 6px; }
@@ -600,11 +637,7 @@
 }
 
 /* ── 折叠球（宿主裁成 76×76 正圆）───────────────────────────── */
-.mini-root.mini-folded {
-  align-items: center;
-  justify-content: center;
-  background: var(--panel-solid);
-}
+.mini-root.is-folded { background: var(--panel-solid); }
 
 .mini-ball {
   position: relative;

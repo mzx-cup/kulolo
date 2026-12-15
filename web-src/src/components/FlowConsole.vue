@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent, ref, watch } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import { autoConsole, consoleState, loadConsole, setConsoleMode, type ConsoleMode } from "@/lib/consoleState";
 import StepsPanel from "./StepsPanel.vue";
@@ -40,6 +40,66 @@ export default defineComponent({
 
     /* 运行开始/结束自动升降档。watch 只在翻转的那一刻触发一次。 */
     watch(busy, (on) => autoConsole(on), { immediate: true });
+
+    /* ── 抽屉打开时给「最近使用」让路 ─────────────────────────────
+     * 抽屉是 position:fixed 钉在视口底的，页面的 padding-bottom 只在滚到最底时
+     * 才起作用：一般滚动位置下，半开/全开后的抽屉顶边会直接压住「最近使用」那排卡。
+     * 档位一打开就在高度过渡结束后量一次：recent 的下沿若被抽屉顶边盖住，
+     * 就把页面往上滚刚好够的距离（多留 14px 呼吸），保证卡片整排可见。
+     * 用 rAF 轮询到过渡结束（高度到目标值）而不是写死定时器，慢机器也不会量早。 */
+    let revealRaf = 0;
+    let revealVerifyTimer = 0;
+    function cancelReveal(): void {
+      if (revealRaf) {
+        cancelAnimationFrame(revealRaf);
+        revealRaf = 0;
+      }
+      window.clearTimeout(revealVerifyTimer);
+    }
+    function scheduleReveal(): void {
+      cancelReveal();
+      if (mode.value !== "half" && mode.value !== "full") return;
+      const started = performance.now();
+      let lastTop = Number.NaN;
+      let stable = 0;
+      const tick = (): void => {
+        revealRaf = 0;
+        if (mode.value !== "half" && mode.value !== "full") return;
+        const el = document.querySelector<HTMLElement>(".flow");
+        if (!el) return;
+        const top = el.getBoundingClientRect().top;
+        stable = Math.abs(top - lastTop) < 0.5 ? stable + 1 : 0;
+        lastTop = top;
+        // 连续 3 帧顶边不再动 = 高度过渡结束；最多等 1.4s 兜底（后台标签/慢机器帧率低）
+        if (stable >= 3 || performance.now() - started >= 1400) {
+          revealRecent();
+          // 平滑滚动结束后再核一次：过渡若晚于兜底时间才收尾，这里把差的距离补上
+          revealVerifyTimer = window.setTimeout(revealRecent, 620);
+          return;
+        }
+        revealRaf = requestAnimationFrame(tick);
+      };
+      revealRaf = requestAnimationFrame(tick);
+    }
+    function revealRecent(): void {
+      if (mode.value !== "half" && mode.value !== "full") return;
+      const flow = document.querySelector<HTMLElement>(".flow");
+      const recent = document.querySelector<HTMLElement>(".recentbar");
+      if (!flow || !recent) return;
+      const f = flow.getBoundingClientRect();
+      const r = recent.getBoundingClientRect();
+      if (r.height <= 0 || f.height <= 0) return;
+      const overlap = r.bottom - (f.top - 14);
+      if (overlap <= 0) return;
+      const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const next = Math.min(max, Math.ceil(window.scrollY + overlap));
+      if (next <= window.scrollY + 1) return;
+      window.scrollTo({ top: next, behavior: "smooth" });
+    }
+    watch(mode, () => {
+      void nextTick(scheduleReveal);
+    });
+    onBeforeUnmount(cancelReveal);
 
     /* ── 档位胶囊：滑动指示块跟着当前档位走 ───────────────────── */
     const thumbIndex = computed(() => Math.max(0, MODE_ORDER.indexOf(mode.value)));

@@ -271,14 +271,28 @@ internal sealed class PreviewWindow : Window
         {
             if (environment is null) return;
             mini = new MiniWindow(environment, new Uri(page, "/mini.html"), dev, MiniWindow.DefaultPosition());
+            // 用户在小窗里点隐藏（×）：把最小化的主窗口还原回来。
+            mini.Hidden += RestoreMain;
         }
         if (mini.IsVisible)
         {
             mini.Hide();
+            RestoreMain();
             return;
         }
         mini.Show();
         mini.Activate();
+        // 小窗是遥控台的精简视图：启用时把主窗口收回任务栏，避免两扇窗抢焦点、遮住手机画面。
+        WindowState = WindowState.Minimized;
+    }
+
+    /// <summary>小窗隐藏后还原并唤醒主窗口。</summary>
+    private void RestoreMain()
+    {
+        if (lifetime.IsCancellationRequested) return;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
     }
 
     /// <summary>

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import type { ScenarioView } from "@/types/api";
 import { trySelect, isFavorite, toggleFavorite, isBusy } from "@/actions/catalog";
@@ -40,7 +40,36 @@ export default defineComponent({
        却能吃掉一百多像素高度，把舞台挤出首屏。 */
     const busy = computed(() => isBusy());
 
-    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody };
+    /* 横向滚出视口时的渐隐提示：只给"确实还有内容被裁掉"的那一侧加遮罩，
+       滚到头那一侧就恢复完整（不然明明最后一张卡，右边还缺一角）。 */
+    const track = ref<HTMLElement | null>(null);
+    const edges = ref({ left: false, right: false });
+    function updateEdges(): void {
+      const el = track.value;
+      if (!el) return;
+      const max = el.scrollWidth - el.clientWidth;
+      const left = el.scrollLeft > 2;
+      const right = max > 2 && el.scrollLeft < max - 2;
+      if (left !== edges.value.left || right !== edges.value.right) edges.value = { left, right };
+    }
+    let ro: ResizeObserver | null = null;
+    onMounted(() => {
+      void nextTick(updateEdges);
+      if (typeof ResizeObserver !== "undefined" && track.value) {
+        ro = new ResizeObserver(updateEdges);
+        ro.observe(track.value);
+      }
+      window.addEventListener("resize", updateEdges, { passive: true });
+    });
+    onBeforeUnmount(() => {
+      ro?.disconnect();
+      ro = null;
+      window.removeEventListener("resize", updateEdges);
+    });
+    watch(items, () => void nextTick(updateEdges));
+    watch(busy, () => void nextTick(updateEdges));
+
+    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, track, edges, updateEdges };
   },
 });
 </script>
@@ -54,7 +83,12 @@ export default defineComponent({
       </div>
     </div>
 
-    <div class="recentbar-track">
+    <div
+      ref="track"
+      class="recentbar-track"
+      :class="{ 'fade-left': edges.left, 'fade-right': edges.right }"
+      @scroll.passive="updateEdges"
+    >
       <button
         v-for="s in items"
         :key="s.id"
