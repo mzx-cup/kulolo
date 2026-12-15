@@ -16,9 +16,12 @@
 1. 停电预警按**提前量**（24 / 72 小时，``startTime - showTime``）挑公告，还要看
    ``backgroundShared`` 决定用哪套底图；公告类没有提前量概念，只需要「show 到
    dismiss 这个展示窗口」，所以按**离本次探测日期最近**排序取前几条。
-2. 停电预警一个地区只试一次；公告类把「换时间重试」做进循环里：同一份公告列表
-   里取 2 条窗口、换 2 个探测日期、最多 3 个 Mock 地区，失败就自动往下换 —— 实测
-   公告卡偶尔会因为 launcher 轮播被上一张卡占住而不出，换一个时间点就能出来。
+2. 停电预警一个地区只试一次；公告类把「换地区 + 换时间重试」做进循环里：
+   同一份公告列表里取 2 条窗口；Mock 地区优先试 spec['fallback'] 里已知有数据的
+   城市，某个城市拉不到公告或没出卡就自动换下一个城市 —— 实测公告数据按国家/城市
+   分区，有的国家一条都没有。第一个城市才把 day_offsets 里的探测日期全试一遍，
+   其余城市只试第一个日期，免得空数据城市把整轮时间耗光。公告卡偶尔也会因为
+   launcher 轮播被上一张卡占住而不出，换一个时间点就能出来。
 """
 from __future__ import annotations
 
@@ -63,9 +66,14 @@ _NOTICE = re.compile(
 # 次≈4 分钟；再往上加对成功率没有帮助，只是把用户晾在进度条前。
 MAX_TRIES = 6
 
-# 最多换几个 Mock 地区。地区越多越保险，但每换一个都要重走一遍调试页表单
-# （4 个字段逐个改 + 收起键盘），3~4 个是速度与成功率的分界点。
-MAX_REGIONS = 4
+# 每个 Mock 地区最多占用的探卡次数：一个城市有公告数据却没出卡时试 2 次
+# （实测第 2 次亮屏命中率高很多）就该换下一个城市，不能把全局 6 次都耗在一个
+# 城市上、让后面的备选城市没机会被试到。
+REGION_TRIES = 2
+
+# 最多换几个 Mock 地区。每换一个都要重走一遍调试页表单（4 个字段逐个改 + 收起
+# 键盘）；空数据城市一次 refresh 约 1~2 分钟，10 个城市约 15 分钟，仍在看门狗内。
+MAX_REGIONS = 10
 
 
 def _pick_windows(logs: str, notice_type: str | tuple[str, ...], probe_day: dt.date,
@@ -123,22 +131,27 @@ def _pull_brain(dev: Device, r: Runner, width: int, height: int, *,
         logs = dev.shell("logcat -d -v time -s TAB.BrainNoticeManager:I TAB.NoticeApiClient:I "
                          "TAB.NoticeDataRepository:I TAB.NoticeAreaProvider:I "
                          "TAB.NoticeAreaFilter:I")
-        scheduled = re.search(r"schedule delayMs=(\d+)", logs)
+        scheduled = re.findall(r"schedule delayMs=(\d+)", logs)
         if scheduled:
-            deadline = max(deadline, started + min(180, int(scheduled[1]) / 1000 + 35))
+            # 多轮调度日志里以最后一条为准，按系统实际排期顺延。
+            deadline = max(deadline, started + min(180, int(scheduled[-1]) / 1000 + 35))
         r.tick(max(0, int(deadline - time.monotonic())))
         found = _pick_windows(logs, notice_type, probe_day)
         if found:
             break
         # 前 12 秒没结果不代表没数据：拉 BRAIN 冷启动要先等 refresh 缓存过期重拉，
-        # 这条日志常来自上一轮未完成的拉取。等够 12 秒才认这个「本轮已结束」信号。
-        if time.monotonic() - started >= 12 and (
-                "getCachedNotices wait done" in logs or "fetch error" in logs):
-            # 本轮拉取已经结束，只是没有这一类公告；别再等满 wait_sec。
-            time.sleep(1)
-            logs = dev.shell("logcat -d -v time -s TAB.BrainNoticeManager:I")
-            found = _pick_windows(logs, notice_type, probe_day)
-            break
+        # 这条日志常来自上一轮未完成的拉取。只有在本轮 refreshCachedNotices start
+        # 之后才出现的「本轮已结束」信号才算数，且等够 12 秒。
+        if time.monotonic() - started >= 12:
+            refresh_start = logs.rfind("refreshCachedNotices start")
+            finished = max(logs.rfind("getCachedNotices wait done"),
+                           logs.rfind("fetch error"))
+            if finished > refresh_start >= 0:
+                # 本轮拉取已经结束，只是没有这一类公告；别再等满 wait_sec。
+                time.sleep(1)
+                logs = dev.shell("logcat -d -v time -s TAB.BrainNoticeManager:I")
+                found = _pick_windows(logs, notice_type, probe_day)
+                break
         time.sleep(3)
     return found
 
@@ -228,11 +241,13 @@ def run_notice(dev: Device | None = None, emit=None, *, spec: dict,
         regions = regions[:MAX_REGIONS]
         failures: list[str] = []
         tries = 0
+        pulls = 0
         for index, region in enumerate(regions, 1):
             r.check()
             r.step("测试地区 {}/{}：{} / {}".format(
                 index, len(regions), region["country"],
                 region["city"] or region["county"] or region["area"]))
+            region_tries = 0
             try:
                 _open_dev_options(dev, width, height)
                 for name, rid in _FIELDS.items():
@@ -248,8 +263,13 @@ def run_notice(dev: Device | None = None, emit=None, *, spec: dict,
                 r.log(failures[-1] + "，切换下一地区")
                 continue
 
-            for day_offset in spec.get("day_offsets") or (0, 1):
-                if tries >= MAX_TRIES:
+            # 第一个城市把所有探测日期都试一遍（原来"停水卡换日期重试"的行为）；
+            # 备选城市只试第一个日期，把时间留给"换城市"。
+            offsets = tuple(spec.get("day_offsets") or (0, 1))
+            if index > 1:
+                offsets = offsets[:1]
+            for day_offset in offsets:
+                if tries >= MAX_TRIES or region_tries >= REGION_TRIES:
                     break
                 r.check()
                 probe_day = base_day + dt.timedelta(days=day_offset)
@@ -257,7 +277,8 @@ def run_notice(dev: Device | None = None, emit=None, *, spec: dict,
                 try:
                     windows = _pull_brain(dev, r, width, height, index=index,
                                           probe_day=probe_day, notice_type=notice_type,
-                                          wait_sec=wait_sec, clean_core=tries > 0)
+                                          wait_sec=wait_sec, clean_core=pulls > 0)
+                    pulls += 1
                 except UiError as exc:
                     failures.append("{} / {}：清数据失败（{}）".format(
                         region["country"], region["city"] or region["county"], exc))
@@ -270,9 +291,10 @@ def run_notice(dev: Device | None = None, emit=None, *, spec: dict,
                     r.log(failures[-1] + "，换下一个探测日期")
                     continue
                 for window in windows:
-                    if tries >= MAX_TRIES:
+                    if tries >= MAX_TRIES or region_tries >= REGION_TRIES:
                         break
                     tries += 1
+                    region_tries += 1
                     show, dismiss, start = window
                     midpoint = (show + (dismiss - show) / 2).replace(
                         second=0, microsecond=0)

@@ -23,6 +23,8 @@
 @use "_hero";
 @use "_select";
 @use "_workspace";
+// 底部「执行控制台」抽屉：必须排在 _workspace / _layout 之后（它要覆盖 .flow 的网格）
+@use "_console";
 @use "_cards";
 @use "_device";
 @use "_modals";

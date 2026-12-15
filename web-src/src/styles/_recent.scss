@@ -11,6 +11,27 @@
   margin-bottom: 10px;
   padding: 0 4px;
 }
+/* 运行中压成一行：卡片正在跑的时候「最近使用」没有点击价值，
+   却占着一百多像素，把舞台挤出首屏。 */
+.recentbar.folded .recentbar-track {
+  gap: 8px;
+  padding: 2px 4px 6px;
+}
+.recentbar.folded .recentbar-card {
+  flex: 0 0 auto;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 10px;
+}
+.recentbar.folded .recentbar-glyph {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+.recentbar.folded .recentbar-sub,
+.recentbar.folded .recentbar-fav { display: none; }
+.recentbar.folded .recentbar-title { font-size: 12.5px; }
+
 .recentbar-track {
   display: flex;
   gap: 12px;

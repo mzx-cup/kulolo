@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -21,6 +24,10 @@ SOURCES = ("github", "share")
 UPDATE_BUSY = ("downloading", "applying", "restarting")
 _RESULT = "github-update-result.json"
 _PENDING = "download.json"
+# release-assets CDN 偶尔会把连接重置（实测同一地址三次里断一次），整包 148MB
+# 断在中途等于白下，所以远端下载失败要能自己重来。
+DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_RETRY_DELAY = 2.0
 
 
 def _request(url: str, *, api: bool = False):
@@ -139,27 +146,67 @@ def reserve(source: str = "github") -> str:
     return ""
 
 
+class _Truncated(Exception):
+    """收到的字节数少于声明大小：多半是连接被掐断，重试有意义。"""
+
+
+def _retryable(error: Exception) -> bool:
+    """这次失败值不值得自己重来一次。
+
+    连接被重置、超时、响应提前结束都是 CDN 抖动，重来多半能好；
+    404 / 403 这类说明资产本身有问题，重来只会白等。
+    """
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code == 429 or error.code >= 500
+    return isinstance(error, (_Truncated, OSError, http.client.HTTPException))
+
+
+def _fetch(url: str, part: Path, expected: int) -> str:
+    """把 url 整包写进 part，返回内容的 sha256 十六进制。"""
+    digest = hashlib.sha256()
+    downloaded = 0
+    stream = _request(url) if url.startswith("https://") else Path(url).open("rb")
+    with stream as response, part.open("wb") as output:
+        while chunk := response.read(256 * 1024):
+            downloaded += len(chunk)
+            if downloaded > expected:
+                raise ValueError("安装包超出 GitHub 声明的大小")
+            digest.update(chunk)
+            output.write(chunk)
+            updater._set(bytes_done=downloaded)
+    if downloaded != expected:
+        raise _Truncated(f"只收到 {downloaded}/{expected} 字节")
+    return digest.hexdigest()
+
+
 def _download(asset: dict, directory: Path) -> Path:
     target = directory / asset["name"]
     part = target.with_suffix(".part")
-    expected = asset["size"]
-    digest = hashlib.sha256()
-    downloaded = 0
+    url = asset["browser_download_url"]
+    # 共享盘是本地文件，读失败重试没有意义；只有远端才重试。
+    attempts = DOWNLOAD_ATTEMPTS if url.startswith("https://") else 1
+    detail = updater.snapshot()["detail"]
     try:
-        url = asset["browser_download_url"]
-        stream = _request(url) if url.startswith("https://") else Path(url).open("rb")
-        with stream as response, part.open("wb") as output:
-            while chunk := response.read(256 * 1024):
-                downloaded += len(chunk)
-                if downloaded > expected:
-                    raise ValueError("安装包超出 GitHub 声明的大小")
-                digest.update(chunk)
-                output.write(chunk)
-                updater._set(bytes_done=downloaded)
-        if downloaded != expected or "sha256:" + digest.hexdigest() != asset["digest"]:
-            raise ValueError("安装包大小或 SHA-256 校验失败")
-        part.replace(target)
-        return target
+        for attempt in range(1, attempts + 1):
+            try:
+                digest = _fetch(url, part, asset["size"])
+            except Exception as error:
+                if not _retryable(error):
+                    raise
+                if attempt == attempts:
+                    raise ValueError(
+                        f"安装包下载失败（试了 {attempts} 次）：{error}") from error
+                updater._set(bytes_done=0,
+                             detail=f"下载中断，正在重试（第 {attempt + 1}/{attempts} 次）…")
+                time.sleep(DOWNLOAD_RETRY_DELAY)
+                continue
+            if attempt > 1:
+                updater._set(detail=detail)
+            if "sha256:" + digest != asset["digest"]:
+                raise ValueError("安装包大小或 SHA-256 校验失败")
+            part.replace(target)
+            return target
+        raise ValueError("安装包下载失败")
     finally:
         part.unlink(missing_ok=True)
 

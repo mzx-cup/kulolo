@@ -58,8 +58,20 @@ export default defineComponent({
       return `${d.serial}\n${view}\n${roster}`;
     }
 
+    /** 悬浮小窗：宿主懒创建第二个置顶小窗，再点一次隐藏。
+     *  浏览器里直接开页面时没有宿主，这里静默忽略。 */
+    function toggleMini(): void {
+      try {
+        (window as unknown as { chrome?: { webview?: { postMessage: (m: string) => void } } })
+          .chrome?.webview?.postMessage("phone-remote:toggle-mini");
+      } catch {
+        /* 没有 WebView2 宿主 */
+      }
+    }
+
     return {
       state,
+      toggleMini,
       recheckDevice,
       launchScrcpy,
       toggleTheme,
@@ -176,6 +188,20 @@ export default defineComponent({
           <path d="M12 17.2h.01" />
         </svg>
         <span class="txt">新手引导</span>
+      </button>
+      <button
+        id="btn-mini"
+        class="btn ghost"
+        type="button"
+        title="悬浮小窗：随时选卡、暂停、取消，主窗口最小化也看得见"
+        aria-label="悬浮小窗"
+        @click="toggleMini"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4.5" width="18" height="15" rx="2.6" />
+          <rect x="11.5" y="11" width="7" height="6" rx="1.4" />
+        </svg>
+        <span class="txt">小窗</span>
       </button>
       <button
         id="btn-update"

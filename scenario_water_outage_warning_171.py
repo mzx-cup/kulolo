@@ -12,12 +12,18 @@ SPEC = {
     # 恢复卡的文案是「停水恢复通知」，含「停水」但不含下面任何一条，所以安全。
     "keywords": (
         "停水通知", "停水提醒", "停水预警", "计划停水",
-        "Water Outage", "Water Suspension", "Water Supply Interruption",
+        "Water Outage Alert", "Water Outage", "Water Suspension", "Water Supply Interruption",
         "انقطاع المياه",
     ),
-    # 停水公告只有 TZ 有数据（PH / NG 都拉不到），与交通管制是不同国家。
+    # 实测（LK7K · 测试环境 · 2026-12-14）：TZ 的 Pwani、Dar es Salaam 能拉到停水
+    # 公告；KE（Eldoret、Nairobi、Mombasa）与 TZ 的 Arusha、Mwanza、Mbeya、Dodoma
+    # 拉不到（Mombasa 只有别类公告）。有数据的排前面，其余留作换城市的备选。
+    # 某个城市没有公告时骨架会自动换下一个城市重试。
     "fallback": ({"country": "TZ", "city": "Pwani"}, {"country": "TZ", "city": "Dar es Salaam"},
-                 {"country": "KE", "city": "Nairobi"}),
+                 {"country": "TZ", "city": "Dodoma"}, {"country": "TZ", "city": "Arusha"},
+                 {"country": "TZ", "city": "Mwanza"}, {"country": "TZ", "city": "Mbeya"},
+                 {"country": "KE", "city": "Eldoret"}, {"country": "KE", "city": "Nairobi"},
+                 {"country": "KE", "city": "Mombasa"}),
     # 公告源偶尔在当天返回空列表；换探测日期重新拉取，窗口时间仍以真实日志为准。
     "day_offsets": (0, -56, -30, -7, 1),
 }

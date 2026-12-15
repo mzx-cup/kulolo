@@ -376,6 +376,7 @@ def probe_home(dev: Device, keywords, *, swipes: int = MAX_SWIPES,
 
     seen: set[tuple[str, ...]] = set()
     repeat = 0
+    empty_screens = 0
     index = 0
     for i in range(swipes + 1):
         if in_app_drawer(nodes):
@@ -405,25 +406,24 @@ def probe_home(dev: Device, keywords, *, swipes: int = MAX_SWIPES,
                            box=card_box(nodes, box))
 
         if not texts:
-            # 小部件里没渲染出卡片时**不能滑**：大幅上滑会穿透 launcher
-            # 打开 AZ 应用抽屉（实测空小部件 + 上滑 → 抽屉里的应用名被
-            # 当成轮播内容，一路「分类 / 相机 / Phone Master」全是假的）。
-            # 直接结束本轮，交给上层等待 / 清缓存重试。
-            say("第 0 屏小部件里没有卡片文案，不滑动（避免滑进应用抽屉），结束本轮"
-                if i == 0 else f"第 {i} 屏读不到卡片文案，结束本轮")
-            return None
-        say(f"第 {i} 屏不是目标卡：{' / '.join(texts[:4])}")
-
-        if fingerprint in seen:
-            # 这个轮播是**动态**的：翻两屏又转回「早上好」很常见，紧接着
-            # 下一次就能翻出目标卡。所以重复一次不能当「转了一圈」，
-            # 只累计次数，连续重复两次才认定翻不动了。
-            repeat += 1
-            say(f"第 {i} 屏与之前某屏重复（第 {repeat} 次）")
-            if repeat >= 2:
-                say("连续重复同一屏，轮播翻不动了，结束本轮")
+            # 轮播切换中可能暂时读到空屏。继续滑并在下方识别应用抽屉，
+            # 不能像旧逻辑一样首屏为空就结束整轮复查。
+            empty_screens += 1
+            say(f"第 {i} 屏暂时没有卡片文案，继续翻智慧建议堆叠")
+            if empty_screens >= 3:
+                say("连续三屏没有卡片文案，结束本轮")
                 return None
-        seen.add(fingerprint)
+        else:
+            empty_screens = 0
+            say(f"第 {i} 屏不是目标卡：{' / '.join(texts[:4])}")
+            if fingerprint in seen:
+                # 动态轮播翻回旧卡后还可能再翻出目标卡。
+                repeat += 1
+                say(f"第 {i} 屏与之前某屏重复（第 {repeat} 次）")
+                if repeat >= 2:
+                    say("连续重复同一屏，轮播翻不动了，结束本轮")
+                    return None
+            seen.add(fingerprint)
         if i == swipes:
             break
 
@@ -451,7 +451,7 @@ def probe_home(dev: Device, keywords, *, swipes: int = MAX_SWIPES,
                 say("退出后仍然在应用抽屉里，结束本轮")
                 return None
             # 退出后卡片文案跟滑之前一模一样 = 只有一张卡，翻不动了。
-            if tuple(sorted(_plate_of(nodes, box))) == fingerprint:
+            if fingerprint and tuple(sorted(_plate_of(nodes, box))) == fingerprint:
                 say("小部件里只有这一张卡片，翻不动堆叠，不再滑动")
                 return None
         box = find_widget(nodes) or box

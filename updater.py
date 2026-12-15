@@ -2,13 +2,16 @@
 
 为什么不做「每次下整个 exe」
 --------------------------------------------------
-单文件 exe 是 200 MB：PIL/ffmpeg/前端卡片图全塞在一个自解压包里，改一行
+单文件 exe 是 200 MB：PIL/前端卡片图全塞在一个自解压包里，改一行
 Python 也得整包重下。换成目录式（默认构建）之后实测：
 
     手机遥控台.exe            7 MB   ← 全部 Python 代码+依赖就在这
-    _internal/imageio_ffmpeg 105 MB   ← 基本永不变化
     _internal/web             45 MB   ← 只有前端改版时才变
     _internal/adb / scrcpy    17 MB   ← 永不变化
+
+ffmpeg（约 105 MB）从 v1.7.10 起不再进包：只有「视频省存储卡片」一个场景用它，
+改为首次使用时由 ffmpeg_tool.py 下载到状态目录。老安装升级时 plan() 会把它
+算进 remove（落在 managed_prefixes 下）自动删掉。
 
 所以日常改代码的更新只动那个 7 MB 的 exe；只有改前端时才多 1 MB 左右的
 hash 资源。按文件哈希做差集，一次更新通常 7~10 MB，而不是 200 MB。

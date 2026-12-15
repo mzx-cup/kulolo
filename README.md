@@ -2490,18 +2490,19 @@ adb shell am start-foreground-service --user 0 \
 2. 打开天气 App 并下拉刷新一次（首次会依次弹 GDPR「同意」页和系统定位授权页，自动点掉）
 3. 系统时间调到当天 12 点前（默认 11:28）
 4. `logcat` 查 `WeatherMemorySimulator|isAbnormalFromMemory|ingest normalized.*weather|SmartTrafficWeatherJudge`
-5. 发 `am startservice -n com.transsion.atomicbrain/.debug.DebugService -a brain.intent.action.DISPATCH_EVENT --es action_type simulate_weather_memory --es target_date <设备当天> --ei abnormal_type <7/10/12/15>`
+5. 直接把当天异常天气写入 atomicbrain 的 MMKV 天气记忆（复用已安装的包）
 6. 设「当前时间 + 1 分钟」闹钟 → 息屏等响 → 关闹钟 → 解锁回桌面
 
 > 闹钟时间必须**现读设备时钟**再 +1 分钟。用流程开始时算好的时刻会落在过去
 > （开天气 App + 刷新的耗时会让它过期），时钟会把它排到第二天。
 
-**第 5 步那条命令在本版本 App 上不生效** —— `simulate_weather_memory` 这个 action 在
+旧流程的 `simulate_weather_memory` 命令在本版本 App 上不生效 —— 这个 action 在
 17.10.00.101 / 17.11.00.104 里都不存在，`DebugService` 收到会打
 `E TAB.RuleActionHandler: handleTestDataAction: unknown action_type=simulate_weather_memory`。
 全 dex 扫 `simulate` / `weather_memory` / `abnormal_type` / `target_date` 都是 0 命中；
-本地 6 个 atomicbrain APK（含共享路径两个）全扫也都是 0 命中。所以代码里仍然**照原样发一次**
-并把结果如实记进 `simulate_detail`，然后改走下面这条真正能生效的路子。
+本地 6 个 atomicbrain APK（含共享路径两个）全扫也都是 0 命中。现在不再发送这条
+命令：它会进入公共直投通道，在某些固件上连带触发 DemoHost 的自动下载安装，
+而智能路况真实链路完全不需要 DemoHost。
 
 #### 真正生效的做法：直接改 MMKV 里的天气记忆
 
@@ -2565,9 +2566,9 @@ MMKV 文件格式：`[u32 actualSize][u32 seed]` + 逐条
 #### 万一没出卡：自动清当日计数重试一次
 
 ability 22 每天只给 1 次额度。第一次跑满 `wait_sec` 还没看到卡片时，
-`retry_on_miss=True` 会进一次调试页点「清理智能路况当日计数」，
-再重新注入天气记忆 + 重设闹钟跑第二遍。**只有这条重试路径会打开调试页**，正常链路不碰它。
-另外 `clear_day_count()` 也能不开界面就把 `brain_SP` 里 `<YYYY-MM-DD>-10058`
+`retry_on_miss=True` 会用 `clear_day_count()` 直接清理智能路况当日计数，
+再重新注入天气记忆 + 重设闹钟跑第二遍；两轮都不打开调试页，也不需要重装 APK。
+该函数把 `brain_SP` 里 `<YYYY-MM-DD>-10058`
 的计数从 1 改回 0（brain_SP 的值是定长 int32、没有 `recordLen` 那层，改完同样要重算 `.crc`）。
 
 #### 实测结果：三语言全部通过（历史；mock/direct 两条路径已删除）

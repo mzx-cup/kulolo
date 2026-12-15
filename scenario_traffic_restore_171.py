@@ -12,11 +12,16 @@ SPEC = {
     # 「交通恢复」放最前，其次英文与阿语；裸「交通」会误认管制卡，绝不能用。
     "keywords": (
         "交通恢复", "道路通行已恢复", "通行恢复正常",
-        "Traffic Restored", "Traffic Restore", "Road Reopened",
+        "Traffic Restored", "Traffic has returned to normal", "Traffic Restore", "Road Reopened",
         "استعادة المرور",
     ),
-    "fallback": ({"country": "NG", "city": "Lagos"}, {"country": "NG", "city": "Abuja"},
-                 {"country": "KE", "city": "Nairobi"}),
+    # 实测（LK7K · 测试环境 · 2026-12-14）：交通公告只有 NG 有数据——Lagos、Ibadan
+    # 能拉到；Abuja、Onitsha、Port Harcourt、Kano、Kaduna 拉不到；KE 也没有。
+    # 有数据的排前面，某个城市没有公告时骨架会自动换下一个城市重试。
+    "fallback": ({"country": "NG", "city": "Lagos"}, {"country": "NG", "city": "Ibadan"},
+                 {"country": "NG", "city": "Abuja"}, {"country": "NG", "city": "Onitsha"},
+                 {"country": "NG", "city": "Port Harcourt"}, {"country": "NG", "city": "Kano"},
+                 {"country": "NG", "city": "Kaduna"}, {"country": "KE", "city": "Nairobi"}),
     "day_offsets": (0,),
 }
 

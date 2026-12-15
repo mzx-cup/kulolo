@@ -4,6 +4,7 @@ import { STORAGE_KEYS, readJSON, readText, writeJSON, writeText } from "@/lib/st
 import { toast } from "./toast";
 import { resetParams } from "./params";
 import { applyRunMemory, resetRunUi } from "./session";
+import { rememberScenario } from "@/lib/viewMemory";
 
 /** 分组强调色。顺序有讲究：先匹配到的赢，所以「节日」要排在「重要日」前面，
  *  否则「节日祝福卡片」会先被「重要|日历」那条吃掉。 */
@@ -104,8 +105,15 @@ export function isBusy(): boolean {
   return state.starting || state.running;
 }
 
-/** 切换场景。运行时默认拒绝（除非 force），silent 时不弹提示也不播切换动画。 */
-export function selectScenario(id: string, opts: { force?: boolean; silent?: boolean } = {}): boolean {
+/** 切换场景。运行时默认拒绝（除非 force），silent 时不弹提示也不播切换动画。
+ *
+ *  `auto` = 这次不是用户点的，而是切台时自动对到「这台设备正在跑的卡」
+ *  或「这台设备上次停留的卡」（见 run.ts switchView）。这种切换照常要
+ *  落地选择，但不该进「最近使用」—— 用户没点过它，塞进去会挤掉真点过的。 */
+export function selectScenario(
+  id: string,
+  opts: { force?: boolean; silent?: boolean; auto?: boolean; memory?: boolean } = {},
+): boolean {
   if (isBusy() && !opts.force) {
     if (!opts.silent) toast("运行中，结束后再切换场景", true);
     return false;
@@ -149,7 +157,12 @@ export function selectScenario(id: string, opts: { force?: boolean; silent?: boo
 
   document.title = `${s.title} · 手机遥控台`;
   writeText(STORAGE_KEYS.last, s.id);
-  addRecent(s.id);
+  if (!opts.auto) addRecent(s.id);
+  /* 按串号记一笔：切回这台设备时回到这个位置（多机并发时全局只有一个
+     ui.lastScenario，不分台记就会串台）。
+     memory: false 是给启动时「恢复上次选中的场景」用的 —— 那是全局偏好，
+     不是用户在这台设备上的动作，记进去会把该设备自己的停留位置冲掉。 */
+  if (opts.memory !== false) rememberScenario(state.selectedSerial, s.id);
   return true;
 }
 

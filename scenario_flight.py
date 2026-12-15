@@ -134,7 +134,9 @@ CARD_KEYWORDS = (
 # 放进 cardData，宿主再按这个名字去 TPK 里取页面。
 #
 # TPK 自带 i18n 只有 ``flight_delayed``（zh「延误」/ en「Delayed」），
-# 没有阿语文件，所以阿语这条我们自己填。
+# 没有阿语文件，所以阿语这条我们自己填（**仅 mock 直投有效**）。
+# 真实链路（_run_real）阿语系统同样回退英文，命中靠 flight_no + "delayed"/"check in"，
+# 见 _run_real 里 words 的注释。
 DELAY_LABEL = {"zh": "延误", "en": "Delayed", "ar": "مؤجل"}
 
 # 黄方块的样式（三个语言通用，取自 index_depart_delay.json 的 data 块）

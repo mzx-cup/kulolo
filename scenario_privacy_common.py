@@ -448,7 +448,12 @@ def run_stages(dev: Device, r: Runner, *, scenario_id: str, trigger_no: int,
         failure = exc
     finally:
         _restore_screen(dev, r, original_timeout)
-        if time_touched and fast_clock.read_auto_time(dev) == "0":
+        # 出卡成功后**不恢复自动校时**（用户 2026-12-14 要求）：一恢复，联网 NITZ
+        # 几秒内把时钟拉回真实时间，刚出的卡当场过期 / 错位，用户看到的就是
+        # 「跑完了但没卡」。只有失败（failure 非空）才恢复，避免把后续场景留在
+        # 错误日期上。想校正时钟点设备面板的「恢复自动校时」。
+        if (time_touched and failure is not None
+                and fast_clock.read_auto_time(dev) == "0"):
             try:
                 restored = fast_clock.restore_auto_time(dev, log=r.log)
                 if not restored.get("ok"):

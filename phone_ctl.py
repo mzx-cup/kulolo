@@ -775,8 +775,9 @@ class Device:
         rid_tail = {(n.rid or "").split("/")[-1] for n in nodes}
         if any(t in rid_tail for t in HOME_PAGE_RIDS):
             return True
-        texts = {(n.text or "").strip().lower() for n in nodes}
-        return any(t.lower() in texts for t in HOME_PAGE_TEXTS)
+        labels = {(value or "").strip().lower()
+                  for n in nodes for value in (n.text, n.desc)}
+        return any(t.lower() in labels for t in HOME_PAGE_TEXTS)
 
     def goto_launcher_home(self, max_presses: int = 3,
                            settle: float = 0.8) -> bool:

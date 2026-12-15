@@ -6,6 +6,7 @@ import type { RunEvent, RunSnapshot } from "@/types/api";
 import { collectParams, setParam, usesTrainQuota } from "./params";
 import { toast } from "./toast";
 import { isBusy, selectScenario } from "./catalog";
+import { recallScenario, rememberScenario } from "@/lib/viewMemory";
 import { refreshCards } from "./device";
 import { setShot, shotStateRefresh } from "./shot";
 import { capsOf, labelOf, multiRun, multiTargets, noteCard, syncRuns } from "./multi";
@@ -73,6 +74,30 @@ async function switchView(serial: string | null): Promise<void> {
   adoptView();
   resetRunUi();
   const run = serial ? (state.multiRuns[serial] ?? null) : null;
+
+  /* 自动对到「这一台自己的卡片」：
+   *   1) 这一台正在跑 → 直接跳到它正在触发的那张卡（看的就是它的现场，
+   *      停在上一台的卡上只会让人以为跑的是别的场景）；
+   *   2) 没在跑 → 回到上次离开这一台时停留的那张卡（按串号记，
+   *      见 lib/viewMemory.ts）。从没看过这台就保持现状，不乱跳。
+   *  必须是 force：主界面可能正挂着上一台的运行态，isBusy() 会把普通
+   *  selectScenario 挡掉；auto 则保证这种切换不污染「最近使用」。 */
+  if (serial) {
+    /* running 时优先认快照里的 scenario；它为空（页面刷新后后端那轮还没写上
+       场景名）才退回停留记录。 */
+    const want = (run?.running && run.scenario) || recallScenario(serial);
+    if (want && want !== state.selected?.id && state.scenarios.some((s) => s.id === want)) {
+      if (selectScenario(want, { force: true, silent: true, auto: true })) {
+        appendLine(
+          "detail",
+          run?.running
+            ? `已自动切到这台正在触发的卡片：${state.selected?.title || want}`
+            : `已回到上次停留的卡片：${state.selected?.title || want}`,
+        );
+      }
+    }
+  }
+
   if (serial) setRunOwner(run?.scenario || state.selected?.id || null);
   if (run?.running) {
     /* 本台正在跑：wasRunning 已置 true，poll 的开始边沿不会再触发，
@@ -366,6 +391,9 @@ export async function poll(): Promise<void> {
      这一批是切台之前拉回来的，新旧两台的现场会混在一起，直接丢弃：
      不推游标、不渲染 —— 重放拉的是全量，这一批里的东西它全都有。 */
   if (view !== lastView) {
+    /* 离开上一台之前先把它停在哪儿记下来 —— 此刻 state.selected 还是
+       上一台的卡，switchView 之后才会被自动切换改掉。 */
+    rememberScenario(lastView, state.selected?.id);
     lastView = view;
     void switchView(view);
     return;

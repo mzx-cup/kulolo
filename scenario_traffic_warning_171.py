@@ -17,15 +17,17 @@ SPEC = {
     # 不要写裸的「交通」——交通恢复卡也有这两个字，会误认。
     "keywords": (
         "交通管制", "道路封闭", "绕行",
-        "Traffic Control", "Road Closure", "Traffic Advisory",
+        "Traffic Control", "Please plan a detour", "Road Closure", "Traffic Advisory",
         "تحكم المرور",
     ),
-    # 菲律宾这两个市的公告实测都能拉到交通管制；Rizal 兜底是因为它是
-    # scenario_power_outage_171 的默认值、测试环境对它一定有条目。
-    # 实测（LK7k · 测试环境）：交通公告只有 NG 有数据，PH 一条都拉不到。
-    # 这正是用户说的「停水停电交通管制的国家码、city 不一致」。
-    "fallback": ({"country": "NG", "city": "Lagos"}, {"country": "NG", "city": "Abuja"},
-                 {"country": "KE", "city": "Nairobi"}),
+    # 实测（LK7K · 测试环境 · 2026-12-14）：交通公告只有 NG 有数据——Lagos、Ibadan
+    # 能拉到；Abuja、Onitsha、Port Harcourt、Kano、Kaduna 拉不到；KE 也没有（PH 一条都
+    # 拉不到）。有数据的排前面，其余留作换城市的备选：某个城市没有公告时骨架会
+    # 自动换下一个城市重试。这正是用户说的「停水停电交通管制的国家码、city 不一致」。
+    "fallback": ({"country": "NG", "city": "Lagos"}, {"country": "NG", "city": "Ibadan"},
+                 {"country": "NG", "city": "Abuja"}, {"country": "NG", "city": "Onitsha"},
+                 {"country": "NG", "city": "Port Harcourt"}, {"country": "NG", "city": "Kano"},
+                 {"country": "NG", "city": "Kaduna"}, {"country": "KE", "city": "Nairobi"}),
     # 公告数据是按天生成的，只要当天那份；换日期没用，别浪费时间。
     "day_offsets": (0,),
 }

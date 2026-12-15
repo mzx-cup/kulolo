@@ -24,6 +24,12 @@ export default defineConfig({
     cssCodeSplit: false,
     sourcemap: false,
     rollupOptions: {
+      /* 两个入口：主窗口 index.html 和悬浮小窗 mini.html。
+         共用同一份 CSS（cssCodeSplit=false），所以小窗样式全部挂在 .mini-root 下。 */
+      input: {
+        index: "index.html",
+        mini: "mini.html",
+      },
       output: {
         entryFileNames: "assets/[name]-[hash].js",
         chunkFileNames: "assets/[name]-[hash].js",

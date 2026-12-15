@@ -15,29 +15,26 @@
 直投卡片两种方式已删除 —— mock 出的卡没有动效（安装包太旧），直投绕开
 规则引擎不算真实链路；也不再下载那个老安装包。只保留下面这条：
 
-**real**（真实链路，用户给的原始步骤）
-  1. 装同一个包（没装才装）
+**real**（真实链路）
+  1. 检查手机上已有的 atomicbrain 是否可写天气记忆，不安装或覆盖 APK
   2. 打开「天气」App（`com.rlk.weathers`），让天气快照进记忆
   3. 系统时间调到当天 12 点前
   4. `logcat | grep -Ei 'WeatherMemorySimulator|isAbnormalFromMemory|
      ingest normalized.*weather|SmartTrafficWeatherJudge'` 看注入情况
-  5. `am startservice -n .../.debug.DebugService -a brain.intent.action.DISPATCH_EVENT
-     --es action_type simulate_weather_memory --es target_date <当天> --ei abnormal_type 7`
-     （示例里的 2026-08-04 要换成设备当天）
+  5. 直接写入当天异常天气的 MMKV 记忆
   6. 设一个「当前时间下一分钟」的闹钟，息屏等它响
   7. 响铃后关掉闹钟（这一步就是 ability 2 读的 dismiss_latch），解锁回桌面
 
-**关于第 5 步的现实情况（实测，别当成 bug）**：
+**为什么不发 simulate_weather_memory**：
 `simulate_weather_memory` 在 17.10.00.101 与 17.11.00.104 里都**不存在** ——
 26 个 dex 里 `simulate` 前缀 0 命中，发了只会得到
 `TAB.RuleActionHandler: handleTestDataAction: unknown action_type=simulate_weather_memory`。
 DebugService 支持的四条分支（`memory` / `mock_json` / `percept` / `query`）也都写不进
 规则判定读的那份天气记忆（已逐条实测，见 `inject_weather_memory` 上方注释）。
 
-所以本模块仍然会**照用户给的命令原样发一次**（并记录返回值/日志，用户能看到真实反馈），
-然后直接把「当天 abnormalWeatherType=<type>」写进 App 自己的天气记忆
+本模块直接把「当天 abnormalWeatherType=<type>」写进 App 自己的天气记忆
 （MMKV `memory_current_status` 的 `memory.current.status.weather` 键），
-这样 `abnormal_type` 参数能真正生效，且**全程不打开 test brain 软件**。
+这样 `abnormal_type` 参数能真正生效，且不经会自动安装 DemoHost 的直投通道。
 
 闹钟那一段仍然走真实链路：设「当前时间 + 1 分钟」的闹钟 → 息屏等它响 →
 关掉闹钟（这一步就是 ability 2 读的 dismiss_latch）→ 解锁回桌面。
@@ -46,6 +43,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import locale_kit
 import os
 import re
 import struct
@@ -54,7 +52,6 @@ import tempfile
 import time
 import zlib
 
-import card_inject
 import card_probe
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
@@ -71,19 +68,10 @@ from scenario_birthday import (
 from scenario_power_saving import (
     card_dispatched,
     match_card,
-    open_debug_page,
     screen_off_and_unlock,
     wait_card,
 )
 
-# ── 调试页（TransAtomicBrain 17.10.00.101 起）智能路况区的控件 ──────────────
-RID_RESET_TRAFFIC = "com.transsion.atomicbrain:id/btn_reset_smart_traffic_day_count"
-RID_QUERY_TRAFFIC = "com.transsion.atomicbrain:id/btn_query_smart_traffic_state"
-RID_TRAFFIC_RESULT = "com.transsion.atomicbrain:id/text_smart_traffic_mock_result"
-
-# ── 事件投递 ────────────────────────────────────────────────────────────
-# 组件/action 不写死：新固件裁掉了 .debug.DebugService，实际入口可能是
-# DemoHost 的 .RuleMockService，由 card_inject.resolve_channel 运行时挑。
 
 # ── 天气 ────────────────────────────────────────────────────────────────
 WEATHER_PKG = "com.rlk.weathers"
@@ -151,10 +139,7 @@ TRAFFIC_KEYWORDS = (
 def _ensure_awake(dev: Device, r: Runner) -> None:
     """保证屏幕亮着且已解锁。
 
-    这台 X6766 的灭屏超时很短，滚调试页（十几轮 swipe、每轮一次 dump）走完
-    可能就自己黑屏了；一黑屏 `uiautomator dump` 立刻拿不到控件树，
-    报「控件树为空（落盘式 dump 也没拿到内容）」（实测）。
-    所以每次操作前都先 `stayon(True)` + 唤醒 + 解锁，成本很低。
+    设备灭屏后 `uiautomator dump` 会读不到控件树，所以先唤醒并解锁。
     """
     dev.stayon(True)
     if not dev.screen_on():
@@ -299,13 +284,39 @@ def _mmkv_build(seed: bytes, entries: list[list[bytes]], cap: int = 8192) -> byt
     return bytes(out)
 
 
+def _mmkv_access(dev: Device) -> str:
+    """root ADB 直接访问私有文件；普通 ADB 使用可调试包的 run-as。"""
+    cached = getattr(dev, "_smart_traffic_mmkv_access", "")
+    if cached:
+        return cached
+    if (dev.shell("id") or "").strip().startswith("uid=0("):
+        access = "root"
+    else:
+        probe = subprocess.run(
+            ["adb", "-s", dev.serial, "shell", "run-as", ATOMIC_PACKAGE, "id"],
+            capture_output=True, text=True, timeout=15,
+        )
+        if probe.returncode != 0 or "uid=" not in probe.stdout:
+            detail = (probe.stderr or probe.stdout).strip()[:160]
+            raise UiError(
+                f"无法读取 {ATOMIC_PACKAGE} 的天气记忆：设备没有 root ADB，"
+                f"run-as 也不可用（{detail or '权限检查失败'}）。")
+        access = "run-as"
+    dev._smart_traffic_mmkv_access = access
+    return access
+
+
 def _run_as_cat(dev: Device, path: str) -> bytes:
-    """用 `run-as <pkg> cat` 读 App 私有文件（app 必须 debuggable）。"""
+    """按设备权限读取 App 私有文件的原始二进制。"""
     serial = getattr(dev, "serial", "")
+    command = (["cat", path] if _mmkv_access(dev) == "root"
+               else ["run-as", ATOMIC_PACKAGE, "cat", path])
     proc = subprocess.run(
-        ["adb", "-s", serial, "exec-out", "run-as", ATOMIC_PACKAGE, "cat", path],
+        ["adb", "-s", serial, "exec-out", *command],
         capture_output=True, timeout=60,
     )
+    if proc.returncode != 0:
+        raise UiError(f"读取 {path} 失败：{proc.stderr.decode('utf-8', 'replace')[:180]}")
     return proc.stdout or b""
 
 
@@ -340,9 +351,15 @@ def _run_as_put_chain(dev: Device, items: list[tuple[str, bytes]]) -> None:
                 except OSError:
                     pass
 
-        parts = [f"am force-stop {ATOMIC_PACKAGE}", "sleep 1"]
+        root = _mmkv_access(dev) == "root"
+        parts = ["set -e", f"am force-stop {ATOMIC_PACKAGE}", "sleep 1"]
         for path, remote in staged:
-            parts.append(f"run-as {ATOMIC_PACKAGE} cp {remote} {path}")
+            if root:
+                # 只覆盖已有文件；cp 原地截断保留 app 用户和 SELinux 标签。
+                parts.append(f"test -f {path}")
+                parts.append(f"cp {remote} {path}")
+            else:
+                parts.append(f"run-as {ATOMIC_PACKAGE} cp {remote} {path}")
         # 写完立刻再停一次，把刚被拉起来的进程掐掉，断掉它回刷旧状态的路
         parts.append(f"am force-stop {ATOMIC_PACKAGE}")
         parts.append("echo MMKV_COPIED")
@@ -377,12 +394,17 @@ def device_now_ms(dev: Device) -> int:
 
 def weather_memory_payload(target: _dt.date, abnormal_type: int,
                            event_time_ms: int | None = None,
-                           city: str = "Debug City") -> dict:
+                           city: str = "Debug City", locale: str = "zh") -> dict:
     """按天气 App 真实落地形状构造一条「当天异常天气」记忆。
 
     `event_time_ms` 必须是**设备**时钟（见 `device_now_ms`），不要用 PC 的。
     """
-    name_of = {7: "暴雨", 10: "大雨", 12: "中雨", 15: "雷雨"}
+    names = {
+        "zh": {7: "暴雨", 10: "大雨", 12: "中雨", 15: "雷雨"},
+        "en": {7: "Heavy rain", 10: "Heavy rain", 12: "Moderate rain", 15: "Thunderstorm"},
+        "ar": {7: "أمطار غزيرة", 10: "أمطار غزيرة", 12: "أمطار معتدلة", 15: "عاصفة رعدية"},
+    }
+    name_of = names.get(locale_kit.locale_family(locale), names["zh"])
     inner = {
         "kind": "SUCCESS",
         "weather": {
@@ -449,8 +471,7 @@ def clear_day_count(dev: Device, r: Runner) -> bool:
     那 1200 多条记录（其中大量是定长二进制）。
 
     实测：改完启动 App，调试页自检显示 `count=0`，规则立刻可评。
-    用户 m11067 允许「没出卡时进 test brain 清当日计数」，但既然能直接改文件，
-    就优先走这条路 —— 少一次界面操作，也不受滚动位置漂移影响。
+    没出卡时也复用这条文件路径，不进入调试页，不依赖某个 APK 的按钮。
     """
     key = f"{device_date(dev).isoformat()}-{RULE_ID}".encode()
     r.step(f"清掉 rule {RULE_ID} 的当日计数（{key.decode()}）")
@@ -537,8 +558,9 @@ def _clear_weather_caches(dev: Device, r: Runner) -> None:
     它才是天气/地理哈希缓存的真正落点；只清 `weather_sdk_cache.db` 没用，
     清完之后 30 秒内不再有记录被 append（`_t_frz3.py` 实测）。
     """
+    prefix = "" if _mmkv_access(dev) == "root" else f"run-as {ATOMIC_PACKAGE} "
     for name in WEATHER_CACHE_FILES:
-        dev.shell(f"run-as {ATOMIC_PACKAGE} rm -f {WEATHER_DB_DIR}/{name}")
+        dev.shell(f"{prefix}rm -f {WEATHER_DB_DIR}/{name}")
     r.log(f"已清掉天气/地理缓存（{len(WEATHER_CACHE_FILES)} 个文件）")
 
 
@@ -573,7 +595,9 @@ def inject_weather_memory(dev: Device, r: Runner, target: _dt.date,
 
     payload = weather_memory_payload(
         target, int(abnormal_type),
-        event_time_ms=device_now_ms(dev) + MEMORY_TIME_LEAD_MS)
+        event_time_ms=device_now_ms(dev) + MEMORY_TIME_LEAD_MS,
+        locale=dev.shell("settings get system system_locales") or
+               dev.shell("getprop persist.sys.locale"))
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
     # --- 条件 1、2：冻天气 App + 断网 ---
@@ -705,54 +729,6 @@ def _ensure_network(dev: Device, r: Runner) -> None:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-# 调试页操作
-# ══════════════════════════════════════════════════════════════════════════
-def scroll_to_traffic(dev: Device, r: Runner, max_rounds: int = 14) -> None:
-    """滚到调试页底部的智能路况区，直到「清理当日计数」按钮出现在屏内。"""
-    r.step("滚到调试页底部的「智能路况」区域")
-    w, h = dev.screen_size()
-    for i in range(1, max_rounds + 1):
-        _ensure_awake(dev, r)          # 灭屏会让 dump 直接失败，每轮先兜一下
-        node = dev.find_opt(rid=RID_RESET_TRAFFIC)
-        if node is not None and 0 < node.center[1] < h - 40:
-            r.ok(f"已滚到智能路况区（第 {i} 次后按钮在 {node.center}）")
-            return
-        dev.swipe(w // 2, int(h * 0.80), w // 2, int(h * 0.32), 280)
-        time.sleep(0.7)
-    raise UiError(
-        "滑了 %d 次仍没看到「清理智能路况当日计数」按钮。"
-        "请确认设备上装的是 TransAtomicBrain_full_signed(5).apk（17.10.00.101），"
-        "旧包 17.11.00.104 的调试页里没有智能路况这一块。" % max_rounds)
-
-
-def tap_traffic_button(dev: Device, r: Runner, rid: str, label: str) -> None:
-    """按 resource-id 点智能路况区的按钮（找不到时退回按文案找）。"""
-    r.step(f"点击「{label}」")
-    _ensure_awake(dev, r)
-    try:
-        node = dev.wait_node(rid=rid, timeout=10.0)
-    except UiError:
-        r.log(f"按 resource-id {rid} 没找到，改按文案「{label}」查找")
-        node = dev.wait_node(text=label, timeout=6.0)
-    dev.tap_node(node, 0.8)
-    time.sleep(1.2)
-    r.ok(f"已点击，控件在 {node.center}")
-
-
-def read_traffic_result(dev: Device, timeout: float = 8.0) -> str:
-    """读 `text_smart_traffic_mock_result` 里的结果文本（`\\n` 是换行）。"""
-    deadline = time.time() + timeout
-    text = ""
-    while time.time() < deadline:
-        node = dev.find_opt(rid=RID_TRAFFIC_RESULT)
-        text = ((node.text or node.desc or "") if node else "").strip()
-        if text:
-            return text
-        time.sleep(0.6)
-    return text
-
-
-# ══════════════════════════════════════════════════════════════════════════
 # 天气记忆注入
 # ══════════════════════════════════════════════════════════════════════════
 def _weather_home_ready(nodes: list) -> bool:
@@ -868,48 +844,6 @@ def weather_logs(dev: Device) -> list[str]:
     """执行用户给的那条 logcat grep，返回命中的行。"""
     out = dev.shell(f'logcat -d | grep -Ei "{WEATHER_LOG_GREP}"')
     return [ln.strip() for ln in out.splitlines() if ln.strip()]
-
-
-def _dispatch(dev: Device, extras: list[str]) -> str:
-    """往直投通道发一条 mock 事件（组件/action 由 card_inject 运行时挑）。
-
-    早先这里写死过 ``am startservice -n .../.debug.DebugService -a
-    brain.intent.action.DISPATCH_EVENT``，在 17.00.00.119 这类裁掉调试入口的
-    release 包上必然回 ``Error: Not found; no service started.``。现在统一走
-    ``card_inject.dispatch_command``：老固件打 atomicbrain、新固件打 DemoHost，
-    命令形态（start-service）一致。
-    """
-    out, _component = card_inject.dispatch_command(dev, extras)
-    return out
-
-
-def dispatch_simulate_weather(dev: Device, r: Runner, target: _dt.date,
-                              abnormal_type: int = ABNORMAL_TYPE) -> tuple[bool, str]:
-    """用户给的原命令：`action_type=simulate_weather_memory`（日期换成设备当天）。
-
-    返回 (是否被接受, 原始输出说明)。已知 17.10.00.101 上会返回
-    `unknown action_type=simulate_weather_memory`，这里如实记录、不抛错。
-    """
-    r.step(f"发 simulate_weather_memory（target_date={target.isoformat()} "
-           f"abnormal_type={int(abnormal_type)}）")
-    dev.shell("logcat -c")
-    out = _dispatch(dev, [
-        "--es", "action_type", "simulate_weather_memory",
-        "--es", "target_date", target.isoformat(),
-        "--ei", "abnormal_type", str(int(abnormal_type)),
-    ])
-    time.sleep(1.5)
-    log = dev.shell("logcat -d -s TAB.RuleActionHandler:D TAB.DebugUtils:D")
-    if "unknown action_type" in log:
-        r.log("这台设备上的 atomicbrain 不认识 simulate_weather_memory"
-              "（该 action 在 17.10.00.101 / 17.11.00.104 里都不存在），"
-              "改用直接写天气记忆的方式")
-        return False, "unknown action_type=simulate_weather_memory"
-    if "Error" in out or "Exception" in out:
-        r.log(f"am startservice 返回异常：{out.strip()[:200]}")
-        return False, out.strip()[:200]
-    r.ok("simulate_weather_memory 已被接受")
-    return True, out.strip()[:200]
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -1239,17 +1173,18 @@ def _ensure_atomic_present(dev: Device, r: Runner) -> None:
     以前这里调 `ensure_installed`，版本不够就从网络共享拉
     `TransAtomicBrain_full_signed(5).apk`。用户 m00239 明确说那个包太旧
     （mock 触发的卡没有动效）、别再下载，所以只做存在性检查。
-    MMKV 注入要 `run-as`，需要 debuggable 的包；系统自带包如果不可调试，
-    `inject_weather_memory` 会在写入时报错，那属于环境问题、不在这里兜。
+    MMKV 注入需要 root ADB 或可调试包的 `run-as`，无需重装 APK。
     """
     out = (dev.shell(f"pm path {ATOMIC_PACKAGE}") or "").strip()
     if "package:" not in out:
         raise UiError(
             f"{ATOMIC_PACKAGE} 没安装，真实链路跑不了。"
             "按用户要求不会自动下载安装包，请手动装好可用的 atomicbrain。")
+    access = _mmkv_access(dev)
     code = (dev.shell(f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionCode")
             or "").strip()
-    r.log(f"atomicbrain 在位：{out.splitlines()[0][:120]}（{code or '版本未知'}）")
+    r.log(f"atomicbrain 在位：{out.splitlines()[0][:120]}（{code or '版本未知'}；"
+          f"MMKV 访问方式 {access}）")
 
 
 def run_real(dev: Device, r: Runner, *,
@@ -1266,18 +1201,13 @@ def run_real(dev: Device, r: Runner, *,
     3) 系统时间调到当天 12 点前
     4) `logcat | grep -Ei 'WeatherMemorySimulator|isAbnormalFromMemory|
        ingest normalized.*weather|SmartTrafficWeatherJudge'` 看注入情况
-    5) 把「当天 abnormalWeatherType=<abnormal_type>」直接写进 App 的天气记忆
-       —— 用户给的 `simulate_weather_memory` 命令在 17.10.00.101 / 17.11.00.104
-       里都不存在（26 个 dex 里 `simulate` 0 命中），发过去只会得到
-       `unknown action_type=simulate_weather_memory`，所以这里仍然先照原样发一次
-       并把结果如实记进返回值，然后再用能真正生效的 MMKV 写入兜底。
+    5) 把「当天 abnormalWeatherType=<abnormal_type>」直接写进 App 的天气记忆。
+       不调用直投通道，也不安装 DemoHost。`simulate_weather_memory` 已知不受支持。
     6) 设「当前时间 + 1 分钟」闹钟 → 息屏等它响 → 关闹钟（写 dismiss_latch）
        → 解锁回桌面 → 出卡
 
-    `retry_on_miss`（用户 m11067 要求）：第一次没看到卡片时，允许进一次调试页
-    点「清理智能路况当日计数」（ability 22 每天只给 1 次，上次跑过就把额度用掉
-    了），再重新注入天气记忆 + 重设闹钟跑一遍。只有这条重试路径会打开调试页，
-    正常链路完全不碰它。
+    `retry_on_miss`：第一次没看到卡片时，用 `clear_day_count` 直接清当天
+    ability 22 计数，再注入天气记忆并重设闹钟。两轮都不打开调试页。
     """
     _ensure_atomic_present(dev, r)
     _ensure_network(dev, r)
@@ -1338,9 +1268,9 @@ def _run_real_body(dev: Device, r: Runner, target, abnormal_type: int,
         dumps = weather_logs(dev)
         r.log(f"再查一次命中 {len(dumps)} 行")
 
-    # 4) 用户给的原命令（日期换成设备当天、type 用参数）——照原样发一次
-    accepted, detail = dispatch_simulate_weather(
-        dev, r, target, abnormal_type=int(abnormal_type))
+    # 不发已知不受支持的 simulate_weather_memory。它会走公共直投通道，
+    # 在没有 DebugService 的固件上触发 DemoHost 自动下载安装；真实规则不需要它。
+    accepted, detail = False, "已跳过不受支持的调试命令，未调用直投通道"
 
     # 5) 先清掉当天额度（ability 22 每天只给 1 次，上一轮跑过就没了）。
     # 放在注入之前：清计数也要 force-stop + disable-user 一轮，放前面可以让
@@ -1394,31 +1324,24 @@ def _run_real_body(dev: Device, r: Runner, target, abnormal_type: int,
 
     retried = False
     if not hit and retry_on_miss:
-        # 兜底：清计数/写记忆这两步都可能被 App 的回刷冲掉。用户允许
-        # 「没出卡时进一次 test brain 清当日计数再重试」，所以这里走界面上的
-        # 那个按钮（比改文件更权威），然后重写一次记忆、重设闹钟再跑一遍。
+        # 重试时直接清 MMKV 的当日计数，不进调试页，也不要求另装测试 APK。
         retried = True
-        r.log("第一次没看到卡片，进调试页清一次「智能路况当日计数」再重试")
+        r.log("第一次没看到卡片，直接清当日计数并重写天气记忆后重试")
         try:
-            open_debug_page(dev, r)
-            scroll_to_traffic(dev, r)
-            tap_traffic_button(dev, r, RID_RESET_TRAFFIC,
-                               "清理智能路况当日计数（ABILITY 22 上限 1）")
-            reset_txt = read_traffic_result(dev).replace("\n", " / ")[:200]
-            r.log(f"清理结果：{reset_txt}")
+            clear_day_count(dev, r)
         except UiError as exc:
             r.log(f"清当日计数没成功（{exc}），直接按原样重试")
-        # 清计数会重启/切走 App，天气记忆可能被回滚，重新写一遍更稳。
-        # 注意：这里 `keep_frozen=True` 又会把天气 App 冻住、断网，重试那轮
-        # 结束后必须再放开一次，否则设备会留在没网络、天气 App 被禁用的状态。
+        # 重写后保持天气 App 和网络冻结到规则评完，避免天气云盖掉记忆。
         try:
-            memory_json = inject_weather_memory(
-                dev, r, target, int(abnormal_type), keep_frozen=True)
-        except UiError as exc:
-            r.log(f"重写天气记忆失败（{exc}），沿用上一次写入的结果")
-        restore_once()
-        alarm_at, rang, hit = _arm_alarm_and_wait(
-            dev, r, wait_sec=int(wait_sec), alarm_wait=int(alarm_wait))
+            try:
+                memory_json = inject_weather_memory(
+                    dev, r, target, int(abnormal_type), keep_frozen=True)
+            finally:
+                unfreeze_atomic(dev, r)
+            alarm_at, rang, hit = _arm_alarm_and_wait(
+                dev, r, wait_sec=int(wait_sec), alarm_wait=int(alarm_wait))
+        finally:
+            restore_once()
 
     return {
         "method": "real",
@@ -1518,12 +1441,19 @@ def run(dev: Device | None = None, emit=None, *,
         # 桌面第一屏根本看不见。这里翻一轮轮播把它翻出来：既让用户真的
         # 看到卡停在哪一屏，也把实拍图收进卡片库（以前 logcat 短路时
         # r.confirm() 不执行，卡片库就一直不更新）。
-        try:
-            found = card_probe.find_card_anywhere(
-                dev, TRAFFIC_KEYWORDS, log=r.log)
-        except UiError as exc:
-            found = None
-            r.log(f"翻轮播找卡片失败（不影响已触发的判定）：{exc}")
+        found = None
+        for scan in range(2):
+            r.check()
+            r.log(f"第 {scan + 1} 轮上滑智慧建议堆叠，查找智能路况卡片")
+            try:
+                found = card_probe.find_card_anywhere(
+                    dev, TRAFFIC_KEYWORDS, log=r.log)
+            except UiError as exc:
+                r.log(f"翻轮播找卡片失败：{exc}")
+            if found is not None:
+                break
+            if scan == 0:
+                time.sleep(2.0)
         if found is not None:
             shown = found.text
             out["card_where"] = found.where
@@ -1534,14 +1464,13 @@ def run(dev: Device | None = None, emit=None, *,
             r.pre_hit = found
             ok = r.confirm()
         else:
-            r.log("轮播里没认出这张卡，桌面已停在智慧建议首页")
-            ok = True
+            raise UiError("日志显示智能路况已触发，但两轮上滑智慧建议堆叠后"
+                          "仍未在桌面看到卡片；不能确认抽卡成功。")
     else:
         ok = r.confirm()
     if not ok:
         hint = (
-            "常见原因：①这个版本的 atomicbrain 不认识 simulate_weather_memory，"
-            "天气接口也不下发 abnormalWeatherType，记忆里进不了白名单值；"
+            "常见原因：①天气记忆没有保持白名单内的异常天气值；"
             "②闹钟没响或没被关掉，dismiss_latch 没写入；"
             "③当天额度已用掉（ability 22 每天 1 次）")
         raise UiError(
@@ -1559,8 +1488,7 @@ def run(dev: Device | None = None, emit=None, *,
     seen = "智慧建议出现「智能路况」" if hit else "但桌面上没有等到卡片"
     out["summary"] = (
         f"完成真实链路（全程没打开 test brain）：打开天气 App → 系统时间调到当天 "
-        f"{int(hour):02d}:{int(minute):02d}（12 点前）→ 发 simulate_weather_memory"
-        f"（{'被接受' if out.get('simulate_accepted') else '该版本不认识这个 action'}）→ "
+        f"{int(hour):02d}:{int(minute):02d}（12 点前）→ 写入天气记忆 → "
         f"设 {out.get('alarm_at')} 的闹钟 → "
         f"息屏等响（{'已响并关闭' if out.get('alarm_rang') else '未响'}）→ "
         f"解锁回桌面 → {seen}。")

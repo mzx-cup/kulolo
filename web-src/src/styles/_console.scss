@@ -1,0 +1,376 @@
+// 底部「执行控制台」抽屉：执行序列 + 运行日志
+//
+// 为什么有这个东西：原来步骤/日志排在「最近使用」下面，和舞台、设备舱
+// 连成一条竖线 —— 想看运行日志必须往下滑，而能滚页的只剩页面边缝
+// （舞台把滚轮吃了）。现在这三样在抽屉档位下钉在视口底部，页面怎么滚
+// 它们都在；想回到老样子点「停靠页面」。
+//
+// 档位（class 挂在 .flow 上，DOM 结构不变）：
+//   console-inline  停靠页面，grid-area: flow，原来的位置
+//   console-folded  只留一条 46px 状态条
+//   console-half    半开，正文 250px
+//   console-full    全开，正文 46vh
+//
+// 抽屉档位下 .flow 已经被 <Teleport to="body"> 搬到 body 下（见
+// FlowConsole.vue）：.shell 的入场动画和页面切换过渡都会给
+// position:fixed 造出新的包含块，留在原地会被卷走。
+//
+// 交互：顶边有一条可上下拖的把手（松手吸附到最近档位），右侧档位是一组
+// 带滑动指示块的胶囊按钮；折叠/半开/全开之间走高度过渡，运行进度贴着
+// 状态条底边走。
+
+/* ── 外框：停靠页面时的默认形态 ─────────────────────────────── */
+.flow {
+  grid-area: flow;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* 两块面板并排一行；这是原来 .flow 的网格，搬进 .flow-body */
+.flow-body {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: stretch;
+  transition: height .38s var(--ease-out), opacity .22s var(--ease-out);
+}
+
+/* 拖拽期间关掉高度过渡，跟手走 */
+.flow.is-drag { user-select: none; }
+.flow.is-drag .flow-body { transition: none; }
+
+/* ── 状态条 ─────────────────────────────────────────────────── */
+.console-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  backdrop-filter: var(--glass-blur-md);
+  transition: border-color .3s var(--ease-out);
+}
+
+.console-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.console-title b {
+  flex: none;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+.console-card {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes consolePulse {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 22%, transparent); }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--amber) 7%, transparent); }
+}
+
+.console-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+.console-dot.doing {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 22%, transparent);
+  animation: consolePulse 1.8s var(--ease-in-out) infinite;
+}
+.console-dot.ok { background: var(--jade); }
+.console-dot.fail { background: var(--rust); }
+
+.console-status {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--ink-3);
+  font-size: 12px;
+  transition: color .2s var(--ease-out), background .2s var(--ease-out);
+}
+.console-status.doing { background: var(--amber-soft); color: var(--amber); }
+.console-status.ok { background: var(--jade-soft); color: var(--jade); }
+.console-status.fail { background: var(--rust-soft); color: var(--rust); }
+
+.console-count {
+  flex: none;
+  color: var(--ink-4);
+  font: 12px/1 var(--mono);
+}
+.console-count.live { color: var(--amber); }
+
+.console-spacer { flex: 1 1 auto; }
+
+/* 展开/收起圆形按钮（半开、全开时箭头朝下） */
+.console-toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: background .18s var(--ease-out), color .18s var(--ease-out), border-color .18s var(--ease-out);
+}
+.console-toggle svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .3s var(--ease-spring);
+}
+.console-toggle:hover {
+  border-color: var(--amber-line);
+  background: var(--panel-3);
+  color: var(--ink);
+}
+.console-toggle.open svg { transform: rotate(180deg); }
+
+/* ── 档位胶囊：四等分 + 滑动指示块 ─────────────────────────── */
+.console-acts {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex: none;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+}
+.console-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 4);
+  border: 1px solid var(--amber-line);
+  border-radius: 999px;
+  background: var(--card-active);
+  box-shadow: 0 2px 10px -6px var(--accent-glow);
+  pointer-events: none;
+  transition: transform .32s var(--ease-spring);
+}
+.console-btn {
+  position: relative;
+  z-index: 1;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .18s var(--ease-out);
+}
+.console-btn:hover { color: var(--ink); }
+.console-btn.on {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 运行进度：贴在状态条底边的细线 */
+.console-prog {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-grad);
+  opacity: 0;
+  pointer-events: none;
+  transition: width .5s var(--ease-out), opacity .3s var(--ease-out);
+}
+.console-prog.live {
+  opacity: 1;
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+/* 抽屉顶边的拖动把手 */
+.console-grip {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 18px;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+  touch-action: none;
+}
+.console-grip i {
+  display: block;
+  width: 34px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transition: width .2s var(--ease-out), background .2s var(--ease-out);
+}
+.console-grip:hover i,
+.flow.is-drag .console-grip i {
+  width: 44px;
+  background: var(--amber);
+}
+
+/* ── 抽屉形态（折叠 / 半开 / 全开）─────────────────────────── */
+.flow.console-folded,
+.flow.console-half,
+.flow.console-full {
+  position: fixed;
+  /* 左右各让开一列：左边分类导航、右边设备舱（含 .mdock 的位置） */
+  left: calc(var(--catnav-w) + 48px);
+  right: calc(var(--dock-w) + 48px);
+  bottom: calc(var(--dockbar-h) + 12px);
+  /* 压在正文之上，但低于 dockbar(60) / 多机浮层(70) / 弹窗(75+) */
+  z-index: 58;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.flow.console-folded .console-bar,
+.flow.console-half .console-bar,
+.flow.console-full .console-bar {
+  min-height: 46px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  backdrop-filter: none;
+}
+/* 折叠时只剩一条状态条，别让底边的分隔线和外框叠成双线 */
+.flow.console-folded .console-bar { border-bottom-color: transparent; }
+
+/* 抽屉里的面板：撑满正文区、去掉入场动画和 hover 上浮 */
+.flow .flow-body > .panel {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.flow .flow-body > .panel + .panel {
+  border-left: 1px solid var(--line);
+}
+.flow .panel.reveal { animation: none; }
+.flow .panel:hover { transform: none; }
+.flow .flow-body > .panel > .panel-head { padding: 10px 16px 9px; }
+
+/* 面板内部的滚动区跟着抽屉高度走，不再受页面态的 320px 上限约束 */
+.flow .steps,
+.flow .log {
+  max-height: none;
+  overscroll-behavior: auto;
+}
+
+/* 正文区：折叠 = 0 高，其余给固定高度；高度过渡代替 display:none 硬切 */
+.flow.console-folded .flow-body,
+.flow.console-half .flow-body,
+.flow.console-full .flow-body {
+  gap: 0;
+  overflow: hidden;
+}
+.flow.console-folded .flow-body { height: 0; opacity: 0; }
+.flow.console-half .flow-body { height: 250px; }
+.flow.console-full .flow-body { height: 46vh; }
+.flow.console-folded .flow-body > .panel,
+.flow.console-half .flow-body > .panel,
+.flow.console-full .flow-body > .panel {
+  height: 100%;
+  transition: opacity .2s var(--ease-out);
+}
+/* 拖到接近全收（或已折叠）时把面板内容淡出，避免底部裁切的一行字露出来 */
+.flow-body.shut > .panel { opacity: 0; }
+
+/* ── 给抽屉让位：页面滚到底时最后一段内容不能被盖住 ─────────── */
+.page-trigger.console-folded { padding-bottom: 64px; }
+.page-trigger.console-half { padding-bottom: 312px; }
+.page-trigger.console-full { padding-bottom: calc(46vh + 64px); }
+
+/* ── 窄屏：设备舱已落到舞台下面，左右不用再让列 ─────────────── */
+@media (max-width: 1080px) {
+  .flow.console-folded,
+  .flow.console-half,
+  .flow.console-full {
+    left: 26px;
+    right: 26px;
+  }
+}
+
+@media (max-width: 900px) {
+  .flow-body { grid-template-columns: minmax(0, 1fr); }
+  .flow .flow-body > .panel + .panel {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .flow.console-half .flow-body { height: 250px; overflow-y: auto; }
+  .flow.console-half .flow-body > .panel { height: auto; }
+}
+
+@media (max-width: 620px) {
+  .flow.console-folded,
+  .flow.console-half,
+  .flow.console-full {
+    left: 12px;
+    right: 12px;
+  }
+  .console-card { display: none; }
+}
+
+@media (max-width: 480px) {
+  .console-title b { display: none; }
+  .console-btn { padding: 3px 6px; font-size: 11px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-btn,
+  .console-toggle,
+  .console-toggle svg,
+  .console-thumb,
+  .console-prog,
+  .console-status,
+  .console-dot.doing,
+  .console-grip i,
+  .flow-body,
+  .flow.console-folded .flow-body > .panel,
+  .flow.console-half .flow-body > .panel,
+  .flow.console-full .flow-body > .panel {
+    transition: none;
+    animation: none;
+  }
+}

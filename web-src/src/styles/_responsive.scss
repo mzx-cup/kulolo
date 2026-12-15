@@ -25,7 +25,7 @@
       "flow";
   }
   /* 单列后 steps / log 恢复纵向堆叠，避免半宽太挤 */
-  .flow {
+  .flow-body {
     grid-template-columns: minmax(0, 1fr);
   }
   .device-panel {
@@ -103,10 +103,14 @@
   .params-pop { padding: 13px 13px 11px; }
 }
 
-/* 矮屏：设备舱里的手机图收窄，别把舞台挤得看不见 */
+/* 矮屏：设备舱里的手机图收窄，舞台同步压矮，别把首屏挤得只剩一半 */
 @media (max-height: 820px) and (min-width: 1081px) {
+  :root { --stage-card-h: 340px; --stage-viewport-pad: 64px; }
+  .stage { min-height: 400px; }
   .device-screen { max-width: 200px; }
 }
 @media (max-height: 740px) and (min-width: 1081px) {
+  :root { --stage-card-h: 296px; --stage-viewport-pad: 52px; }
+  .stage { min-height: 350px; }
   .device-screen { max-width: 168px; }
 }

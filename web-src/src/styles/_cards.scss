@@ -69,6 +69,22 @@
   direction: rtl;
   font-size: 13px;      /* 阿拉伯字母本来就小，给大一点点 */
 }
+/* 角标下面那行小字：这张图**是怎么来的**。
+   阿语卡必须标 —— 火车/航班系列的 TPK（trainreminder_China 49171 / flightshuttle
+   40503 / easysecurity / flightbaggage / flightreminder）自带 i18n 只有 en-US 和
+   zh-CN，没有 ar。图上那些阿语文案是 mock 直投时我们自己填进载荷的，真实链路
+   （短信 → 规则引擎）渲染不出阿语、会回退英文；不标的话看到「阿语卡」的人会以为
+   真机触发也是这个效果。 */
+.lightbox .card-zoom-note {
+  display: block;
+  margin: 3px auto 0;
+  max-width: min(30vw, 300px);
+  font-size: 10px;
+  line-height: 1.45;
+  letter-spacing: 0;
+  color: rgba(255, 255, 255, .42);
+  direction: ltr;        /* 阿语那格的角标是 rtl，这行是中文说明，别跟着翻 */
+}
 /* 「真机实拍」那一格：跑场景时截下来的，追加在素材后面而不是顶掉素材。
    用一圈虚线描边 + 更暗的角标区分，一眼看得出它不是随仓库走的素材图。 */
 .lightbox .card-zoom-item.is-shot .card-zoom-img {
@@ -138,6 +154,10 @@
   margin-top: 6px;
   font-size: 10px;
 }
+.lightbox .card-zoom-section .card-zoom-note {
+  max-width: min(15vw, 172px);
+  font-size: 9.5px;
+}
 
 /* ── 窄屏 */
 @media (max-width: 720px) {
@@ -154,6 +174,9 @@
   /* 42vw 时两张加间距超出内容宽（414 宽屏：2×174+12 > 346）只能排 1 张；
      38vw 刚好两列，卡面也看得清。 */
   .lightbox .card-zoom-section .card-zoom-item .card-zoom-img { max-width: 38vw; max-height: none; }
+  /* 小字跟着图走宽度：窄屏单图 78vw、分组两列 38vw，否则会被撑成一整行 */
+  .lightbox .card-zoom-note { max-width: 78vw; }
+  .lightbox .card-zoom-section .card-zoom-note { max-width: 38vw; }
   /* 窄屏那条 .card-zoom-group 会把两段的外层也变成 align-items:center，
      段落被压成内容宽度、标题就跑到中间去了 —— 这里改回 stretch。 */
   .lightbox .card-zoom-sections { flex-direction: column; align-items: stretch; gap: 16px; max-height: 82vh; }

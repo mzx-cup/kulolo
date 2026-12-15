@@ -1,0 +1,699 @@
+/* 遥控小窗（mini.html）专属样式。
+ *
+ * 所有选择器都必须挂在 .mini-root 下：小窗和主窗口共用同一份 CSS bundle
+ * （vite cssCodeSplit=false），这里碰主窗口的类名会误伤主界面。
+ *
+ * 结构：展开态 = 顶栏 / 状态卡 / 操作按钮 / 卡片列表 / 日志条；
+ *       折叠态 = 宿主席把窗口裁成 76×76 正圆，只画一个环形进度球。 */
+
+.mini-root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 70% at 100% 0%, color-mix(in srgb, var(--amber) 12%, transparent), transparent 62%),
+    radial-gradient(90% 60% at 0% 100%, color-mix(in srgb, var(--jade) 6%, transparent), transparent 60%),
+    var(--bg);
+  color: var(--ink);
+  font: 12.5px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+.mini-root *,
+.mini-root *::before,
+.mini-root *::after { box-sizing: border-box; }
+
+.mini-root button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.mini-root button:disabled { cursor: not-allowed; }
+.mini-root input,
+.mini-root select { font: inherit; color: inherit; }
+.mini-root img { display: block; }
+.mini-root svg { display: block; }
+.mini-root :where(button, input, select):focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* 细滚动条（WebView2 支持 ::-webkit-scrollbar） */
+.mini-root .mini-list::-webkit-scrollbar { width: 6px; }
+.mini-root .mini-list::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+.mini-root .mini-list::-webkit-scrollbar-thumb:hover { background: var(--amber-line); }
+.mini-root .mini-list::-webkit-scrollbar-track { background: transparent; }
+
+/* ── 顶栏 ─────────────────────────────────────────────────────── */
+.mini-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 40px;
+  padding: 0 8px 0 8px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel-solid) 82%, transparent);
+  cursor: move;
+}
+
+/* 左上角的拖动把手（两列小点） */
+.mini-drag {
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  gap: 3px;
+  flex: none;
+  padding: 4px 2px;
+  opacity: .55;
+  transition: opacity .2s var(--ease-out);
+}
+.mini-drag i {
+  display: block;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+.mini-head:hover .mini-drag { opacity: 1; }
+
+.mini-title {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+
+.mini-dev {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 20px 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background-color: var(--field-bg);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink-3) 50%),
+    linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position:
+    calc(100% - 12px) calc(50% + 1px),
+    calc(100% - 8px) calc(50% + 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition: border-color .18s var(--ease-out), background-color .18s var(--ease-out);
+}
+.mini-dev:hover { border-color: var(--amber-line); }
+.mini-dev option { background: var(--panel-solid); color: var(--ink); }
+
+.mini-ibtn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ink-3);
+  transition: background .18s var(--ease-out), color .18s var(--ease-out), border-color .18s var(--ease-out);
+}
+.mini-ibtn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.mini-ibtn:hover {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.mini-ibtn:active { transform: scale(.92); }
+
+/* ── 错误 / 提示 ──────────────────────────────────────────────── */
+.mini-root .mini-err,
+.mini-root .mini-tip,
+.mini-root .mini-hint {
+  margin: 0;
+  padding: 5px 10px;
+  line-height: 1.45;
+}
+.mini-root .mini-err {
+  flex: none;
+  background: var(--rust-soft);
+  color: var(--rust);
+  font-size: 11.5px;
+}
+.mini-root .mini-tip {
+  flex: none;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  animation: miniTipIn .28s var(--ease-spring) both;
+}
+.mini-root .mini-tip.bad { background: var(--rust-soft); color: var(--rust); }
+.mini-root .mini-hint {
+  flex: none;
+  color: var(--ink-4);
+  font-size: 11px;
+}
+
+/* ── 状态卡 ───────────────────────────────────────────────────── */
+.mini-status {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px 10px;
+  border-bottom: 1px solid var(--line);
+  transition: background .35s var(--ease-out);
+}
+/* 运行中 / 失败时给状态卡一层极淡的色调，状态切换时淡入 */
+.mini-status::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--amber) 9%, transparent), transparent 75%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .4s var(--ease-out);
+}
+.mini-status.doing::before { opacity: 1; }
+.mini-status.fail::before {
+  opacity: 1;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rust) 12%, transparent), transparent 75%);
+}
+.mini-status > * { position: relative; z-index: 1; }
+
+.mini-status-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.mini-status-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mini-card {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-state {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  animation: miniStateIn .3s var(--ease-spring) both;
+}
+.mini-state.doing { border-color: var(--amber-line); color: var(--amber); }
+.mini-state.paused { color: var(--ink-2); }
+.mini-state.ok { border-color: color-mix(in srgb, var(--jade) 55%, transparent); color: var(--jade); }
+.mini-state.fail { border-color: color-mix(in srgb, var(--rust) 60%, transparent); color: var(--rust); }
+
+@keyframes miniStateIn {
+  from { opacity: 0; transform: translateY(2px) scale(.92); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 进度条：细圆角；运行中有流光扫过 */
+.mini-bar {
+  position: relative;
+  flex: none;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.mini-bar i {
+  position: relative;
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-grad);
+  box-shadow: 0 0 10px -2px var(--accent-glow);
+  overflow: hidden;
+  transition: width .45s var(--ease-out), background .3s var(--ease-out);
+}
+.mini-bar i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .55) 50%, transparent 80%);
+  transform: translateX(-100%);
+  opacity: 0;
+}
+.mini-bar.doing i::after {
+  opacity: 1;
+  animation: miniBarSweep 1.6s var(--ease-in-out) infinite;
+}
+.mini-bar.paused i { opacity: .45; }
+.mini-bar.ok i { background: var(--jade); box-shadow: none; }
+.mini-bar.fail i { background: var(--rust); box-shadow: none; }
+
+@keyframes miniBarSweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(220%); }
+}
+
+.mini-status-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 11px;
+}
+.mini-step {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-time {
+  flex: none;
+  color: var(--ink-4);
+  font: 10.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 操作按钮 ─────────────────────────────────────────────────── */
+.mini-actions {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr;
+  gap: 6px;
+  padding: 9px 10px 8px;
+}
+.mini-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  transition:
+    background .18s var(--ease-out),
+    border-color .18s var(--ease-out),
+    color .18s var(--ease-out),
+    transform .12s var(--ease-out),
+    box-shadow .2s var(--ease-out);
+}
+.mini-btn svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mini-btn svg.solid { fill: currentColor; stroke: none; }
+.mini-btn:hover:not(:disabled) {
+  border-color: var(--amber-line);
+  background: var(--panel-3);
+  color: var(--ink);
+}
+.mini-btn:active:not(:disabled) { transform: translateY(1px) scale(.985); }
+.mini-btn:disabled { opacity: .38; }
+
+.mini-btn.primary {
+  border-color: transparent;
+  background: var(--accent-grad);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: 0 6px 18px -10px var(--accent-glow);
+}
+.mini-btn.primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-grad);
+  color: var(--on-accent);
+  filter: brightness(1.06);
+  box-shadow: 0 8px 22px -10px var(--accent-glow);
+}
+.mini-btn.danger {
+  border-color: var(--rust);
+  background: var(--rust-soft);
+  color: var(--rust);
+  animation: miniShake .32s var(--ease-out) 1;
+}
+@keyframes miniShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+
+/* ── 多机运行芯片 ─────────────────────────────────────────────── */
+.mini-devs {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 0 10px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mini-devs::-webkit-scrollbar { display: none; }
+.mini-devchip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: border-color .18s var(--ease-out), color .18s var(--ease-out), background .18s var(--ease-out);
+}
+.mini-devchip i { color: var(--amber); font-size: 10px; font-style: normal; }
+.mini-devchip:hover { border-color: var(--line-strong); color: var(--ink); }
+.mini-devchip.on { border-color: var(--amber-line); background: var(--card-active); color: var(--ink); }
+
+/* ── 卡片选择 ─────────────────────────────────────────────────── */
+.mini-pick {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.mini-search {
+  flex: none;
+  height: 30px;
+  margin: 8px 10px 6px;
+  padding: 0 10px 0 27px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background-color: var(--input-bg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a08494' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E");
+  background-position: 8px 50%;
+  background-size: 13px 13px;
+  background-repeat: no-repeat;
+  font-size: 12px;
+  outline: none;
+  transition: border-color .18s var(--ease-out), background-color .18s var(--ease-out), box-shadow .18s var(--ease-out);
+}
+.mini-search::placeholder { color: var(--ink-4); }
+.mini-search:hover { border-color: var(--line-strong); }
+.mini-search:focus {
+  border-color: var(--amber-line);
+  background-color: var(--panel-solid);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 14%, transparent);
+}
+.mini-search::-webkit-search-cancel-button { display: none; }
+
+.mini-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 6px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.mini-group h4 {
+  margin: 8px 6px 3px;
+  color: var(--ink-4);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+
+.mini-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 7px 4px 6px;
+  border-radius: 9px;
+  color: var(--ink-2);
+  text-align: left;
+  animation: miniItemIn .3s var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 16ms);
+  transition: background .16s var(--ease-out), color .16s var(--ease-out), padding-left .2s var(--ease-out);
+}
+.mini-item:hover { background: var(--card-hover); color: var(--ink); }
+.mini-item.on {
+  background: var(--card-active);
+  color: var(--ink);
+}
+/* 选中项左侧的亮条 */
+.mini-item::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  width: 3px;
+  height: 0;
+  border-radius: 3px;
+  background: var(--amber);
+  transform: translateY(-50%);
+  transition: height .22s var(--ease-spring);
+}
+.mini-item.on::before { height: 16px; }
+.mini-item.off { opacity: .45; }
+
+@keyframes miniItemIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.mini-item-t {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mini-item-x {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  color: var(--ink-4);
+  font-size: 10px;
+  line-height: 1.55;
+  white-space: nowrap;
+}
+.mini-item-x.run { border-color: var(--amber-line); color: var(--amber); }
+
+/* 缩略图：有素材用素材（透明底卡图），没有就用主题色 SVG 图标 */
+.mini-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--ink-3);
+  overflow: hidden;
+}
+.mini-thumb.art { background: color-mix(in srgb, var(--panel-solid) 55%, transparent); }
+.mini-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+.mini-thumb svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mini-thumb.big {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+.mini-thumb.big svg { width: 18px; height: 18px; }
+.mini-item.on .mini-thumb { color: var(--amber); }
+
+.mini-empty {
+  margin: 14px 6px;
+  color: var(--ink-4);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+/* ── 日志 ─────────────────────────────────────────────────────── */
+.mini-root .mini-log {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 56px;
+  max-height: 62px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+  background: var(--input-bg);
+  font: 10.5px/1.55 var(--mono);
+  overflow: hidden;
+}
+.mini-root .mini-line {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: miniLineIn .22s var(--ease-out) both;
+}
+.mini-root .mini-line .ts { margin-right: 6px; color: var(--ink-4); }
+.mini-root .mini-line.ok { color: var(--jade); }
+.mini-root .mini-line.err { color: var(--rust); }
+.mini-root .mini-line.evt { color: var(--ink-2); }
+@keyframes miniLineIn {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── 折叠球（宿主裁成 76×76 正圆）───────────────────────────── */
+.mini-root.mini-folded {
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-solid);
+}
+
+.mini-ball {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  transform: scale(1);
+  transition: transform .18s var(--ease-out);
+  animation: miniBallIn .35s var(--ease-spring) both;
+}
+.mini-ball:hover { transform: scale(.96); }
+.mini-ball:active { transform: scale(.92); }
+
+/* 球心：状态图标 + 状态光晕 */
+.mini-ball-core {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  transition: background .3s var(--ease-out), color .3s var(--ease-out), border-color .3s var(--ease-out);
+}
+.mini-ball-core svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.mini-ball-core svg.solid { fill: currentColor; stroke: none; }
+.mini-ball-dot {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+
+/* 圆环 svg 绝对定位铺满球面；两个 circle 只负责描边 */
+.mini-ball > svg {
+  position: absolute;
+  inset: 0;
+  width: 76px;
+  height: 76px;
+  fill: none;
+  transform: rotate(-90deg);
+}
+.mini-root .mini-ball-track { stroke: var(--panel-3); stroke-width: 5; }
+.mini-root .mini-ball-bar {
+  stroke: var(--amber);
+  stroke-width: 5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset .45s var(--ease-out), stroke .3s var(--ease-out);
+}
+
+.mini-ball.doing .mini-ball-core {
+  border-color: var(--amber-line);
+  color: var(--amber);
+  animation: miniBallPulse 1.8s var(--ease-in-out) infinite;
+}
+.mini-ball.paused .mini-ball-core { color: var(--ink-3); }
+.mini-ball.ok .mini-ball-bar { stroke: var(--jade); }
+.mini-ball.ok .mini-ball-core { border-color: color-mix(in srgb, var(--jade) 55%, transparent); color: var(--jade); }
+.mini-ball.fail .mini-ball-bar { stroke: var(--rust); }
+.mini-ball.fail .mini-ball-core { border-color: color-mix(in srgb, var(--rust) 60%, transparent); color: var(--rust); }
+
+@keyframes miniBallIn {
+  from { opacity: 0; transform: scale(.86); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes miniBallPulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--amber) 30%, transparent); }
+  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--amber) 0%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-root *,
+  .mini-root *::before,
+  .mini-root *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}

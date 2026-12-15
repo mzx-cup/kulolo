@@ -215,6 +215,30 @@
   text-overflow: ellipsis;
 }
 
+/* 掉线行：设备已经不在 adb 在线列表里。
+   整行压暗 + 机型名旁边挂一枚「已断开」，免得看着像还连着。
+   没在跑的行过了宽限期根本不渲染（见 actions/multi.ts 的 OFFLINE_GRACE_SEC），
+   能出现在这里的只有「正在跑但中途掉线」的那几台。 */
+.mdock-row.off .mdock-dev,
+.mdock-row.off .mdock-card,
+.mdock-row.off .mdock-pct { color: var(--ink-4, var(--ink-3)); }
+.mdock-row.off .mdock-ring .fill { stroke: var(--line-strong); }
+.mdock-row.off .mdock-state { color: var(--rust); }
+
+.mdock-off {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--rust) 38%, transparent);
+  border-radius: 5px;
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--rust);
+  vertical-align: 1px;
+}
+
 /* 行内按钮 */
 .mdock-acts { display: flex; flex: none; gap: 3px; }
 .mdock-btn {

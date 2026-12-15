@@ -33,6 +33,16 @@ export interface CardLangArt extends CardArt {
   /** 这一格是「跑场景时真机截下来的实拍」，不是随仓库走的素材图。
    *  灯箱里排在素材图之后**追加**展示，永远不顶掉中/英/阿素材。 */
   shot?: boolean;
+  /** 角标下面的一行小字：这张图**是怎么来的**。
+   *
+   *  阿语卡面尤其要标 —— 火车/航班系列的 TPK（trainreminder_China 49171 /
+   *  flightshuttle 40503 / easysecurity / flightbaggage / flightreminder）
+   *  自带 i18n 只有 en-US 与 zh-CN，**没有 ar**。所以：
+   *    · 图上那些阿语文案是 **mock 直投**时我们自己填进载荷 CARD_TEXTS["ar"] 的，
+   *      真实链路（短信 → 规则引擎）根本渲染不出阿语，会回退英文；
+   *    · 真机跑真实链路采到的阿语系统卡面，站名仍是中文、标签是英文。
+   *  不标的话，看到「阿语卡」的人会以为真机触发也是这个效果。 */
+  note?: string;
 }
 
 /** 场景 id → 素材图。没列出 = 这张卡没有素材图（退回 SVG 图标）。 */
@@ -245,7 +255,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   courier_parcel: [
     { lang: "zh", label: "中文", src: "./cards/courier_parcel_zh.png", alt: "快递服务卡片（中文）：快递到站「3375 / 取件码 / 查看详情」" },
     { lang: "en", label: "English", src: "./cards/courier_parcel_en.png", alt: "快递服务卡片（英文）：Express Delivery「3375 / Pickup code / View Details」" },
-    { lang: "ar", label: "العربية", src: "./cards/courier_parcel_ar.png", alt: "快递服务卡片（阿拉伯语）：إشعار التسليم「3375 / رمز الاستلام / عرض التفاصيل」" },
+    { lang: "ar", label: "العربية", src: "./cards/courier_parcel_ar.png", alt: "快递服务卡片（阿拉伯语）：إشعار التسليم「3375 / رمز الاستلام / عرض التفاصيل」", note: "mock 直投采图 · 文案由脚本填入，真实链路（插短信）几乎不出卡" },
   ],
 
   /* 停电预警卡片（停电建议组 / TPK 64379 / AITIPS_Power_outage）。
@@ -258,13 +268,15 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   power_outage_warning: [
     { lang: "zh", label: "中文", src: "./cards/power_outage_zh.png", alt: "停电预警卡片（中文）：停电预警「明天 / 09:00-17:00 / 请提前做好电力储备」" },
     { lang: "en", label: "English", src: "./cards/power_outage_en.png", alt: "停电预警卡片（英文）：Power Outage Alert「Tomorrow / 09:00-17:00 / Prepare backup power in advance」" },
-    { lang: "ar", label: "العربية", src: "./cards/power_outage_ar.png", alt: "停电预警卡片（阿拉伯语）：تحذير انقطاع التيار「غداً / ٠٩:٠٠-١٧:٠٠ / يرجى تجهيز مصدر طاقة احتياطي مسبقاً」" },
+    { lang: "ar", label: "العربية", src: "./cards/power_outage_ar.png", alt: "停电预警卡片（阿拉伯语）：تحذير انقطاع التيار「غداً / ٠٩:٠٠-١٧:٠٠ / يرجى تجهيز مصدر طاقة احتياطي مسبقاً」", note: "mock 直投采图 · TPK 没有 i18n，阿语文案由脚本填入" },
   ],
   power_outage_warning_171: [
     { lang: "zh", label: "72 小时实拍", src: "./cards/power_outage_171_72.png", alt: "17.1 停电预警 72 小时样式：具体日期与水龙头底图" },
+    { lang: "en", label: "English", src: "./cards/power_outage_171_72_en.png", alt: "72-hour power outage warning" },
   ],
   power_outage_warning_171_24: [
     { lang: "zh", label: "24 小时实拍", src: "./cards/power_outage_171_24.png", alt: "17.1 停电预警 24 小时样式：明天与无水龙头底图" },
+    { lang: "en", label: "English", src: "./cards/power_outage_171_24_en.png", alt: "24-hour power outage warning" },
   ],
 
   /* 17.1 公告卡片（v1.7.5 新增的五张里除停电预警外的四张 + 停电恢复）。
@@ -275,21 +287,26 @@ const LANG_ART: Record<string, CardLangArt[]> = {
    *
    *  图都由后端 `card_gallery` 落盘时顺手调 `make_card_art.cutout_png` 抠成 512x512
    *  透明圆角，再原样拷进 public/cards/ 当静态兜底（卡片库在 %APPDATA%，换机器就没了）。
-   *  只有中文一版：公告文案来自各国真实公告源，没有中/英/阿三套。 */
+   *  卡片标题和提示随系统语言切换；公告地区名称保留来源原文。 */
   traffic_warning_171: [
     { lang: "zh", label: "实拍", src: "./cards/traffic_warning_171.png", alt: "17.1 交通管制预警卡片（中文）：交通管制" },
+    { lang: "en", label: "English", src: "./cards/traffic_warning_171_en.png", alt: "Traffic control warning" },
   ],
   traffic_restore_171: [
     { lang: "zh", label: "实拍", src: "./cards/traffic_restore_171.png", alt: "17.1 交通恢复卡片（中文）：交通恢复" },
+    { lang: "en", label: "English", src: "./cards/traffic_restore_171_en.png", alt: "Traffic restored" },
   ],
   power_outage_restore_171: [
     { lang: "zh", label: "实拍", src: "./cards/power_outage_restore_171.png", alt: "17.1 停电恢复卡片（中文）：电力供应已恢复正常" },
+    { lang: "en", label: "English", src: "./cards/power_outage_restore_171_en.png", alt: "Power restored" },
   ],
   water_outage_warning_171: [
     { lang: "zh", label: "实拍", src: "./cards/water_outage_warning_171.png", alt: "17.1 停水预警卡片（中文）：停水预警" },
+    { lang: "en", label: "English", src: "./cards/water_outage_warning_171_en.png", alt: "Water outage alert" },
   ],
   water_outage_restore_171: [
     { lang: "zh", label: "实拍", src: "./cards/water_outage_restore_171.png", alt: "17.1 停水恢复卡片（中文）：供水已恢复正常" },
+    { lang: "en", label: "English", src: "./cards/water_outage_restore_171_en.png", alt: "Water supply restored" },
   ],
 
   /* 停电省电建议卡片（停电建议组 / TPK 64379 的 pages/index_v2.json）。
@@ -303,7 +320,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   power_outage_saving: [
     { lang: "zh", label: "中文", src: "./cards/power_outage_saving_zh.png", alt: "停电省电建议卡片（中文）：省电建议「当前所在区域处于停电，建议您及时开启省电模式以保障日常使用。」+ 按钮「开启省电模式」" },
     { lang: "en", label: "English", src: "./cards/power_outage_saving_en.png", alt: "停电省电建议卡片（英文）：Power saving「Outage nearby. Turn on power saving.」+ 按钮「Turn on」" },
-    { lang: "ar", label: "العربية", src: "./cards/power_outage_saving_ar.png", alt: "停电省电建议卡片（阿拉伯语）：توفير الطاقة「انقطاع قريب. فعّل توفير الطاقة.」+ 按钮「تشغيل」" },
+    { lang: "ar", label: "العربية", src: "./cards/power_outage_saving_ar.png", alt: "停电省电建议卡片（阿拉伯语）：توفير الطاقة「انقطاع قريب. فعّل توفير الطاقة.」+ 按钮「تشغيل」", note: "mock 直投采图 · TPK 没有 i18n，阿语文案由脚本填入" },
   ],
 
   /* 停电恢复卡片（停电建议组 / TPK 64379 的 pages/index_v3.json）。
@@ -314,7 +331,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   power_outage_restore: [
     { lang: "zh", label: "中文", src: "./cards/power_outage_restore_zh.png", alt: "停电恢复卡片（中文）：电力恢复时间「17:00 / 请耐心等候 / 基于KPLC官方渠道」" },
     { lang: "en", label: "English", src: "./cards/power_outage_restore_en.png", alt: "停电恢复卡片（英文）：Power restoration「17:00 / Please wait / Based on KPLC」" },
-    { lang: "ar", label: "العربية", src: "./cards/power_outage_restore_ar.png", alt: "停电恢复卡片（阿拉伯语）：استعادة الكهرباء「١٧:٠٠ / يرجى الانتظار / بناءً على KPLC」" },
+    { lang: "ar", label: "العربية", src: "./cards/power_outage_restore_ar.png", alt: "停电恢复卡片（阿拉伯语）：استعادة الكهرباء「١٧:٠٠ / يرجى الانتظار / بناءً على KPLC」", note: "mock 直投采图 · TPK 没有 i18n，阿语文案由脚本填入" },
   ],
 
   /* 智能路况卡片（路况天气组 / TPK 90819 / AITIPS_Road_conditions）。
@@ -326,7 +343,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   smart_traffic: [
     { lang: "zh", label: "中文", src: "./cards/smart_traffic_zh.png", alt: "智能路况卡片（中文）：智能路况「暴雨可能影响路况，请谨慎出行 / 暴雨 24°」" },
     { lang: "en", label: "English", src: "./cards/smart_traffic_en.png", alt: "智能路况卡片（英文）：Smart Traffic「Heavy rain may affect the fare, keep enough balance. / Heavy rain 24°」" },
-    { lang: "ar", label: "العربية", src: "./cards/smart_traffic_ar.png", alt: "智能路况卡片（阿拉伯语）：حركة المرور الذكية「قد تؤثر الأمطار الغزيرة على الأجرة / أمطار غزيرة ٢٤°」" },
+    { lang: "ar", label: "العربية", src: "./cards/smart_traffic_ar.png", alt: "智能路况卡片（阿拉伯语）：حركة المرور الذكية「قد تؤثر الأمطار الغزيرة على الأجرة / أمطار غزيرة ٢٤°」", note: "这张图是当年 mock 直投截的；现在场景只走真实链路" },
   ],
 
   /* 航班出行卡片（flight_reminder · 出行&快递服务组）：TPK 65376
@@ -339,7 +356,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   flight_reminder: [
     { lang: "zh", label: "中文", src: "./cards/flight_reminder_zh.png", alt: "航班出行卡片（中文）：MU9191 → 办理值机「上海虹桥 T2 / 15:00 / 北京首都 T2 / 17:25」" },
     { lang: "en", label: "English", src: "./cards/flight_reminder_en.png", alt: "航班出行卡片（英文）：MU9191 → Check in「Shanghai Hongqiao T2 / 15:00 / Beijing Capital T2 / 17:25」" },
-    { lang: "ar", label: "العربية", src: "./cards/flight_reminder_ar.png", alt: "航班出行卡片（阿拉伯语）：MU9191 ← تسجيل الوصول「شنغهاي هونغتشياو T2 / 15:00 / بكين العاصمة T2 / 17:25」" },
+    { lang: "ar", label: "العربية", src: "./cards/flight_reminder_ar.png", alt: "航班出行卡片（阿拉伯语）：MU9191 ← تسجيل الوصول「شنغهاي هونغتشياو T2 / 15:00 / بكين العاصمة T2 / 17:25」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 易安检预约卡片（airport_security · 出行&快递服务组）：TPK 01468
@@ -354,7 +371,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   airport_security: [
     { lang: "zh", label: "中文", src: "./cards/airport_security_zh.png", alt: "易安检预约卡片（中文）：易安检预约「查询到待出行航班，预约易安检，过检更快速 / 立即预约」" },
     { lang: "en", label: "English", src: "./cards/airport_security_en.png", alt: "易安检预约卡片（英文）：Easy Check「Book fast screening for your flight / Book Now」" },
-    { lang: "ar", label: "العربية", src: "./cards/airport_security_ar.png", alt: "بطاقة فحص الأمن السهل (العربية)：فحص الأمن「احجز فحص الأمن السهل / احجز الآن」" },
+    { lang: "ar", label: "العربية", src: "./cards/airport_security_ar.png", alt: "بطاقة فحص الأمن السهل (العربية)：فحص الأمن「احجز فحص الأمن السهل / احجز الآن」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 行李转盘卡片（baggage_carousel · 出行&快递服务组）：TPK 22568
@@ -366,7 +383,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   baggage_carousel: [
     { lang: "zh", label: "中文", src: "./cards/baggage_carousel_zh.png", alt: "行李转盘卡片（中文）：MU9191「12 / 行李转盘 / 15:00 → 17:25 / SHA → PEK」" },
     { lang: "en", label: "English", src: "./cards/baggage_carousel_en.png", alt: "行李转盘卡片（英文）：MU9191「12 / Baggage / 15:00 → 17:25 / SHA → PEK」" },
-    { lang: "ar", label: "العربية", src: "./cards/baggage_carousel_ar.png", alt: "بطاقة حزام الأمتعة (العربية)：MU9191「12 / حزام الأمتعة / 15:00 → 17:25 / SHA → PEK」" },
+    { lang: "ar", label: "العربية", src: "./cards/baggage_carousel_ar.png", alt: "بطاقة حزام الأمتعة (العربية)：MU9191「12 / حزام الأمتعة / 15:00 → 17:25 / SHA → PEK」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 接驳建议卡片（transfer_ride · 出行&快递服务组）：TPK 40503
@@ -380,7 +397,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   transfer_ride: [
     { lang: "zh", label: "中文", src: "./cards/transfer_ride_zh.png", alt: "接驳建议卡片（中文）：接驳建议「航班已抵达，可选择适合你的接驳方式 / 打车 · 公交地铁」" },
     { lang: "en", label: "English", src: "./cards/transfer_ride_en.png", alt: "接驳建议卡片（英文）：Shuttle「Flight arrived. Pick a transfer. / Taxi · Transit」" },
-    { lang: "ar", label: "العربية", src: "./cards/transfer_ride_ar.png", alt: "بطاقة توصية النقل (العربية)：توصية النقل「اختر وسيلة النقل / سيارة أجرة · النقل العام」" },
+    { lang: "ar", label: "العربية", src: "./cards/transfer_ride_ar.png", alt: "بطاقة توصية النقل (العربية)：توصية النقل「اختر وسيلة النقل / سيارة أجرة · النقل العام」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 火车出发提醒卡片（train_first_show · 出行&快递服务组）。
@@ -388,21 +405,30 @@ const LANG_ART: Record<string, CardLangArt[]> = {
    *  1A1B 检票口」。卡面文案**跟着系统语言走**（英文版是 Departure / Ticket gate，
    *  站名仍是中文，因为短信里就是中文站名），所以按语言整组陈列。
    *  中文版与 train_first_show@ASALE3741B000022 那张真机实拍同源；
-   *  英文版来自 2026-12-01 在 X6765 上跑英语那次的自动入库图。
-   *  两张都过 tools/make_card_art.py 的 cutout_png + defringe_rgba（去黑边）。 */
+   *  英文版来自 2026-12-01 在 X6765 上跑英语那次的自动入库图；
+   *  阿语版来自 2026-12-14 在 X6765（ar-EG）上跑真实短信链路那次的自动入库图。
+   *  ⚠ 阿语版卡面**不是阿语**：TPK trainreminder_China 的 i18n 只有 en-US / zh-CN
+   *  两个文件（无 ar），阿语系统下固定标签回退英文，站名又来自中文 12306 短信正文，
+   *  所以 ar 版与 en 版卡面文字一致（站名中文 + 标签 Ticket gate）。图是真的，alt 照实写。
+   *  三张都过 tools/make_card_art.py 的 cutout_png + defringe_rgba（去黑边）。 */
   train_first_show: [
     { lang: "zh", label: "中文", src: "./cards/train_first_show_zh.png", alt: "火车出发提醒卡片（中文）：G12 / 10:00 / 上海虹桥 出发 / 1A1B 检票口" },
     { lang: "en", label: "English", src: "./cards/train_first_show_en.png", alt: "火车出发提醒卡片（英文）：G12 / 10:00 / Departure 上海虹桥 / 1A1B Ticket gate" },
+    { lang: "ar", label: "العربية", src: "./cards/train_first_show_ar.png", alt: "火车出发提醒卡片（阿拉伯语系统实拍）：G245 / 08:00 / 上海虹桥出发 / 4A4B / Ticket gate —— TPK 没有阿语文案，标签回退英文、站名仍是中文", note: "真实链路实拍 · TPK 没有阿语文案，标签回退英文、站名仍是中文" },
   ],
 
   /* 火车改签提醒卡片（train_change · 出行&快递服务组）。
-   *  改签短信触发的新增行程（G14 / 11:00）。**目前只有中文素材** ——
-   *  真机上还没跑过英语/阿语版的改签卡，硬编一张英文图等于造假，
-   *  所以这里只登记一条 zh；等哪天真机跑出英文版再补 _en。
-   *  单条 LANG_ART 仍然有意义：它让缩略图锁定静态中文素材，
-   *  不再被「上次跑什么语言就截到什么语言」的实拍图顶掉。 */
+   *  改签短信触发的新增行程。中文素材是 G14 / 11:00 那张；
+   *  英文版与阿语版来自 2026-12-14 在 X6765 上跑的两次真实短信链路
+   *  （en-US 与 ar-EG，G245 → 改签 G7549），都是自动入库的真机实拍。
+   *  ⚠ 两次跑出来的卡面文字**完全一样**：G7549 / 08:12 / 上海虹桥出发 / 5B / Ticket gate。
+   *  原因同上 —— TPK trainreminder_China 的 i18n 只有 en-US / zh-CN，阿语系统回退英文，
+   *  站名又来自中文 12306 短信正文。所以 ar 版不是「阿语卡」，alt 照实写。
+   *  三张都过 tools/make_card_art.py 的 cutout_png + defringe_rgba（去黑边）。 */
   train_change: [
     { lang: "zh", label: "中文", src: "./cards/train_change_zh.png", alt: "火车改签后的新增行程（中文）：G14 / 11:00 / 上海虹桥 出发 / 检票口" },
+    { lang: "en", label: "English", src: "./cards/train_change_en.png", alt: "火车改签后的新增行程（英文系统实拍）：G7549 / 08:12 / 上海虹桥出发 / 5B / Ticket gate" },
+    { lang: "ar", label: "العربية", src: "./cards/train_change_ar.png", alt: "火车改签后的新增行程（阿拉伯语系统实拍）：G7549 / 08:12 / 上海虹桥出发 / 5B / Ticket gate —— TPK 没有阿语文案，卡面与英文版一致", note: "真实链路实拍 · TPK 没有阿语文案，标签回退英文、站名仍是中文" },
   ],
 
   /* 火车待出行接驳卡片（train_transfer_ride · 出行&快递服务组）。
@@ -417,7 +443,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   train_transfer_ride: [
     { lang: "zh", label: "中文", src: "./cards/train_transfer_ride_zh.png", alt: "火车待出行接驳卡片（中文）：火车将发车「可选择适合你的抵达方式 / 打车 · 公交地铁」" },
     { lang: "en", label: "English", src: "./cards/train_transfer_ride_en.png", alt: "火车待出行接驳卡片（英文）：The train will depart「Choose the arrival method that suits you / Ride-Hailing · Transit」" },
-    { lang: "ar", label: "العربية", src: "./cards/train_transfer_ride_ar.png", alt: "بطاقة القطار قبل المغادرة (العربية)：سيغادر القطار「اختر وسيلة الوصول / سيارة أجرة · النقل العام」" },
+    { lang: "ar", label: "العربية", src: "./cards/train_transfer_ride_ar.png", alt: "بطاقة القطار قبل المغادرة (العربية)：سيغادر القطار「اختر وسيلة الوصول / سيارة أجرة · النقل العام」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 火车检票口变更卡片（train_gate_change · 出行&快递服务组）。
@@ -434,7 +460,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   train_gate_change: [
     { lang: "zh", label: "中文", src: "./cards/train_gate_change_zh.png", alt: "火车检票口变更卡片（中文）：D7923「09:30 重庆西 / B15 变更 / 检票口」" },
     { lang: "en", label: "English", src: "./cards/train_gate_change_en.png", alt: "火车检票口变更卡片（英文）：D7923「09:30 Chongqing West / B15 Change / Ticket gate」" },
-    { lang: "ar", label: "العربية", src: "./cards/train_gate_change_ar.png", alt: "بطاقة تغيير بوابة التذكرة (العربية)：D7923「09:30 تشونغتشينغ الغربية / B15 تغيير / بوابة التذكرة」" },
+    { lang: "ar", label: "العربية", src: "./cards/train_gate_change_ar.png", alt: "بطاقة تغيير بوابة التذكرة (العربية)：D7923「09:30 تشونغتشينغ الغربية / B15 تغيير / بوابة التذكرة」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 火车卡片 · 检票口常态（train_gate · 出行&快递服务组）。
@@ -454,7 +480,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   train_gate: [
     { lang: "zh", label: "中文", src: "./cards/train_gate_zh.png", alt: "火车卡片·检票口常态（中文）：D7923「09:30 重庆西 / B15 检票口」，无「变更」黄块" },
     { lang: "en", label: "English", src: "./cards/train_gate_en.png", alt: "火车卡片·检票口常态（英文）：D7923「09:30 Chongqing West / B15 Ticket gate」，无「变更」黄块" },
-    { lang: "ar", label: "العربية", src: "./cards/train_gate_ar.png", alt: "بطاقة بوابة التذكرة (العربية)：D7923「09:30 تشونغتشينغ الغربية / B15 بوابة التذكرة」（无「变更」黄块）" },
+    { lang: "ar", label: "العربية", src: "./cards/train_gate_ar.png", alt: "بطاقة بوابة التذكرة (العربية)：D7923「09:30 تشونغتشينغ الغربية / B15 بوابة التذكرة」（无「变更」黄块）", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 航班延误卡片（flight_delay · 出行&快递服务组）。
@@ -470,7 +496,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   flight_delay: [
     { lang: "zh", label: "中文", src: "./cards/flight_delay_zh.png", alt: "航班延误卡片（中文）：MU9191「上海虹桥T2 15:00 延误 / 北京首都T2」" },
     { lang: "en", label: "English", src: "./cards/flight_delay_en.png", alt: "航班延误卡片（英文）：MU9191「Shanghai Hongqiao T2 15:00 Delayed / Beijing Capital T2」" },
-    { lang: "ar", label: "العربية", src: "./cards/flight_delay_ar.png", alt: "بطاقة تأخير الرحلة (العربية)：MU9191「مطار شانغهاي هونغتشياو T2 15:00 مؤجل / مطار بكين العاصمة T2」" },
+    { lang: "ar", label: "العربية", src: "./cards/flight_delay_ar.png", alt: "بطاقة تأخير الرحلة (العربية)：MU9191「مطار شانغهاي هونغتشياو T2 15:00 مؤجل / مطار بكين العاصمة T2」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
   /* 时间管理三张卡（起床闹钟延迟 / 提前打开 / 提前关闭提示）：文案同样跟着
@@ -621,7 +647,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   boomplay_recent_music: [
     { lang: "zh", label: "中文", src: "./cards/boomplay_recent_zh.png", alt: "BoomPlay 最近播放卡片（中文）：墨绿磨砂渐变卡面，右上角圆角 B logo，左下「最近播放 / Lose Yourself - Eminem」" },
     { lang: "en", label: "English", src: "./cards/boomplay_recent_en.png", alt: "BoomPlay recently played card (English): dark green frosted card, rounded B logo at top right, 「Recently Played / Lose Yourself - Eminem」" },
-    { lang: "ar", label: "العربية", src: "./cards/boomplay_recent_ar.png", alt: "بطاقة BoomPlay (العربية، RTL): خلفية خضراء داكنة، شعار B أعلى اليمين، «تم تشغيله مؤخرًا / Lose Yourself - Eminem»" },
+    { lang: "ar", label: "العربية", src: "./cards/boomplay_recent_ar.png", alt: "بطاقة BoomPlay (العربية، RTL): خلفية خضراء داكنة، شعار B أعلى اليمين، «تم تشغيله مؤخرًا / Lose Yourself - Eminem»", note: "mock 直投采图 · 标题由脚本填入，真实链路需真耳机 + 装 BoomPlay" },
   ],
 
   /* 卫星通话卡（TPK com.transsion.atomicbrain.aitips.skill，serviceId 00003，
@@ -643,7 +669,7 @@ const LANG_ART: Record<string, CardLangArt[]> = {
   satellite_call: [
     { lang: "zh", label: "中文", src: "./cards/satellite_call_zh.png", alt: "卫星通话卡片（中文）：米白渐变圆角卡，左上两行灰字「无信号区域使用电话和短信。」，下方橙色大字「卫星通信」，右下角白色卫星 + 信号波纹插画" },
     { lang: "en", label: "English", src: "./cards/satellite_call_en.png", alt: "卫星通话卡片（英文）：米白渐变圆角卡，左上灰字「Make calls and text messages in no-signal areas.」，下方橙色大字「Satellite Communication」，右下角卫星插画" },
-    { lang: "ar", label: "العربية", src: "./cards/satellite_call_ar.png", alt: "卫星通话卡片（阿拉伯语，RTL 靠右）：米白渐变圆角卡，灰字「إجراء مكالمات وإرسال رسائل نصية في مناطق لا توجد بها إشارة.」，橙色大字「الاتصال عبر الأقمار الصناعية」，下方卫星插画" },
+    { lang: "ar", label: "العربية", src: "./cards/satellite_call_ar.png", alt: "卫星通话卡片（阿拉伯语，RTL 靠右）：米白渐变圆角卡，灰字「إجراء مكالمات وإرسال رسائل نصية في مناطق لا توجد بها إشارة.」，橙色大字「الاتصال عبر الأقمار الصناعية」，下方卫星插画", note: "mock 直投采图 · 文案取自 TPK i18n 的阿语，真实链路在这台机上出不来" },
   ],
 };
 
@@ -725,7 +751,7 @@ const CROSS_CARDS: Record<string, CardLangArt[]> = {
   train_transfer_ride: [
     { lang: "zh", label: "火车接驳", src: "./cards/train_transfer_ride_zh.png", alt: "火车接驳卡片（中文）：火车将发车「可选择适合你的抵达方式 / 打车 · 公交地铁」" },
     { lang: "en", label: "English", src: "./cards/train_transfer_ride_en.png", alt: "火车接驳卡片（英文）：The train will depart「Choose the arrival method that suits you / Ride-Hailing · Transit」" },
-    { lang: "ar", label: "العربية", src: "./cards/train_transfer_ride_ar.png", alt: "بطاقة القطار قبل المغادرة (العربية)：سيغادر القطار「اختر وسيلة الوصول / سيارة أجرة · النقل العام」" },
+    { lang: "ar", label: "العربية", src: "./cards/train_transfer_ride_ar.png", alt: "بطاقة القطار قبل المغادرة (العربية)：سيغادر القطار「اختر وسيلة الوصول / سيارة أجرة · النقل العام」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
   transfer_ride_taxi_only: [
     { lang: "zh", label: "只有打车", src: "./cards/transfer_ride_taxi_only_zh.png", alt: "火车接驳卡片·只有打车（index_taxi_only.json）：底部只剩「打车」" },

@@ -78,13 +78,28 @@ internal sealed class PreviewWindow : Window
     private Process? vite;
     private Uri? backendUrl;
     private string? userDataFolder;
+    // WebView2 环境提升成字段：小窗复用同一个 environment（同一个用户数据目录、同一套运行时）。
+    private CoreWebView2Environment? environment;
+    private MiniWindow? mini;
     private bool checkingClose;
     private bool readyToClose;
     private EventWaitHandle? activation;
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    // 后端看门狗：只在后端是宿主自己拉起来的（StartBackendAsync 的 READY 分支）时启用；
+    // 复用别人后端（REUSE 分支）时 backend 是 null，不启用。
+    private const int MaxBackendRestarts = 3;
+    private static readonly TimeSpan BackendRestartWindow = TimeSpan.FromSeconds(60);
+    private readonly List<DateTime> backendRestarts = new();
+    private bool devMode;
+    private Uri? pageUri;
+    private string? pageOrigin;
+    // 最近一次从 /api/update/status 读到的状态：更新重启时后端会先退出，宿主只能靠它判断「这不是崩溃」。
+    private string? lastUpdateState;
+    private DateTime lastUpdateStateAt;
 
     public PreviewWindow(string root, bool dev, bool installed)
     {
+        devMode = dev;
         Title = installed ? "手机遥控台" : dev ? "手机遥控台 · 开发预览" : "手机遥控台 · 桌面预览";
         Icon = LoadIcon(Path.Combine(AppContext.BaseDirectory, "app.ico"));
         Width = 1440;
@@ -144,6 +159,9 @@ internal sealed class PreviewWindow : Window
             lifetime.Cancel();
             updateTimer.Stop();
             browser.Dispose();
+            // 小窗没有 Owner，主窗口关掉时必须自己带它走，否则进程会因为还剩一扇窗而退不出去。
+            if (mini is { IsClosed: false }) mini.Close();
+            mini = null;
             StopOwnedProcesses();
         };
     }
@@ -152,28 +170,19 @@ internal sealed class PreviewWindow : Window
     {
         try
         {
+            LogWatchdog($"StartAsync 进入（root={root}, dev={dev}, installed={installed}）。");
             splash.Report(0.05, "正在唤醒服务");
             var browserReady = InitializeBrowserAsync(root, installed);
             backendUrl = (installed ? null : await ExistingSourceAsync(root)) ?? await StartBackendAsync(root, installed);
+            LogWatchdog($"后端地址就绪：{backendUrl}，自托管={backend is not null}。");
+            // backend 非 null 说明这个后端是宿主自己拉起来的，交给看门狗盯着。
+            if (backend is not null) _ = WatchBackendAsync(root, dev, installed);
             splash.Report(0.3, "服务已就绪");
             var page = backendUrl;
             if (dev)
             {
                 splash.Report(0.4, "正在启动 Vite 热更新");
-                var webRoot = Path.Combine(root, "web-src");
-                var portCheck = new TcpListener(IPAddress.Loopback, Vite.Port);
-                try { portCheck.Start(); }
-                catch (SocketException error)
-                {
-                    throw new InvalidOperationException("Vite 端口 5273 不可用，请先关闭已有的 Vite 服务。", error);
-                }
-                finally { portCheck.Stop(); }
-                var start = Child("node.exe", webRoot, false,
-                    Path.Combine(webRoot, "node_modules", "vite", "bin", "vite.js"),
-                    "--host", "127.0.0.1", "--strictPort");
-                start.Environment["PHONE_REMOTE_DEV_API"] = backendUrl.GetLeftPart(UriPartial.Authority);
-                vite = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Vite。");
-                await WaitForPageAsync(Vite, vite);
+                await StartViteAsync(root, backendUrl);
                 splash.Report(0.6, "热更新已连接");
                 page = Vite;
             }
@@ -188,6 +197,7 @@ internal sealed class PreviewWindow : Window
             splash.Report(0.82, "正在渲染界面");
             lifetime.Token.ThrowIfCancellationRequested();
             var origin = page.GetLeftPart(UriPartial.Authority);
+            pageOrigin = origin;
             browser.CoreWebView2.Settings.AreDevToolsEnabled = dev;
             browser.CoreWebView2.NewWindowRequested += (_, e) => e.Handled = true;
             // 页面真正画出第一帧时会发一条字符串消息；幕布要等它，不能只等 NavigationCompleted。
@@ -205,11 +215,12 @@ internal sealed class PreviewWindow : Window
                         text = json.Substring(1, json.Length - 2);
                 }
                 if (text == PaintMessage) firstPaint.TrySetResult(true);
+                else if (text == MiniWindow.ToggleMessage && pageUri is not null) ToggleMini(pageUri, devMode);
             };
             browser.CoreWebView2.NavigationStarting += (_, e) =>
             {
                 if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var target) ||
-                    target.GetLeftPart(UriPartial.Authority) != origin)
+                    target.GetLeftPart(UriPartial.Authority) != pageOrigin)
                     e.Cancel = true;
             };
             browser.CoreWebView2.NavigationCompleted += async (_, result) =>
@@ -229,6 +240,7 @@ internal sealed class PreviewWindow : Window
                     status.Text = $"无法加载遥控台页面（{result.WebErrorStatus}）。";
                 }
             };
+            pageUri = page;
             browser.Source = page;
             if (installed) updateTimer.Start();
         }
@@ -244,9 +256,29 @@ internal sealed class PreviewWindow : Window
 
     private async Task InitializeBrowserAsync(string root, bool installed)
     {
-        var environment = await CreateEnvironmentAsync(root, installed);
+        environment = await CreateEnvironmentAsync(root, installed);
         lifetime.Token.ThrowIfCancellationRequested();
         await browser.EnsureCoreWebView2Async(environment);
+    }
+
+    /// <summary>
+    /// 主窗口页面发来 phone-remote:toggle-mini：小窗懒创建（首次点按钮才建，不拖慢启动），已显示就隐藏。
+    /// </summary>
+    private void ToggleMini(Uri page, bool dev)
+    {
+        if (mini is { IsClosed: true }) mini = null;
+        if (mini is null)
+        {
+            if (environment is null) return;
+            mini = new MiniWindow(environment, new Uri(page, "/mini.html"), dev, MiniWindow.DefaultPosition());
+        }
+        if (mini.IsVisible)
+        {
+            mini.Hide();
+            return;
+        }
+        mini.Show();
+        mini.Activate();
     }
 
     /// <summary>
@@ -478,28 +510,57 @@ internal sealed class PreviewWindow : Window
         return null;
     }
 
-    private async Task<Uri> StartBackendAsync(string root, bool installed)
+    private async Task<Uri> StartBackendAsync(string root, bool installed, int? restartPort = null, bool restart = false)
     {
         ProcessStartInfo start;
         if (installed)
         {
             var service = Path.Combine(root, "backend", "手机遥控台.exe");
             if (!File.Exists(service)) throw new FileNotFoundException("找不到安装版后端。", service);
-            var port = new TcpListener(IPAddress.Loopback, 18766);
-            var available = true;
-            try { port.Start(); }
-            catch (SocketException) { available = false; }
-            finally { port.Stop(); }
-            start = Child(service, root, true, "--desktop-child", "--no-open", "--port", available ? "18766" : "0");
+            var port = restartPort ?? 0;
+            if (restartPort is null)
+            {
+                var probe = new TcpListener(IPAddress.Loopback, 18766);
+                var available = true;
+                try { probe.Start(); }
+                catch (SocketException) { available = false; }
+                finally { probe.Stop(); }
+                port = available ? 18766 : 0;
+            }
+            start = Child(service, root, true, "--desktop-child", "--no-open", "--port", port.ToString());
             start.Environment["PHONE_REMOTE_DESKTOP_PID"] = Environment.ProcessId.ToString();
         }
         else
         {
             var python = Path.Combine(root, ".venv", "Scripts", "python.exe");
             if (!File.Exists(python)) throw new FileNotFoundException("找不到项目的 .venv Python 环境。", python);
-            start = Child(python, root, true, "-u", Path.Combine(root, "main.py"), "--desktop-child", "--no-open");
+            var arguments = new List<string> { "-u", Path.Combine(root, "main.py"), "--desktop-child", "--no-open" };
+            // 看门狗重启时钉死原来的端口：页面、Vite 的 /api 代理、小窗记的都是旧地址，换端口要连它们一起动。
+            if (restartPort is int previous) { arguments.Add("--port"); arguments.Add(previous.ToString()); }
+            start = Child(python, root, true, arguments.ToArray());
         }
         start.Environment["PYTHONUTF8"] = "1";
+        // 看门狗重启时旧进程刚退出，端口可能还在释放（Windows 上后端用 SO_EXCLUSIVEADDRUSE，
+        // 旧套接字没走完 TIME_WAIT 就绑不上）。让后端按「更新重启」的同一套逻辑最多等 20 秒再绑，
+        // 否则钉死原端口会直接 OSError，重启就白做了。
+        if (restart) start.Environment["PHONE_REMOTE_RESTARTING"] = "1";
+        if (!installed)
+        {
+            // 开发版启动器（手机遥控台-独立APP开发模式.cmd）为了隔离 NuGet 用户配置，把 APPDATA / LOCALAPPDATA
+            // 指到了 .dsh-tmp\dotnet-home，子进程会原样继承。Python 的用户级 site-packages 和后端自己的可写
+            // 状态目录（run_history、卡片库）都按 APPDATA 算：adbutils 等依赖只装在真实用户目录里，
+            // 一旦被改写，后端就会在就绪前 ModuleNotFoundError 退出（"Python 后端在就绪前退出"）。
+            // GetFolderPath 走的是 Windows 已知文件夹，不受环境变量改写影响，用它把子进程还原回真实路径。
+            foreach (var (name, folder) in new (string, Environment.SpecialFolder)[]
+                     {
+                         ("APPDATA", Environment.SpecialFolder.ApplicationData),
+                         ("LOCALAPPDATA", Environment.SpecialFolder.LocalApplicationData)
+                     })
+            {
+                var real = Environment.GetFolderPath(folder);
+                if (!string.IsNullOrWhiteSpace(real)) start.Environment[name] = real;
+            }
+        }
         backend = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Python。");
         var stderr = backend.StandardError.ReadToEndAsync();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -526,6 +587,214 @@ internal sealed class PreviewWindow : Window
             }
         }
         throw new InvalidOperationException($"Python 后端在就绪前退出。\n{await stderr.WaitAsync(timeout.Token)}");
+    }
+
+    private async Task StartViteAsync(string root, Uri backend)
+    {
+        var webRoot = Path.Combine(root, "web-src");
+        if (vite is not null)
+        {
+            if (!vite.HasExited) vite.Kill(entireProcessTree: true);
+            vite.Dispose();
+            vite = null;
+        }
+        var portCheck = new TcpListener(IPAddress.Loopback, Vite.Port);
+        try { portCheck.Start(); }
+        catch (SocketException error)
+        {
+            throw new InvalidOperationException("Vite 端口 5273 不可用，请先关闭已有的 Vite 服务。", error);
+        }
+        finally { portCheck.Stop(); }
+        var start = Child("node.exe", webRoot, false,
+            Path.Combine(webRoot, "node_modules", "vite", "bin", "vite.js"),
+            "--host", "127.0.0.1", "--strictPort");
+        start.Environment["PHONE_REMOTE_DEV_API"] = backend.GetLeftPart(UriPartial.Authority);
+        vite = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Vite。");
+        await WaitForPageAsync(Vite, vite);
+    }
+
+    /// <summary>
+    /// 后端看门狗：宿主自己拉起来的后端意外退出时自动重启（限次），页面和小窗跟着重载。
+    /// 更新流程里的「后端先退出」不算崩溃 —— 那时候 install.ps1 正等着两个进程都退，乱拉起会打断安装。
+    /// </summary>
+    private async Task WatchBackendAsync(string root, bool dev, bool installed)
+    {
+        // 看门狗是 fire-and-forget 起的，异常不能让它变成没人看的 unobserved task。
+        try { await WatchBackendLoopAsync(root, dev, installed); }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { LogWatchdog("看门狗自身异常：" + Describe(error)); }
+    }
+
+    private async Task WatchBackendLoopAsync(string root, bool dev, bool installed)
+    {
+        LogWatchdog($"看门狗已启动（后端 pid {backend?.Id}, 端口 {backendUrl?.Port}）。");
+        while (!lifetime.IsCancellationRequested)
+        {
+            var child = backend;
+            if (child is null) return;
+            try { await child.WaitForExitAsync(lifetime.Token); }
+            catch (OperationCanceledException) { return; }
+            if (lifetime.IsCancellationRequested || readyToClose) return;
+            if (!ReferenceEquals(backend, child)) return;
+            var code = SafeExitCode(child);
+            if (IsUpdateRestart(root))
+            {
+                LogWatchdog($"后端退出（退出码 {code}），判定为更新重启，不自动拉起。");
+                return;
+            }
+            var now = DateTime.UtcNow;
+            backendRestarts.RemoveAll(t => now - t > BackendRestartWindow);
+            if (backendRestarts.Count >= MaxBackendRestarts)
+            {
+                LogWatchdog($"后端在 {BackendRestartWindow.TotalSeconds:0} 秒内已自动重启 {MaxBackendRestarts} 次，停止看门狗（最后退出码 {code}）。");
+                await Dispatcher.InvokeAsync(() => MessageBox.Show(this,
+                    $"后端连续异常退出，已停止自动重启。\n\n最后一次退出码：{code}\n诊断日志：{WatchdogLogPath()}", Title));
+                return;
+            }
+            backendRestarts.Add(now);
+            LogWatchdog($"后端意外退出（退出码 {code}），第 {backendRestarts.Count} 次自动重启。");
+            var previous = backendUrl;
+            try
+            {
+                backend = null;
+                child.Dispose();
+                var restarted = await RestartBackendAsync(root, installed, previous);
+                backendUrl = restarted;
+                if (backend is null)
+                {
+                    LogWatchdog($"重启时发现已有同版本后端在跑，复用 {restarted}，看门狗交还。");
+                }
+                await ReloadAfterRestartAsync(root, dev, previous, restarted);
+            }
+            catch (Exception error) when (!lifetime.IsCancellationRequested)
+            {
+                LogWatchdog("自动重启失败：" + Describe(error));
+                await Dispatcher.InvokeAsync(() => MessageBox.Show(this,
+                    $"后端意外退出，自动重启失败。\n\n{Describe(error)}", Title));
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 先按原来的端口把后端拉起来（页面、Vite 的 /api 代理、小窗记的都是旧地址）；
+    /// 原端口实在起不来（被别的进程占了）就退回让后端自己挑端口，地址变化交给 ReloadAfterRestartAsync 处理。
+    /// </summary>
+    private async Task<Uri> RestartBackendAsync(string root, bool installed, Uri? previous)
+    {
+        if (previous is null) return await StartBackendAsync(root, installed, null, restart: true);
+        try
+        {
+            return await StartBackendAsync(root, installed, previous.Port, restart: true);
+        }
+        catch (Exception error) when (!lifetime.IsCancellationRequested)
+        {
+            LogWatchdog($"按原端口 {previous.Port} 重启失败（{Describe(error)}），改为让后端自己挑端口。");
+            if (backend is not null)
+            {
+                // 上一次尝试可能留下一个还在等端口的半成品，别让两个后端同时跑。
+                try { if (!backend.HasExited) backend.Kill(entireProcessTree: true); }
+                catch (Exception killError) when (killError is InvalidOperationException or NotSupportedException) { }
+                backend.Dispose();
+                backend = null;
+            }
+            return await StartBackendAsync(root, installed, null, restart: true);
+        }
+    }
+
+    private async Task ReloadAfterRestartAsync(string root, bool dev, Uri? previous, Uri current)
+    {
+        if (dev && (previous is null || previous.Port != current.Port))
+        {
+            LogWatchdog($"后端端口从 {previous?.Port.ToString() ?? "?"} 变成 {current.Port}，重启 Vite 让 /api 代理跟上。");
+            await StartViteAsync(root, current);
+        }
+        if (!dev)
+        {
+            // 页面直连后端：重载之前先确认新进程真的在应答，否则会闪一屏「服务无响应」。
+            await WaitForPageAsync(current, backend);
+        }
+        // 后端进程内的事件 id 从 1 重新数，页面手里的游标会漏事件；直接重载最省事也最稳。
+        await Dispatcher.InvokeAsync(() =>
+        {
+            try { if (browser.CoreWebView2 is not null) browser.Reload(); }
+            catch (Exception error) { LogWatchdog("主窗口重载失败：" + Describe(error)); }
+            try { if (mini is { IsClosed: false }) mini.Reload(); }
+            catch (Exception error) { LogWatchdog("小窗重载失败：" + Describe(error)); }
+        });
+    }
+
+    private static int SafeExitCode(Process process)
+    {
+        try { return process.ExitCode; }
+        catch (InvalidOperationException) { return -1; }
+    }
+
+    /// <summary>
+    /// 判断这次退出是不是更新流程造成的：宿主刚读到更新状态、或安装脚本/更新计划还在。
+    /// </summary>
+    private bool IsUpdateRestart(string root)
+    {
+        // 只有 applying / restarting 会让后端自己退出（install.ps1 / applier 在等进程退）。
+        // downloading / downloaded / ready_to_restart 只是停在原地等用户点，下载完没装的时候后端崩了
+        // 仍然要拉起来，不能因为「状态不是 idle」就当更新处理。
+        if (lastUpdateState is "applying" or "restarting" &&
+            DateTime.UtcNow - lastUpdateStateAt < TimeSpan.FromMinutes(2))
+            return true;
+        try
+        {
+            var state = Environment.GetEnvironmentVariable("PHONE_REMOTE_STATE");
+            if (string.IsNullOrWhiteSpace(state))
+                state = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "phone-remote");
+            // install.json 写完就不会被 Python 删掉，所以必须看修改时间，久了的不算更新。
+            var plan = Path.Combine(state, "github-update", "install.json");
+            if (File.Exists(plan) && DateTime.UtcNow - File.GetLastWriteTimeUtc(plan) < TimeSpan.FromMinutes(15))
+                return true;
+            return File.Exists(Path.Combine(root, ".update-plan.json")) ||
+                   File.Exists(Path.Combine(root, ".update-done.json"));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static string WatchdogLogPath()
+    {
+        try
+        {
+            var folder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhoneRemoteDesktop");
+            Directory.CreateDirectory(folder);
+            return Path.Combine(folder, "backend-watchdog.log");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return Path.Combine(Path.GetTempPath(), "backend-watchdog.log");
+        }
+    }
+
+    private static void LogWatchdog(string message)
+    {
+        try
+        {
+            var path = WatchdogLogPath();
+            var info = new FileInfo(path);
+            if (info.Exists && info.Length > 512 * 1024) info.Delete();
+            File.AppendAllText(path,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [pid {Environment.ProcessId}] {message}{Environment.NewLine}");
+        }
+        catch (Exception error)
+        {
+            // 看门狗日志是排障的唯一线索：任何写失败都不能静默，退到临时目录硬写一条。
+            try
+            {
+                var fallback = Path.Combine(Path.GetTempPath(), "backend-watchdog-error.txt");
+                File.AppendAllText(fallback,
+                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} [pid {Environment.ProcessId}] 写看门狗日志失败：{Describe(error)}{Environment.NewLine}");
+            }
+            catch { }
+        }
     }
 
     private async Task WaitForPageAsync(Uri page, Process? child)
@@ -569,7 +838,13 @@ internal sealed class PreviewWindow : Window
             using var reply = await Http.GetAsync(new Uri(backendUrl, "/api/update/status"), lifetime.Token);
             if (!reply.IsSuccessStatusCode) return null;
             using var data = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(lifetime.Token));
-            return data.RootElement.TryGetProperty("state", out var state) ? state.GetString() : null;
+            var value = data.RootElement.TryGetProperty("state", out var state) ? state.GetString() : null;
+            if (value is not null)
+            {
+                lastUpdateState = value;
+                lastUpdateStateAt = DateTime.UtcNow;
+            }
+            return value;
         }
         catch (Exception error) when (error is HttpRequestException or JsonException or TaskCanceledException)
         {

@@ -33,7 +33,7 @@ const TRIP_GROUPS: Group[] = [
     hint: "路线留空时先查上海出发，找不到合格班次再扩大到全国。" },
   { id: "card", title: "卡片选项", keys: ["trigger_app"], closed: true },
   { id: "manual", title: "手填行程", keys: MANUAL_FLIGHT_KEYS },
-  { id: "advanced", title: "高级设置", keys: ["mode", "lead_hours", "delay_minutes",
+  { id: "advanced", title: "高级设置", keys: ["lead_hours", "mode", "delay_minutes",
     "wait_sec", "off_sec", "drop_other", "auto_retry", "reset_freq"], closed: true },
 ];
 const TRIP_LABELS: Record<string, string> = {

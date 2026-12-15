@@ -26,6 +26,8 @@ _NOTICE = re.compile(
     r"[^\n]*?backgroundShared=(true|false)", re.I)
 _FIELDS = {"country": "et_mock_country", "county": "et_mock_county",
            "city": "et_mock_city", "area": "et_mock_area"}
+CARD_KEYWORDS = ("停电预警", "Outage Alert", "Power Outage Alert",
+                 "Please prepare backup power")
 # 截图中实际可读的 Mercalco 测试行。先尝试前端填的地区，再逐个换这些城市。
 # 其它工作表只看得到标签，不能从标签猜 County/City/Area。
 FALLBACK_REGIONS = (
@@ -36,28 +38,49 @@ FALLBACK_REGIONS = (
 
 
 def _set_field(dev: Device, rid: str, value: str) -> None:
-    # Gboard 的 Alphabet 子类型是纯英文；切换后 input text 不进入拼音组合态。
+    # 优先使用 Gboard，拼音组合态由写入校验和语言切换处理。
     ime = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
-    if ime in dev.shell("ime list -s"):
-        dev.shell("ime set " + ime)
-        dev.shell("settings put secure selected_input_method_subtype -1097284911")
+    if ime in dev.shell("ime list -s").splitlines():
+        if dev.shell("settings get secure default_input_method").strip() != ime:
+            dev.shell("ime set " + ime)
+    if value and not re.fullmatch(r"[A-Za-z0-9 .,'/-]+", value):
+        raise UiError(f"Mock 字段包含 adb input 不支持的字符：{value!r}")
+    for attempt in range(3):
+        if _write_mock_field(dev, rid, value, switch_language=bool(value) and attempt == 1):
+            return
+    actual = dev.find(rid=rid).text or ""
+    raise UiError(f"Mock 字段 {rid} 写入失败：期望 {value!r}，实际 {actual!r}")
+
+
+def _write_mock_field(dev: Device, rid: str, value: str, *, switch_language: bool) -> bool:
     node = dev.find(rid=rid)
     current = node.text or ""
     if current == value or (not value and current.startswith("请输入")):
-        return
-    dev.tap_node(node, settle=0.1)
+        return True
+    dev.tap_node(node, settle=0.5)
+    if dev.find(rid=rid).attrs.get("focused") != "true":
+        _hide_keyboard(dev)
+        return False
+    if switch_language:
+        # 直接写 secure subtype 不会切换 Gboard 已打开的拼音键盘。
+        # Ctrl+Space 实际切换键盘语言，避免英文留在候选区，收键盘时被丢弃。
+        dev.shell("input keycombination 113 62")
+        time.sleep(0.35)
     # Ctrl+A 清整段，包括旧值里的换行；MOVE_END 只到当前行末，删不干净。
     dev.shell("input keycombination 113 29")
     dev.shell("input keyevent 67")
+    # 切语言后部分输入法会吞掉 Ctrl+A；再从末尾清一次，防止 PH→PNG 之类残留。
+    if not current.startswith("请输入"):
+        dev.shell("input keyevent 123")
+        dev.shell("input keyevent " + " ".join(["67"] * (len(current) + 2)))
     if value:
         # adb input text uses %s for spaces. Restrict to table text supported by it.
-        if not re.fullmatch(r"[A-Za-z0-9 .,'/-]+", value):
-            raise UiError(f"Mock 字段包含 adb input 不支持的字符：{value!r}")
         dev.shell("input text " + shlex.quote(value.replace(" ", "%s")))
+        # 等输入事件落到控件再收键盘，避免返回键抢在英文提交之前。
+        time.sleep(0.35)
     _hide_keyboard(dev)
     actual = dev.find(rid=rid).text or ""
-    if actual != value and not (not value and actual.startswith("请输入")):
-        raise UiError(f"Mock 字段 {rid} 写入失败：期望 {value!r}，实际 {actual!r}")
+    return actual == value or (not value and actual.startswith("请输入"))
 
 
 def _hide_keyboard(dev: Device) -> None:
@@ -232,7 +255,7 @@ def run(dev: Device | None = None, emit=None, *, country="PH", county="",
             if r.confirm_fn is None:
                 # 直接运行模块时 Runner.confirm() 默认返回 True；先拿到实卡。
                 r.pre_hit = card_probe.find_card_anywhere(
-                    dev, ("停电预警", "Power Outage Alert", "Power outage"), log=r.log)
+                    dev, CARD_KEYWORDS, log=r.log)
             if r.pre_hit is not None or (r.confirm_fn is not None and r.confirm()):
                 r.shot(f"17.1 停电预警 {lead_hours} 小时")
                 completed = True

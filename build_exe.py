@@ -8,7 +8,6 @@
         _internal/web/           ~45 MB  ← 前端产物 + 卡片图
         _internal/adb/           ~6 MB
         _internal/scrcpy/        ~10 MB
-        _internal/imageio_ffmpeg ~105 MB ← 造视频素材用的 ffmpeg
 
     好处：改代码时只有那 7 MB 的 exe 会变，其它文件字节不变。配合
     `release.py` + 程序内「检查更新」，日常升级只下几 MB 而不是 200 MB。
@@ -75,6 +74,10 @@ EXCLUDES = (
     "ipykernel", "ipywidgets", "notebook", "jupyter_client", "jupyter_core",
     "PyQt5", "PyQt6", "PySide2", "PySide6", "wx",
     "pytest", "_pytest", "unittest2", "nose",
+    # ffmpeg（约 105 MB）只有「视频省存储卡片」一个场景用到，改成首次使用时由
+    # ffmpeg_tool.py 下载到状态目录 —— 源码里的 import 在 ffmpeg_tool 之外没有了，
+    # 排除掉不会缺模块（缺失时那个场景会提示下载失败，而不是 ImportError）。
+    "imageio_ffmpeg",
 )
 
 HIDDEN_IMPORTS = ("adbutils", "PIL.Image", "retry", "deprecation")

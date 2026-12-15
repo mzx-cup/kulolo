@@ -19,6 +19,13 @@ export const STORAGE_KEYS = {
   runHistory: "ui.runHistory.v1",
   /** 新手引导是否已经看过（"1" = 别自动弹了；手动点帮助仍会打开） */
   onboarding: "ui.onboarding",
+  /** 串号 → 这台设备上次停留在哪个场景上。多机切台时用它回到原位，
+   *  见 lib/viewMemory.ts。 */
+  viewMemory: "ui.viewMemory.v1",
+  /** 底部「执行序列 + 运行日志」控制台抽屉的档位：inline / folded / half / full */
+  consoleMode: "ui.consoleMode.v1",
+  /** "0" = 用户点过「停靠页面」，运行开始/结束时不再自动接管抽屉档位 */
+  consoleAuto: "ui.consoleAuto.v1",
 } as const;
 
 export function readJSON<T>(key: string, fallback: T): T {

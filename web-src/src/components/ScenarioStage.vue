@@ -561,18 +561,10 @@ export default defineComponent({
      *  一律是正常的上下滚动，绝不劫持。这样「滚轮切卡片」和
      *  「滚轮滚动页面」的边界清晰，不会互相干扰。 */
     function onWheel(e: WheelEvent): void {
-      /* 运行中卡片不能切，但滚轮在舞台（卡片区）上时仍要吞掉默认滚动：
-       * 否则滚轮落到页面默认滚动，把正在运行的卡片/标题整块卷走（实测窜 215px），
-       * 观感就是「正在运行的东西不动了（被滚出视野）」。步骤/日志面板不在
-       * .stage-viewport 上，走不到这里，仍可正常滚动。 */
-      if (isBusy()) { e.preventDefault(); return; }
       const t = e.target as HTMLElement | null;
       /* 状态行一直 overflow-y:auto，内容超出时让它自己滚；不阻止默认行为，
          用户还能靠滚轮把整页挪下去看右侧日志。 */
       if (t && t.closest(".stage-runstate")) return;
-
-      const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      if (Math.abs(delta) < 4) return;   // 触控板小幅抖动忽略
 
       /* 描述区 / 「展开完整说明」按钮：既不切卡，也不让整页跟着跳。
        *
@@ -586,6 +578,23 @@ export default defineComponent({
         if (!scrollsInside) e.preventDefault();
         return;
       }
+
+      /* 运行中卡片不能切，但滚轮必须放行给页面。
+       *
+       * 以前这里 preventDefault 把滚轮吞掉，是因为步骤/日志排在页面下面，
+       * 一滚就把正在跑的卡片整块卷走（实测窜 215px），用户只能去页面边缝
+       * 找能滚的地方。现在步骤/日志钉在视口底部（见 FlowConsole.vue），
+       * 页面怎么滚它们都在，原来的理由不成立了 —— 吞掉滚轮反而变成
+       * 「鼠标在舞台中央就滚不动页面」，正是要修的那个不方便。 */
+      if (isBusy()) return;
+
+      /* 只有指针落在卡片本体上才切卡。舞台空白区、侧卡之间的缝隙一律
+       * 放行给页面滚动 —— 舞台占了大半个窗口，全拦的话能滚页的地方
+       * 只剩顶栏和左右两列。 */
+      if (!t || !t.closest(".stage-card")) return;
+
+      const delta = Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (Math.abs(delta) < 4) return;   // 触控板小幅抖动忽略
 
       e.preventDefault();
       handleWheelDir(delta > 0 ? 1 : -1);

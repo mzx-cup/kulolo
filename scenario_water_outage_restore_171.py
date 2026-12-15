@@ -12,11 +12,18 @@ SPEC = {
     "notice_type": "water_outage_restore",
     "keywords": (
         "停水恢复", "供水已恢复", "供水恢复正常",
-        "Water Restored", "Water Supply Restored", "Water Restore",
+        "Water Restored", "Water Supply Restored", "Water Restoration",
+        "Water supply has been restored", "Water Restore",
         "استعادة المياه",
     ),
+    # 实测（LK7K · 测试环境 · 2026-12-14）：TZ 的 Pwani、Dar es Salaam 能拉到停水
+    # 公告；KE（Eldoret、Nairobi、Mombasa）与 TZ 的 Arusha、Mwanza、Mbeya、Dodoma
+    # 拉不到（Mombasa 只有别类公告）。有数据的排前面，其余留作换城市的备选。
     "fallback": ({"country": "TZ", "city": "Pwani"}, {"country": "TZ", "city": "Dar es Salaam"},
-                 {"country": "KE", "city": "Nairobi"}),
+                 {"country": "TZ", "city": "Dodoma"}, {"country": "TZ", "city": "Arusha"},
+                 {"country": "TZ", "city": "Mwanza"}, {"country": "TZ", "city": "Mbeya"},
+                 {"country": "KE", "city": "Eldoret"}, {"country": "KE", "city": "Nairobi"},
+                 {"country": "KE", "city": "Mombasa"}),
     "day_offsets": (0, -56, -30, -7, 1),
 }
 

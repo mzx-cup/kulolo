@@ -115,6 +115,13 @@ BODY_REFUND = (
 # 新固件只剩 DemoHost 的 RuleMockService，由 card_inject 运行时挑。
 
 CARD_TITLE_KEYWORDS = {"first": "首次展示", "change": "改签", "transfer": "待出行接驳", "gate": "检票口"}
+
+# ⚠ 语言提醒（2026-12-14 在 X6765 / ar-EG 上真机实测）：
+# 火车/航班系列 TPK（trainreminder_China 49171、flightshuttle 40503、easysecurity、
+# flightbaggage、flightreminder）的 i18n 目录**只有 en-US.json 与 zh-CN.json，没有 ar**。
+# 所以**真实链路**下阿语系统渲染出来的是英文（真机实读「Ticket gate」而不是
+# 「بوابة التذكرة」），这里的阿语串只在 **mock 直投**（我们自己往载荷里填 ar 文案）
+# 时才会出现在卡面上。真实链路靠中文串 + 英文串 + 车次号命中，语言无关。
 CARD_KEYWORDS_BY_KIND = {
     "first": CARD_KEYWORDS,
     "change": CARD_KEYWORDS,

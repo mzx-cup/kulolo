@@ -22,7 +22,7 @@ SPEC = {
     "keywords": (
         "停电恢复", "电力供应已恢复", "电力供应恢复正常", "电力供应已恢复正常",
         "电力恢复", "供电已恢复", "电力已恢复", "恢复供电",
-        "Power Restored", "Power Restore", "Power restoration",
+        "Power Restoration", "Power supply has been restored", "Power Restored", "Power Restore",
         "استعادة الكهرباء",
     ),
     # 停电子类是 PH 有数据（与 171 停电预警一致）。

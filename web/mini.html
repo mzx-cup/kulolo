@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0d0812" />
+    <title>手机遥控台 · 小窗</title>
+    <style>
+      html { background: #0e0814; }
+      html[data-theme="light"] { background: #fdf4f8; }
+      html[data-theme="rose"] { background: #120814; }
+      html[data-theme="mint"] { background: #0a1414; }
+      html[data-theme="violet"] { background: #120a1c; }
+      html[data-theme="midnight"] { background: #080a14; }
+    </style>
+    <script>
+      /* 主题和主窗口同源：直接读主窗口写下的 ui.theme，别让小窗自己另存一份。 */
+      (function () {
+        try {
+          var t = localStorage.getItem("ui.theme");
+          if (t && /^(dark|light|rose|mint|violet|midnight)$/.test(t)) {
+            document.documentElement.dataset.theme = t;
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/mini-CPQn3be9.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/icons-CgO1rxI9.js">
+    <link rel="stylesheet" crossorigin href="./assets/style-DzTEbap_.css">
+  </head>
+  <body>
+    <div id="app"></div>
+  </body>
+</html>

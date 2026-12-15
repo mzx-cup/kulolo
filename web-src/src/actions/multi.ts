@@ -32,6 +32,9 @@ export interface MultiRow {
   progress: number;
   tone: "idle" | "doing" | "ok" | "fail";
   text: string;
+  /** 这台设备当前已经不在 adb 的在线列表里（拔线 / 掉授权 / 后端没查到）。
+   *  正在跑的行会带着它显示「已断开」，没在跑的行过了宽限期直接消失。 */
+  offline: boolean;
   /** 行尾短状态的完整说明（失败原因等），给 title 悬停用。 */
   detail: string;
 }
@@ -71,8 +74,36 @@ export function cardStateOf(serial: string): boolean | undefined {
   if (run && !run.running && run.result) return run.result.confirmed_ok;
   return undefined;
 }
-/** 跑完的设备在浮层里留多久（秒）。掉线的机器过这个点就不占位置了。 */
-const RECENT_SEC = 600;
+/** 掉线（拔线 / 掉授权 / 后端查不到）的设备在浮层里还能留多久（秒）。
+ *
+ *  以前这里是「跑完的留 600 秒，且 run.error 为真时永久留着」，结果手机拔了线
+ *  浮层里那行还挂着旧串号，看起来像还连着 —— 这正是要修的问题。
+ *  现在只要设备不在 adb 在线列表里、且没在跑场景，就只给这么点宽限期：
+ *  够覆盖 USB 重新枚举 / adb transport 重注册那种几秒的空窗（否则插第二台
+ *  同型号机时行会闪一下），又不至于让拔走的机器一直占位置。 */
+const OFFLINE_GRACE_SEC = 12;
+
+/** 每台设备「最近一次被确认在线」的时刻（秒，墙上时间）。
+ *
+ *  /api/status 是唯一带 adb 在线列表的接口（3~5 秒一次），所以掉线多久只能靠
+ *  它记账；事件轮询（每秒）不带设备列表，只更新运行快照。 */
+const lastSeenOnline = new Map<string, number>();
+
+/** 记账：这些串号此刻确认在线。顺带清掉已经不认识的串号，免得 Map 无限长。 */
+export function markOnline(serials: Iterable<string>): void {
+  const now = Date.now() / 1000;
+  for (const s of serials) lastSeenOnline.set(s, now);
+  const known = new Set<string>([...state.multiSelected, ...Object.keys(state.multiRuns)]);
+  for (const key of [...lastSeenOnline.keys()]) {
+    if (!known.has(key)) lastSeenOnline.delete(key);
+  }
+}
+
+/** 这台设备已经掉线多久了（秒）。一直没见过在线 → 视为早就掉线。 */
+function offlineFor(serial: string, now: number): number {
+  const seen = lastSeenOnline.get(serial);
+  return seen === undefined ? Number.POSITIVE_INFINITY : now - seen;
+}
 
 /** 在线设备（state.devices 已经过滤掉 offline/unauthorized）。 */
 export function onlineDevices(): DeviceEntry[] {
@@ -136,6 +167,9 @@ export function syncMulti(s: StatusResponse): void {
   // 掉线的设备不该继续占着「一起跑」的名单
   const online = new Set((s.devices || []).filter((d) => d.state === "device").map((d) => d.serial));
   state.multiSelected = state.multiSelected.filter((x) => online.has(x));
+  /* 记账：只有 /api/status 带 adb 在线列表，掉线多久只能靠它算。
+     注意这里必须在上面过滤之后调，markOnline 内部要读 multiSelected 清垃圾键。 */
+  markOnline(online);
 }
 
 /** 某台设备的能力快照（国家 / root / FANS / NOTE）。
@@ -202,18 +236,28 @@ export function multiProgressOf(serial: string): number {
  *  一台都占不到就不显示浮层。 */
 export function multiRows(): MultiRow[] {
   const online = new Set(state.devices.map((d) => d.serial));
-  const serials = new Set<string>(state.multiSelected);
   const now = Date.now() / 1000;
+  const serials = new Set<string>();
+  /* 勾了要跑的设备，只有还连着（或刚掉线没过宽限期）才占一行。
+     不能像以前那样无条件吃 multiSelected：/api/status 请求失败时
+     device.ts 只把 state.devices 清空，multiSelected 没人清，拔了线的机器
+     就会一直挂在浮层里 —— 用户看到的就是「手机早拔了，浮层还显示旧串号」。 */
+  for (const serial of state.multiSelected) {
+    if (online.has(serial) || offlineFor(serial, now) < OFFLINE_GRACE_SEC) serials.add(serial);
+  }
   for (const [serial, run] of Object.entries(state.multiRuns)) {
     if (!run) continue;
+    /* 正在跑的一律留着 —— 哪怕它已经掉线：后端那一轮可能还在跑（或正等着报错），
+       行必须还在，只是状态要写「已断开」，用户才知道该去看那台机器。 */
     if (run.running) {
       serials.add(serial);
       continue;
     }
-    /* 跑完的设备留在浮层里一会儿好复盘，但不能无限攒：
-       在线设备常驻，掉线/拔走的只保留最近 10 分钟的结果。 */
-    const fresh = run.finished_at ? now - run.finished_at < RECENT_SEC : Boolean(run.error);
-    if (online.has(serial) || fresh) serials.add(serial);
+    /* 跑完的设备留在浮层里好复盘，但「留多久」只看它还连不连着：
+       在线就常驻，掉线只给 OFFLINE_GRACE_SEC 那点宽限（覆盖 USB 重新枚举的
+       秒级空窗）。旧写法是「跑完留 600 秒、run.error 为真时永久留着」，
+       断联的机器因此永远占一行。 */
+    if (online.has(serial) || offlineFor(serial, now) < OFFLINE_GRACE_SEC) serials.add(serial);
   }
   const rows: MultiRow[] = [];
   for (const serial of serials) {
@@ -222,6 +266,7 @@ export function multiRows(): MultiRow[] {
     const sid = run?.scenario || "";
     const sc = sid ? state.scenarios.find((s) => s.id === sid) : undefined;
     const card = cardStateOf(serial);
+    const offline = !online.has(serial);
     const tone: MultiRow["tone"] = running
       ? "doing"
       : run?.error || run?.result?.confirmed_ok === false
@@ -238,42 +283,47 @@ export function multiRows(): MultiRow[] {
       paused: Boolean(run?.paused),
       progress: multiProgressOf(serial),
       tone,
+      offline,
       /* 行尾只放短状态：完整失败原因太长，塞进这一列会被截成
          「设备 FAKE01 …」这种看不懂的碎片，改成悬停看全文。 */
-      detail:
-        run?.error ||
-        (running
+      detail: offline
+        ? "这台设备已经不在 adb 在线列表里（拔线 / 掉授权 / 后端查不到）" +
+          (running ? "，这一轮多半跑不完" : "")
+        : run?.error ||
+          (running
+            ? run?.paused
+              ? "已暂停"
+              : card === true
+                ? "已出卡，正在收尾"
+                : card === false
+                  ? "翻完轮播没找到卡片，继续重试中"
+                  : "运行中"
+            : run?.finished_at
+              ? card === true
+                ? "已出卡，这一轮完成"
+                : card === false
+                  ? "这一轮翻完轮播没找到卡片"
+                  : "这一轮已完成"
+              : "待机"),
+      text: offline
+        ? "已断开"
+        : running
           ? run?.paused
             ? "已暂停"
             : card === true
-              ? "已出卡，正在收尾"
-              : card === false
-                ? "翻完轮播没找到卡片，继续重试中"
-                : "运行中"
-          : run?.finished_at
-            ? card === true
-              ? "已出卡，这一轮完成"
-              : card === false
-                ? "这一轮翻完轮播没找到卡片"
-                : "这一轮已完成"
-            : "待机"),
-      text: running
-        ? run?.paused
-          ? "已暂停"
-          : card === true
-            ? "已出卡"
-            : card === false
-              ? "未出卡"
-              : "运行中"
-        : run?.error
-          ? "失败"
-          : run?.finished_at
-            ? card === true
               ? "已出卡"
               : card === false
                 ? "未出卡"
-                : "已结束"
-            : "待机",
+                : "运行中"
+          : run?.error
+            ? "失败"
+            : run?.finished_at
+              ? card === true
+                ? "已出卡"
+                : card === false
+                  ? "未出卡"
+                  : "已结束"
+              : "待机",
     });
   }
   // 正在跑的排前面，其余按机型名排，避免每次轮询顺序跳来跳去。

@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+import sys
 import time
 from zoneinfo import ZoneInfo
 
@@ -62,6 +63,9 @@ from phone_ctl import (
 )
 
 import card_inject
+import card_probe
+import kplc_api
+import kplc_site
 import tce_county
 
 from scenario_birthday import (
@@ -90,14 +94,22 @@ NAIROBI_LNG = 36.817223
 NIGHT_HOUR = 23
 NIGHT_COUNT = 5
 
-# 默认触发日：2026-12-01，次日 2026-12-02 有一条
-# region="NAIROBI REGION" / area="SYOKIMAU" / county="PARTS OF MACHAKOS COUNTY"
-# / 06:00~14:00 UTC(=09:00~17:00 EAT) 的公告，南京区关键词能匹配（WEAK 即够），
-# 卡片会显示「明天 / 09:00-17:00」。KPLC 只发布未来约 5 天的公告，
-# 默认日不要写死太远，换日子前先跑一遍 kplc_api.fetch 确认次日有公告。
+# 触发日期来源：
+#   site   —— 现读 KPLC 官网 #powerschedule 最新一期公告（默认，2026-12-14 起）
+#   manual —— 用下面这三个写死的值（只给「官网读不到但想手工指定某天」兜底）
+#
+# 为什么不再只靠写死日期：KPLC 只提前约 5 天发公告，规则 64379 又只在
+# 「次日有内罗毕停电公告」时才出卡，写死的日期过几天必然失效，而失效时
+# 设备上只表现为「等了 90 秒没出卡」，很难看出是日期过期了。
+# 旧默认日 2026-12-01（次日 2026-12-02 有 NAIROBI REGION / SYOKIMAU 的公告）
+# 留作 manual 兜底值。
+DATE_SOURCE_SITE = "site"
+DATE_SOURCE_MANUAL = "manual"
 DEFAULT_YEAR = 2026
 DEFAULT_MONTH = 12
 DEFAULT_DAY = 1
+# 规则 64379 拿这两个关键词去匹配公告（region/area/county 里有 WEAK 即够）
+KPLC_KEYWORDS = ("Nairobi", "KE-30")
 TRIGGER_HOUR = 11
 TRIGGER_MIN = 49
 OFF_SECONDS = 60
@@ -693,12 +705,53 @@ def _wake_and_unlock(dev: Device, r: Runner, unlock_retries: int = 3) -> None:
     r.shot("解锁后桌面")
 
 
+def _measure_card(nodes, r: Runner) -> bool:
+    """把当前屏上那张停电卡量成 `r.pre_hit`（带 box），返回是否量到了。
+
+    为什么需要：入库（截图 → 抠图 → card_gallery.record）全在
+    main.py:_confirm_impl 里，它靠 `r.pre_hit` 短路；不给 pre_hit 的话
+    它会自己重扫 90 秒，扫不到就判「没出卡」。见 AGENTS.md §7
+    「认到卡 ≠ 已入库」。
+
+    `_card_visible` 是在**整棵控件树**里找文案，量不到框；这里改用
+    card_probe 的小部件框 + 框内文案重新匹配一次，只有真的落在智慧建议
+    小部件里、且量到了卡片本体框才设 pre_hit。量不到就**不设** ——
+    宁可让 _confirm_impl 自己重扫，也不能把桌面上别的位置的「停电」二字
+    当成卡片框裁出一张错图。
+    """
+    try:
+        widget = card_probe.find_widget(nodes)
+        if widget is None:
+            r.log("没在控件树里找到智慧建议小部件，本轮不设 pre_hit（交给确认环节重扫）")
+            return False
+        texts = card_probe.card_area_texts(nodes, widget)
+        matched = card_probe.match_any(texts, CARD_KEYWORDS)
+        if not matched:
+            r.log("小部件区域里没有停电卡文案，本轮不设 pre_hit（交给确认环节重扫）")
+            return False
+        raw, kw = matched
+        box = card_probe.card_box(nodes, widget)
+        if box is None:
+            r.log("量不到卡片本体框，本轮不设 pre_hit（入库必须有框，否则会存成整屏图）")
+            return False
+        r.pre_hit = card_probe.CardHit(where="home", text=raw, keyword=kw,
+                                       texts=list(texts), box=box)
+        r.log(f"已量到卡片框 {box}，命中「{raw}」（关键词 {kw}），确认环节直接入库不重扫")
+        return True
+    except Exception as exc:  # noqa: BLE001 —— 量框失败不该让整轮白跑
+        r.log(f"量卡片框失败（不设 pre_hit，交给确认环节重扫）：{exc}")
+        return False
+
+
 def _wait_card(dev: Device, r: Runner, wait_sec: int) -> str | None:
     """解锁后等卡片渲染。
 
     实测中文桌面 25 秒就换卡；英语/阿拉伯语下这张卡的优先级不如
     「早上好」「Premier League」，可能一直不在第一屏 —— 所以除了看
     控件树，还查 logcat 里卡片是否已经派发（那样也算触发成功）。
+
+    命中且量到框时会顺手设 `r.pre_hit`（见 `_measure_card`），这样
+    run() 结尾才能真的把卡片存进卡片库。
     """
     r.step("等待停电预警卡片出现")
     start = time.time()
@@ -715,6 +768,7 @@ def _wait_card(dev: Device, r: Runner, wait_sec: int) -> str | None:
         if found:
             hit = found
             r.log(f"第 {elapsed} 秒在桌面命中：「{found}」，控件 {len(nodes)} 个")
+            _measure_card(nodes, r)
             break
         if elapsed >= 12:
             dispatched = _card_dispatched(dev)
@@ -760,6 +814,13 @@ def _run_mock(dev: Device, r: Runner, *, target: _dt.date, hour: int, minute: in
             "直投的 intent 被接住了，但桌面上没滑出卡片。"
             "常见原因：①小部件被别的高优先级卡占满（先 pm clear launcher3 + "
             "atomicbrain 再来）；②当前语言不在中/英/阿三语里，文案对不上。")
+    # 把命中的画面交回给确认环节，别让它再重扫一遍（重扫会把已经露出来的
+    # 卡划走、最后判成「没出卡」）。box 为 None（只在日志里证明派发了）时
+    # 不设 —— 没有框就裁不出素材，硬设会让确认环节拿整屏截图去入库。
+    if box is not None:
+        r.pre_hit = card_probe.CardHit(
+            where="home", text=texts_found, keyword=kw_found or "",
+            texts=[t for t in (texts_found or "").split(" / ") if t], box=box)
     return {
         "card_texts": (texts_found,),
         "card_keyword": kw_found or "",
@@ -771,7 +832,73 @@ def _run_mock(dev: Device, r: Runner, *, target: _dt.date, hour: int, minute: in
     }
 
 
+def _resolve_target_date(r: Runner, *, source: str,
+                        year: int, month: int, day: int,
+                        today: _dt.date | None = None) -> tuple[_dt.date, dict]:
+    """定触发日。返回（触发日, 附加信息；manual 时附加信息为空 dict）。
+
+    site：读 KPLC 官网 #powerschedule 最新一期公告 PDF → 取 NAIROBI REGION 的
+    停电日 → 触发日 = 停电日 − 1 天（规则 64379 匹配的是「次日」公告）。
+    候选日还要过一遍设备侧 kplc_api（atomicbrain 自己拉的就是这个接口），
+    免得官网有、接口里却还没有那条公告，白等 90 秒。
+
+    读不到官网**不静默退回写死日期**：写死的日子早就过期了，静默退回只会
+    变成「等了 90 秒没出卡」，看不出是日期问题。要手工指定请显式选 manual。
+    """
+    if source == DATE_SOURCE_MANUAL:
+        try:
+            return _dt.date(int(year), int(month), int(day)), {}
+        except ValueError as exc:
+            raise UiError(f"触发日期不合法：{year}-{month}-{day}（{exc}）") from exc
+    if source != DATE_SOURCE_SITE:
+        raise UiError(f"未知日期来源 {source!r}，只能是 site / manual")
+
+    r.step("读 KPLC 官网 #powerschedule 最新一期公告")
+    try:
+        entries, notice = kplc_site.fetch_entries()
+    except kplc_site.KplcSiteError as exc:
+        raise UiError(
+            f"读 KPLC 官网失败：{exc}\n"
+            "官网读不到时不会偷偷退回写死日期（那个日子早就过期了）。"
+            "确认这台机器能上 https://www.kplc.co.ke/customer-support 后重试，"
+            "或把「日期来源」改成「手工指定」自己填触发日。") from exc
+    r.ok(f"公告发布于 {notice.published}，共 {len(entries)} 条停电条目：{notice.url}")
+
+    cache: dict[_dt.date, bool] = {}
+
+    def accept(day: _dt.date) -> bool:
+        """设备侧 kplc_api 里这天有没有能匹配上 Nairobi/KE-30 的公告。"""
+        if day not in cache:
+            try:
+                items = kplc_api.fetch(day)
+            except Exception as exc:  # noqa: BLE001 - 接口抖动不该炸掉整个场景
+                r.log(f"kplc_api 查 {day.isoformat()} 失败：{exc}（这天按不可用处理）")
+                cache[day] = False
+            else:
+                hit = kplc_api.matches(items, day, KPLC_KEYWORDS)
+                cache[day] = bool(hit)
+                if hit:
+                    r.log(f"kplc_api {day.isoformat()}：{kplc_api.describe(items, day, KPLC_KEYWORDS)}")
+        return cache[day]
+
+    try:
+        sug = kplc_site.suggest(entries, notice, today=today, accept=accept)
+    except kplc_site.KplcSiteError as exc:
+        raise UiError(f"官网公告里挑不出可用的内罗毕停电日：{exc}") from exc
+    r.ok(f"停电日 {sug.outage_date.isoformat()}（{sug.area} {sug.time_range}）"
+         f" → 触发日 {sug.trigger_date.isoformat()}")
+    return sug.trigger_date, {
+        "date_source": DATE_SOURCE_SITE,
+        "kplc_outage_date": sug.outage_date.isoformat(),
+        "kplc_area": sug.area,
+        "kplc_time_range": sug.time_range,
+        "kplc_notice_url": sug.notice_url,
+        "kplc_notice_published": sug.published,
+    }
+
+
 def run(dev: Device | None = None, emit=None, *,
+        date_source: str = DATE_SOURCE_SITE,
         year: int = DEFAULT_YEAR, month: int = DEFAULT_MONTH, day: int = DEFAULT_DAY,
         hour: int = TRIGGER_HOUR, minute: int = TRIGGER_MIN,
         off_sec: int = OFF_SECONDS, wait_sec: int = WAIT_CARD_SEC,
@@ -796,10 +923,9 @@ def run(dev: Device | None = None, emit=None, *,
     if not (0 <= hour <= 23 and 8 <= hour <= 23):
         raise UiError("触发小时必须在 8~23 之间（规则 64379 的时间窗是 08:00~23:59）")
 
-    try:
-        target = _dt.date(int(year), int(month), int(day))
-    except ValueError as exc:
-        raise UiError(f"触发日期不合法：{year}-{month}-{day}（{exc}）") from exc
+    # 日期放在动设备之前定：官网读不到就早失败，别把设备时间/时区改完才发现
+    target, date_info = _resolve_target_date(r, source=date_source,
+                                              year=year, month=month, day=day)
 
     result = {
         "target_date": target.isoformat(),
@@ -809,6 +935,8 @@ def run(dev: Device | None = None, emit=None, *,
         "timezone": TIMEZONE,
         "country": COUNTRY,
         "mode": mode,
+        "date_source": date_source,
+        **date_info,
     }
 
     # ── mock 直投（只有显式选 mock 才走，真实链路绝不降级到这里）──
@@ -893,14 +1021,30 @@ def run(dev: Device | None = None, emit=None, *,
 
     r.step("确认智慧建议卡片")
     ensure_home_before_confirm(dev, r)
-    # `bool(card_texts) or r.confirm()` 会假成功：没有 confirm_fn 时
-    # `Runner.confirm()` 恒返回 True，没出卡也判 ok。见 README「假成功」一节。
-    if mock.get("card_texts"):
-        ok = True
-    elif r.confirm_fn is not None:
-        ok = bool(r.confirm())
+    # 入库（截图 → 抠图 → card_gallery.record）全在 main.py:_confirm_impl 里，
+    # 它靠 r.pre_hit 短路。以前这里是 `if mock.get("card_texts"): ok = True`
+    # 直接跳过，结果就是「报成功但卡片库里没有实拍图」
+    # （AGENTS.md §7「认到卡 ≠ 已入库」，X6765 上一轮就是这样）。
+    #
+    # 三种情况分开处理，别把「没入库」判成「没出卡」：
+    #   ① 量到框（pre_hit 已设）→ 必须走 confirm，让它截图入库；
+    #   ② 没量到框但认到了卡（多半是卡片只在 logcat 里派发了、不在轮播第一屏）
+    #      → **不要**再 confirm：它会重扫 90 秒、期间还会 pm clear 桌面，把已经
+    #      跑出来的现场清掉，最后必然 False。这里直接按出卡成功结算并记一笔；
+    #   ③ 什么都没认到 → 走 confirm（保留原来「没出卡就失败」的判定）。
+    confirmed = False
+    if r.confirm_fn is None:
+        # 命令行直跑没有 confirm_fn 时 Runner.confirm() 恒 True，不能拿它当
+        # 成功依据，只能看场景自己有没有认到卡。见 README「假成功」一节。
+        ok = bool(mock.get("card_texts"))
+    elif r.pre_hit is not None or not mock.get("card_texts"):
+        confirmed = bool(r.confirm())
+        ok = bool(mock.get("card_texts")) or confirmed
     else:
-        ok = False
+        r.log("卡片已认到但没量到卡片框（多半是不在轮播第一屏），本轮不重扫、"
+              "也不入库；按出卡成功结算")
+        ok = True
+    result["confirmed"] = confirmed
     if not ok:
         raise UiError(
             f"等了 {int(wait_sec)} 秒，既没在桌面看到停电预警卡片，"
@@ -918,8 +1062,10 @@ def run(dev: Device | None = None, emit=None, *,
     result["steps"] = r._no
     result["ok"] = True
     result["summary"] = (
-        f"完成。时区 {TIMEZONE}、触发日 {target.isoformat()} {int(hour):02d}:{int(minute):02d}，"
-        f"路径 = {result['path']}"
+        f"完成。时区 {TIMEZONE}、触发日 {target.isoformat()} {int(hour):02d}:{int(minute):02d}"
+        + (f"（取自 KPLC 官网：{result['kplc_outage_date']} {result['kplc_area']} 停电）"
+           if date_source == DATE_SOURCE_SITE else "（手工指定）")
+        + f"，路径 = {result['path']}"
         + ("（直投 MockIntentEvent → TACS，绕开规则引擎与 KPLC 公告）"
            if result["path"] == "mock" else "（真实链路：常住区 KE-30 + KPLC 公告匹配）")
         + f"，语言 = {result['lang']}，桌面智慧建议出现停电预警卡片。")
@@ -934,7 +1080,11 @@ if __name__ == "__main__":
     ap.add_argument("--mode", default="", choices=["", "auto", "mock", "real"])
     ap.add_argument("--off-sec", type=int, default=OFF_SECONDS)
     ap.add_argument("--wait-sec", type=int, default=WAIT_CARD_SEC)
-    ap.add_argument("--date", default=f"{DEFAULT_YEAR:04d}-{DEFAULT_MONTH:02d}-{DEFAULT_DAY:02d}")
+    ap.add_argument("--date-source", default=DATE_SOURCE_SITE,
+                    choices=[DATE_SOURCE_SITE, DATE_SOURCE_MANUAL],
+                    help="site=现读 KPLC 官网公告（默认）；manual=用 --date")
+    ap.add_argument("--date", default=f"{DEFAULT_YEAR:04d}-{DEFAULT_MONTH:02d}-{DEFAULT_DAY:02d}",
+                    help="仅 --date-source manual 时生效")
     ap.add_argument("--hour", type=int, default=TRIGGER_HOUR)
     ap.add_argument("--minute", type=int, default=TRIGGER_MIN)
     args = ap.parse_args()
@@ -943,7 +1093,8 @@ if __name__ == "__main__":
     y, m, d = (int(x) for x in args.date.split("-"))
     try:
         out = run(emit=_cli_emit, mode=want, off_sec=args.off_sec,
-                  wait_sec=args.wait_sec, year=y, month=m, day=d,
+                  wait_sec=args.wait_sec, date_source=args.date_source,
+                  year=y, month=m, day=d,
                   hour=args.hour, minute=args.minute)
         print("\n完成：", out)
     except UiError as exc:

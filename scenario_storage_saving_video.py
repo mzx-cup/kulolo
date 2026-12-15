@@ -46,7 +46,8 @@
 ============================================================
 - 扩展名 {3gp,mp4,avi,mkv,mov,mts}，MediaStore 里有记录（content://media/external/video/media），
   MediaMetadataRetriever 能取到首帧，分辨率低于 min(1440, 系统能力)。
-- PC 端没有系统 ffmpeg，但装了 imageio_ffmpeg（自带 ffmpeg 9.0.2 可执行文件）。
+- PC 端不一定有 ffmpeg：安装包不再自带（省 ~105 MB），第一次用到时由
+  ffmpeg_tool.ensure() 下载到 %APPDATA%/phone-remote/bin/ffmpeg.exe（校验 sha256）。
   用 testsrc2 1280x720 @40Mbps CBR 造 210 秒 mp4，单条约 1.05GB，编码约 6 秒/条。
 - 实测估算可省 ≈ 0.87 × 原始大小（1280x720 40Mbps → 720p 4.4Mbps）。
 - 视频总量必须 < 总容量 10%（j.l 的硬闸门），否则不发卡。
@@ -68,6 +69,7 @@ import tempfile
 import time
 
 import card_probe
+import ffmpeg_tool
 from phone_ctl import Device, UiError
 from scenario_birthday import Runner, _cli_emit, _prepare
 
@@ -116,26 +118,16 @@ TARGET_MARGIN = 1.6
 VIDEO_SHARE_LIMIT = 0.09
 
 
-def _ffmpeg():
-    """定位 ffmpeg：环境变量 > imageio_ffmpeg 自带 > PATH。"""
-    exe = os.environ.get("PHONE_REMOTE_FFMPEG")
-    if exe and os.path.isfile(exe):
-        return exe
-    try:
-        import imageio_ffmpeg
+def _ffmpeg(report=None):
+    """定位 ffmpeg：环境变量 > 状态目录里已下载的那份 > PATH > 现场下载。
 
-        p = imageio_ffmpeg.get_ffmpeg_exe()
-        if p and os.path.isfile(p):
-            return p
-    except Exception:  # noqa: BLE001 —— 没装就退回 PATH
-        pass
-    p = shutil.which("ffmpeg")
-    if p:
-        return p
-    raise UiError(
-        "找不到 ffmpeg，造不了视频素材。装 imageio-ffmpeg（pip install imageio-ffmpeg）"
-        "或把 ffmpeg.exe 放进 PATH，也可以用环境变量 PHONE_REMOTE_FFMPEG 指定。"
-    )
+    安装包不再带 ffmpeg（省 ~105 MB），第一次跑这个场景时由 ffmpeg_tool 下载并
+    校验 sha256，之后一直复用。report 用来把下载进度写进运行日志。
+    """
+    try:
+        return ffmpeg_tool.ensure(report)
+    except ffmpeg_tool.FfmpegUnavailable as exc:
+        raise UiError(str(exc)) from exc
 
 
 def _tier_threshold(nominal_total):
@@ -226,7 +218,7 @@ def _top_up_videos(dev, r, target_bytes, limit_bytes):
 
     r.log("本地用 ffmpeg 造 %d 条 %ds 的 1280x720@40M CBR 视频（单条约 %.2f GB）"
           % (count, CLIP_SEC, CLIP_BYTES / GIB))
-    exe = _ffmpeg()
+    exe = _ffmpeg(r.log)
     tmpdir = tempfile.mkdtemp(prefix="ss_video_")
     try:
         for i in range(count):

@@ -860,15 +860,8 @@ def ensure_country_cn(dev: Device, r: Runner) -> bool:
         r.log("警告：调试页里没找到 Mock国家码 输入框（rid=et_mock_country），跳过。"
               "这几张卡都带 CountryArea 条件，国家不是 CN 时不会出卡。")
         return False
-    dev.tap_node(node)
-    time.sleep(0.4)
-    cur = (node.text or "").strip()
-    if cur != "CN":
-        dev.shell("input keyevent KEYCODE_MOVE_END")
-        if cur:
-            dev.shell("input keyevent " + " ".join(["67"] * len(cur)))
-        dev.shell("input text CN")
-        time.sleep(0.5)
+    from scenario_power_outage_171 import _set_field
+    _set_field(dev, "et_mock_country", "CN")
     save = dev.wait_node(rid="btn_save_dev_options", timeout=8)
     if save is None:
         r.log("警告：调试页里没找到「设置MOCK属性」按钮，mock 国家码没写进去。")

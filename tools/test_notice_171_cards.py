@@ -3,7 +3,7 @@ import datetime as dt
 import unittest
 
 import main
-from scenario_notice_171 import _pick_windows
+from scenario_notice_171 import MAX_REGIONS, _pick_windows
 
 
 IDS = {
@@ -29,6 +29,20 @@ class Notice171CardsTest(unittest.TestCase):
                 self.assertIn(sid, api_cards)
                 self.assertEqual(api_cards[sid]["group"], card["group"])
                 self.assertEqual(main._allowed_params(card, params)["city"], city)
+
+    def test_fallback_covers_multiple_cities(self):
+        # 某国没有公告时整轮要能自动换到另一个国家/城市重试；列表不能比 MAX_REGIONS
+        # 还长，否则排在后面的备选城市会被静默截掉。
+        for sid, (country, city) in IDS.items():
+            if not sid.startswith(("traffic_", "water_outage_")):
+                continue
+            with self.subTest(sid=sid):
+                fallback = main.SCENARIOS_BY_ID[sid]["module"].SPEC["fallback"]
+                pairs = [(r["country"], r["city"]) for r in fallback]
+                self.assertEqual(pairs[0], (country, city))
+                self.assertGreaterEqual(len(pairs), 4)
+                self.assertGreaterEqual(len({c for c, _ in pairs}), 2)
+                self.assertLessEqual(len(pairs), MAX_REGIONS)
 
     def test_cross_midnight_and_power_alias(self):
         logs = "\n".join([

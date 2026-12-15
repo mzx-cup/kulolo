@@ -57,7 +57,9 @@ export async function loadScenarios(): Promise<void> {
   const saved = readText(STORAGE_KEYS.last);
   const pick = state.scenarios.find((s) => s.id === saved) || state.scenarios[0];
   state.loading = false;
-  selectScenario(pick.id, { silent: true, force: true });
+  /* memory: false —— 启动恢复的是全局「上次选的场景」，不能当成
+     「当前这台设备停在哪儿」记进按串号的停留记录里。 */
+  selectScenario(pick.id, { silent: true, force: true, memory: false });
 
   /* 首次访问时各分类默认展开（用户要的）；这里只负责把「默认全展开」
      落盘，免得下次刷新又被当成首次。 */

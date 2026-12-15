@@ -1,0 +1,20 @@
+# 手机遥控台 · 后端运行时依赖（精确锁版本）
+#
+# 只列后端真正 import 到的东西。跑 `python build_exe.py` 之前先：
+#     python -m venv .venv
+#     .venv/Scripts/python.exe -m pip install -r requirements.txt
+#
+# 注意：ffmpeg（imageio-ffmpeg，约 105 MB）自 v1.7.10 起**不再进安装包**，
+# 「视频省存储卡片」第一次运行时由 ffmpeg_tool.py 下载到 %APPDATA%\phone-remote\bin。
+
+# 设备控制（自带 adb 二进制，目标机不用另装 platform-tools）
+adbutils==2.12.0
+
+# 截图裁切 / 卡片抠图（tools/make_card_art.py）
+Pillow==12.3.0
+numpy==2.5.3
+
+# adbutils 的间接依赖。PyInstaller 分析不到动态 import，build_exe.py 里
+# HIDDEN_IMPORTS 显式点名，所以这里也钉死版本。
+retry2==0.9.5
+deprecation==2.1.0

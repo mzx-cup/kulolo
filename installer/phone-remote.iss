@@ -144,6 +144,9 @@ Name: "desktopicon"; Description: "在桌面放一个快捷入口"; GroupDescrip
 Type: filesandordirs; Name: "{app}\_internal"
 Type: files; Name: "{app}\_manifest.json"
 Type: filesandordirs; Name: "{app}\.update-stage"
+; 1.7.9 及更早的安装包自带 ffmpeg（backend\_internal\imageio_ffmpeg 约 105 MB）。
+; 1.7.10 起改成首次使用时按需下载，装新包时把老的那份一起清掉。
+Type: filesandordirs; Name: "{app}\backend\_internal\imageio_ffmpeg"
 
 [Files]
 ; 整个 onedir 全量铺进去。安装包本身走本地共享盘/局域网，264 MB 几秒钟；

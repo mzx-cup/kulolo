@@ -138,7 +138,7 @@ export default defineComponent({
           v-for="r in rows"
           :key="r.serial"
           class="mdock-row"
-          :class="[r.tone, { on: r.serial === state.selectedSerial }]"
+          :class="[r.tone, { on: r.serial === state.selectedSerial, off: r.offline }]"
         >
           <button class="mdock-main" type="button" :title="`${r.label} · ${r.serial}`" @click="focus(r.serial)">
             <span class="mdock-ring" aria-hidden="true">
@@ -156,7 +156,7 @@ export default defineComponent({
               <span class="mdock-pct">{{ Math.round(r.progress * 100) }}</span>
             </span>
             <span class="mdock-txt">
-              <span class="mdock-dev">{{ r.label }}</span>
+              <span class="mdock-dev">{{ r.label }}<i v-if="r.offline" class="mdock-off" title="这台已经不在 adb 在线列表里">已断开</i></span>
               <span class="mdock-card">{{ r.title }}</span>
             </span>
           </button>

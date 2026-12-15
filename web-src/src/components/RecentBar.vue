@@ -2,7 +2,7 @@
 import { computed, defineComponent } from "vue";
 import { state } from "@/stores/core";
 import type { ScenarioView } from "@/types/api";
-import { trySelect, isFavorite, toggleFavorite } from "@/actions/catalog";
+import { trySelect, isFavorite, toggleFavorite, isBusy } from "@/actions/catalog";
 import { iconBody } from "@/lib/icons";
 import { previewUrl } from "@/actions/cards";
 
@@ -36,13 +36,17 @@ export default defineComponent({
       return out;
     });
 
-    return { state, items, glyphs, isFavorite, onSelect, onFav, iconBody };
+    /* 运行中整条压成一行：卡片正跑着的时候「最近使用」没有点击价值，
+       却能吃掉一百多像素高度，把舞台挤出首屏。 */
+    const busy = computed(() => isBusy());
+
+    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody };
   },
 });
 </script>
 
 <template>
-  <section v-if="items.length" class="recentbar reveal" style="--i: 3" aria-label="最近使用">
+  <section v-if="items.length" class="recentbar reveal" :class="{ folded: busy }" style="--i: 3" aria-label="最近使用">
     <div class="recentbar-head">
       <div class="panel-title">
         <h3>最近使用</h3>

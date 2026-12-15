@@ -33,6 +33,7 @@ import app_version
 _START_VERSION = app_version.VERSION
 import github_update
 import updater
+import app_log
 import card_gallery
 import run_history
 import card_probe
@@ -1628,10 +1629,12 @@ SCENARIOS = [
         "id": "power_outage_warning",
         "title": "停电预警卡片",
         "tag": "kplc · outage · warning",
-        "desc": "默认走真实链路（需 root 版设备）：先把常住区写成 KE-30/Nairobi"
-                "（直接给 TceService 的 MMKV 写地理编码正缓存 + 注入 5 夜证据，绕开这台机器上"
-                "已失效的 Google 地理编码），清 atomiccore + atomicbrain，时间调到目标日 11:49，"
-                "息屏 60 秒后亮屏解锁，由规则 64379 自己去拉 KPLC 公告出卡。"
+        "desc": "默认走真实链路（需 root 版设备）：触发日不再写死——先现读 KPLC 官网 #powerschedule 最新一期公告 PDF，"
+                "取内罗毕的停电日，触发日 = 停电日 − 1 天（规则 64379 匹配的是「次日」公告），"
+                "并用设备侧 kplc_api 复核该日确实有能匹配 Nairobi/KE-30 的公告；官网读不到会直接报错，"
+                "不会偷偷退回写死日期。然后把常住区写成 KE-30/Nairobi（直接给 TceService 的 MMKV 写地理编码正缓存 "
+                "+ 注入 5 夜证据，绕开这台机器上已失效的 Google 地理编码），清 atomiccore + atomicbrain，"
+                "时间调到目标日 11:49，息屏 60 秒后亮屏解锁，由规则 64379 自己去拉 KPLC 公告出卡。"
                 "真实链路失败会直接报错，不再静默改走直投——出不了卡就要看到底卡在哪一步。"
                 "调试时可显式选「直投」，那只是验证卡片渲染，不代表规则链路跑通。",
         "module": scenario_power_outage,
@@ -1649,11 +1652,16 @@ SCENARIOS = [
                  {"v": "real", "t": "真实触发（需 root，默认）"},
                  {"v": "mock", "t": "直投（仅调试渲染，不代表链路通）"},
              ]},
-            {"key": "year", "type": "number", "label": "触发年份",
+            {"key": "date_source", "type": "select", "label": "日期来源", "value": "site",
+             "options": [
+                 {"v": "site", "t": "现读 KPLC 官网公告（默认）"},
+                 {"v": "manual", "t": "手工指定（下面三项生效）"},
+             ]},
+            {"key": "year", "type": "number", "label": "触发年份（手工指定时）",
              "value": 2026, "min": 2024, "max": 2100},
-            {"key": "month", "type": "number", "label": "触发月份",
+            {"key": "month", "type": "number", "label": "触发月份（手工指定时）",
              "value": 12, "min": 1, "max": 12},
-            {"key": "day", "type": "number", "label": "触发日",
+            {"key": "day", "type": "number", "label": "触发日（手工指定时）",
              "value": 1, "min": 1, "max": 31},
             {"key": "hour", "type": "number", "label": "触发小时",
              "value": 11, "min": 8, "max": 23},
@@ -1681,7 +1689,7 @@ SCENARIOS = [
         "group": "停电建议",
         "icon": "bolt",
         "retryable": False,
-        "card_keywords": ("停电预警", "Power Outage Alert", "power_outage_warning"),
+        "card_keywords": scenario_power_outage_171.CARD_KEYWORDS,
         "params": [
             {"key": "country", "type": "text", "label": "国家码", "value": "PH"},
             {"key": "county", "type": "text", "label": "County", "value": ""},
@@ -1707,7 +1715,7 @@ SCENARIOS = [
         "group": "停电建议",
         "icon": "bolt",
         "retryable": False,
-        "card_keywords": ("停电预警", "Power Outage Alert", "power_outage_warning"),
+        "card_keywords": scenario_power_outage_171.CARD_KEYWORDS,
         "params": [
             {"key": "country", "type": "text", "label": "国家码", "value": "PH"},
             {"key": "county", "type": "text", "label": "County", "value": ""},
@@ -1728,16 +1736,16 @@ SCENARIOS = [
                      "PH", "San Pablo City", "PH / Nagcarlan、San Pablo City、Rizal"),
     _notice_171_card("traffic_warning_171", "交通管制预警卡片（17.1）",
                      scenario_traffic_warning_171, "交通管制", "road",
-                     "NG", "Lagos", "NG / Lagos、Abuja"),
+                     "NG", "Lagos", "NG / Lagos、Ibadan、Abuja、Onitsha、Port Harcourt、Kano、Kaduna、KE / Nairobi"),
     _notice_171_card("traffic_restore_171", "交通恢复卡片（17.1）",
                      scenario_traffic_restore_171, "交通管制", "road",
-                     "NG", "Lagos", "NG / Lagos、Abuja"),
+                     "NG", "Lagos", "NG / Lagos、Ibadan、Abuja、Onitsha、Port Harcourt、Kano、Kaduna、KE / Nairobi"),
     _notice_171_card("water_outage_warning_171", "停水预警卡片（17.1）",
                      scenario_water_outage_warning_171, "停水建议", "wave",
-                     "TZ", "Pwani", "TZ / Pwani、Dar es Salaam"),
+                     "TZ", "Pwani", "TZ / Pwani、Dar es Salaam、Dodoma、Arusha、Mwanza、Mbeya、KE / Eldoret、Nairobi、Mombasa"),
     _notice_171_card("water_outage_restore_171", "停水恢复卡片（17.1）",
                      scenario_water_outage_restore_171, "停水建议", "wave",
-                     "TZ", "Pwani", "TZ / Pwani、Dar es Salaam"),
+                     "TZ", "Pwani", "TZ / Pwani、Dar es Salaam、Dodoma、Arusha、Mwanza、Mbeya、KE / Eldoret、Nairobi、Mombasa"),
     {
         "id": "power_outage_saving",
         "title": "停电省电提醒卡片",
@@ -2675,6 +2683,8 @@ class Session:
             self.events.append(e)
             if len(self.events) > EVENT_LIMIT:
                 del self.events[:len(self.events) - EVENT_LIMIT]
+        # 锁外落盘：写文件慢不能挡住别台设备 emit（内存事件流才是前端的实时来源）。
+        app_log.event(e)
 
     def log(self, msg: str, no: int = 0) -> None:
         self.emit({"t": "log", "no": no, "msg": msg})
@@ -3958,6 +3968,9 @@ def _locale_snapshot(serial: str, dev) -> str:
 def _restore_locale_after_run(serial: str, dev, r=None) -> dict | None:
     """把本轮切过的系统语言还原回去。幂等：没切过 / 已经还原过时返回 None。
 
+    ⚠️ 自 2026-12-14 起**收尾不再自动调用它**（用户要求出卡后不要还原系统语言）：
+    保留函数只为手工兜底与单测（tools/test_trip_frequency.py 会 patch 它）。
+
     只在「本轮真的切过语言」时才动手（locale_stash 由 _locale_snapshot 记、
     切成功后才有值），否则每轮收尾都白切一次语言 —— 切语言在部分机型会重启，
     那会把每张卡的收尾都拖长 1~2 分钟。
@@ -4174,8 +4187,10 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             dev.control = ctrl
             if _switched:
                 emit({"t": "log", "no": 0,
-                      "msg": f"跑完会把系统语言还原回"
-                             f"{locale_kit.label_for_locale(_loc_before) if _loc_before else '中文'}"})
+                      "msg": f"跑完不再自动还原系统语言：手机会一直停在"
+                             f"{locale_kit.label_for_locale(want_locale) or want_locale}"
+                             f"（跑之前是 {locale_kit.label_for_locale(_loc_before) if _loc_before else '中文'}）"
+                             "；想切回去点设备面板的「恢复系统语言」"})
             else:
                 # 没切成两种可能：
                 #   a) 上一轮被看门狗掐掉、手机还停在别的语言上 —— 那份旧快照
@@ -4403,7 +4418,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             sess.prev_run.update(id=scenario_id, ok=False)
             sess.run.update(running=False, error=str(exc), finished_at=time.time())
         # 只留 str(exc) 会把真正的出错位置弄丢，排障全靠猜；
-        # 这里把完整 traceback 打到 stderr（服务日志里能看）。
+        # 这里把完整 traceback 打到 stderr（服务日志里能看）并落盘。
+        app_log.exception(f"scenario {scenario_id}", serial=serial)
         traceback.print_exc()
         emit({"t": "error", "msg": f"{type(exc).__name__}: {exc}"})
     finally:
@@ -4472,16 +4488,19 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                     emit({"t": "log", "no": 0,
                           "msg": f"恢复自动校时失败（不影响本次结果）："
                                  f"{type(exc).__name__}: {exc}"})
-            # 触发语言同理：选「阿拉伯语」跑一次，整台手机就变成阿语了，
-            # 之后所有按中文认卡的场景（card_probe 是纯子串匹配）都会认不出卡。
-            # 幂等：本轮没切过语言时 stash 是空的，这里直接返回 None、不产生日志。
+            # 触发语言不再自动还原（2026-12-14 起按需求取消）：收尾只清掉快照，
+            # 手机会一直停在触发语言；想切回去点设备面板的「恢复系统语言」。
             try:
-                # restore_locale 自己会把成功/失败都写进日志（走 _EmitLogger），
-                # 这里不再重复打结论，只保证异常不往上抛。
-                _restore_locale_after_run(serial, s.dev, _EmitLogger(emit))
+                if s.locale_stash:
+                    _before = str(s.locale_stash.get("before") or "")
+                    s.locale_stash = None
+                    emit({"t": "log", "no": 0,
+                          "msg": f"按要求不自动还原系统语言：手机仍停在触发语言（跑之前是 "
+                                 f"{locale_kit.label_for_locale(_before) if _before else '未知'}）"
+                                 "；想切回去点设备面板的「恢复系统语言」"})
             except Exception as exc:  # noqa: BLE001
                 emit({"t": "log", "no": 0,
-                      "msg": f"还原系统语言失败（不影响本次结果）："
+                      "msg": f"记录系统语言状态失败（不影响本次结果）："
                              f"{type(exc).__name__}: {exc}"})
 
 
@@ -4502,6 +4521,7 @@ class Server(ThreadingHTTPServer):
         exc = sys.exc_info()[1]
         if isinstance(exc, (ConnectionError, BrokenPipeError, ConnectionAbortedError)):
             return
+        app_log.exception("http handler", client=str(client_address))
         super().handle_error(request, client_address)
 
 
@@ -4510,7 +4530,13 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "PhoneRemote/1.0"
 
     def log_message(self, fmt, *args):
-        pass
+        # 以前整条 pass 掉，出问题后没有任何请求记录可查。现在落盘，但轮询接口
+        # （/api/status、/api/events…）每秒都在打，只在出错时才记。
+        try:
+            code = int(args[1]) if len(args) > 1 else 0
+        except (TypeError, ValueError):
+            code = 0
+        app_log.http(self.path, code, args[2] if len(args) > 2 else "")
 
     # ---------- 工具 ----------
     def _json(self, obj, code=200):
@@ -4554,6 +4580,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._route_get()
         except Exception as exc:  # noqa: BLE001
+            app_log.exception("GET " + self.path)
             traceback.print_exc()
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
@@ -4876,6 +4903,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._route_post()
         except Exception as exc:  # noqa: BLE001
+            app_log.exception("POST " + self.path)
             traceback.print_exc()
             self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
@@ -5028,9 +5056,9 @@ class Handler(BaseHTTPRequestHandler):
         跑过一次阿语卡，桌面、系统弹窗、所有按中文认卡的场景（card_probe
         是纯子串匹配）就全跟着变 —— 而且界面上完全看不出是上一张卡留下的。
 
-        跑场景时后端会在 finally 里自动还原一次（见 _restore_locale_after_run）；
-        这个端点是给「被看门狗掐掉 / 手工 adb 切过 / 想主动掰回来」准备的兜底，
-        和「恢复自动校时」同构：以前只能手工 adb，前端没有入口。
+        **跑完不再自动还原**（2026-12-14 起按需求取消）：收尾 finally 只清掉
+        locale_stash，手机会一直停在触发语言。所以这个端点现在是**唯一的还原入口**，
+        和「恢复自动校时」同构：前端设备面板上的「恢复系统语言」按钮。
         """
         body = self._body()
         serial = _resolve_serial(self._post_serial(body))
@@ -5255,6 +5283,12 @@ def main():
     github_update.restore_result()
     github_update.restore_pending()
 
+    app_log.install_thread_hook()
+    app_log.startup(version=app_version.VERSION, url=url, pid=os.getpid(),
+                    frozen=runtime_paths.is_frozen(),
+                    state=str(runtime_paths.state_dir()),
+                    log=str(app_log.dir()))
+
     print(f"手机遥控台 v{app_version.VERSION} 已启动: {url}", flush=True)
     print(f"scrcpy: {_find_scrcpy() or '未找到（网页上对应按钮会置灰）'}")
     print(f"adb: {_ADB or '未找到（请确认已安装 adb 并在 PATH 里）'}")
@@ -5290,8 +5324,10 @@ def main():
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n已退出")
+        app_log.shutdown("keyboard-interrupt")
     finally:
         srv.server_close()
+        app_log.shutdown("serve_forever 返回")
 
 
 if __name__ == "__main__":
@@ -5307,6 +5343,7 @@ if __name__ == "__main__":
     except Exception:
         # 打包成 exe 双击运行时没有父终端，异常一抛窗口就关掉了，
         # 用户只看到黑框一闪。停在这儿让报错留在屏幕上。
+        app_log.exception("main 启动失败")
         traceback.print_exc()
         if runtime_paths.is_frozen():
             try:

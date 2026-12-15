@@ -25,6 +25,7 @@ from trip_environment import PRODUCTION_URL, TEST_URL, uses_test_cloud
 
 _lock = threading.Lock()
 _DELAY_QUERY_SECONDS = 180
+_OTHER_QUERY_SECONDS = 90
 _DELAY_QUERY_WORKERS = 12
 _delay_queries = ThreadPoolExecutor(max_workers=_DELAY_QUERY_WORKERS, thread_name_prefix="flight-delay")
 
@@ -166,10 +167,12 @@ def _candidate_flights(number, origin, destination, phase, lead, runner, *, dela
     def route_candidates(start, end):
         if runner:
             runner.check()
-        # Online schedules add flight numbers that did not exist when the local index was built.
-        # 延误搜索要扫全国城市对；逐条访问公共时刻表最长 5 秒，会让前端长时间
-        # 看不到任何候选。用本地航班号索引快速铺开，再由业务接口核验当天状态。
-        online = [] if phase == "delay" else flight_routes.live_candidates(start, end)
+        # 在线时刻表只用于明确指定的城市对。留空路线时上海出发就有 142 对，
+        # round_robin 会先取每一对的首班；若逐对联网（每次最多 5 秒），
+        # 第一班业务查询之前界面就会卡在「查询上海出发的候选航班」。
+        # 宽范围搜索先用本地索引，逐班交给业务接口核验当天状态。
+        online = (flight_routes.live_candidates(start, end)
+                  if phase != "delay" and origin and destination else [])
         rows = online + flight_routes.candidates(start, end)
         priority = number or (last_flight(start, end) if origin and destination else "")
         rows.sort(key=lambda row: (row["no"] != priority, daytime(row)))
@@ -200,9 +203,10 @@ def _candidate_flights(number, origin, destination, phase, lead, runner, *, dela
                 yield item
 
 
-def _delay_details(candidates, day, runner, *, production):
-    """Query indexed flights in bounded parallel batches and report every candidate."""
-    deadline = time.monotonic() + _DELAY_QUERY_SECONDS
+def _query_details(candidates, day, runner, *, production, phase):
+    """限时并行查询候选航班，逐班报告进度。"""
+    query_seconds = _DELAY_QUERY_SECONDS if phase == "delay" else _OTHER_QUERY_SECONDS
+    deadline = time.monotonic() + query_seconds
     report_at = time.monotonic() + 5
     requests = {}
     checked = set()
@@ -235,7 +239,7 @@ def _delay_details(candidates, day, runner, *, production):
                             runner.emit({"t": "flight_search", "status": "excluded",
                                          "number": candidate[0], "detail": "航班接口查询超时"})
                 if runner:
-                    runner.log(f"航班搜索 · 已达 {_DELAY_QUERY_SECONDS} 秒查询时限，"
+                    runner.log(f"航班搜索 · 已达 {query_seconds} 秒查询时限，"
                                f"核对 {len(checked)} 班；以下汇总已查航班的排除原因")
                 return
             if runner and now >= report_at:
@@ -272,7 +276,7 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
         raise UiError("正式环境按实际航班数据触发。请选「自动查询真实航班」，可指定真实航班号。")
     if source == "manual" and not number:
         raise UiError("手动填写必须提供航班号")
-    errors = _FlightRejections(runner if phase == "delay" else None)
+    errors = _FlightRejections(runner)
     closed_trips = {row.get("id") for row in (records or ()) if row.get("closed")}
     dep_key = flight_routes.normalize_city(dep_city)
     arr_key = flight_routes.normalize_city(arr_city)
@@ -280,7 +284,7 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
     candidates = (iter([(number, "", "")]) if source == "manual"
                   else _candidate_flights(number, dep_key, arr_key, phase, lead_hours, runner,
                                           delay_day=day if phase == "delay" else None))
-    details = (_delay_details(candidates, day, runner, production=production) if phase == "delay" and source == "query"
+    details = (_query_details(candidates, day, runner, production=production, phase=phase) if source == "query"
                else ((*candidate, None) for candidate in candidates))
     looked_up = {}
     lookup = (lambda path, query: post(path, query, production=True)) if production else post
@@ -303,6 +307,11 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
                 raise
             errors.append(f"{candidate}：{exc}")
             continue
+        source_data = original.get("data") or {}
+        if not production and source_data.get("status") == "FAILED" \
+                and "数据源暂不可用" in str(source_data.get("message") or ""):
+            raise UiError(f"测试云 {day} 的航班数据源暂不可用，无法准备航班"
+                          f"（首班 {candidate}：{source_data.get('message')}）。")
         rows = (original.get("data") or {}).get("flights") or []
         matching = [row for row in rows if row.get("FlightNo", "").upper() == candidate
                     and str(row.get("FlightDeptimePlanDate", "")).startswith(day.isoformat())
@@ -481,9 +490,11 @@ def prepared_data(dev, r, *, day, number, source, lead_hours, manual, window_day
         recovery = dict(query=plan["query"], original=plan["original"], restored=False)
         backup.write_text(json.dumps(recovery, ensure_ascii=False, indent=2), encoding="utf-8")
         r.log(f"服务端恢复文件：{backup}")
+        overridden = False
         try:
             r.step("准备测试 PUSH 与" + ("延误状态" if phase == "delay" else "计划状态") + "（仍由原规则判断出卡）")
             post("/internal/test-data/flight", plan["payload"])
+            overridden = True
             actual = post("/api/flight/detail", plan["query"])
             if _business(actual) != _business(plan["payload"]):
                 raise UiError("测试航班 PUSH 数据回读不一致，停止写短信")
@@ -498,18 +509,30 @@ def prepared_data(dev, r, *, day, number, source, lead_hours, manual, window_day
                 remember_flight(plan["dep_city"], plan["arr_city"], plan["query"]["flightNo"])
         finally:
             # 不调用 r.check：用户停止/失败后仍必须恢复，不随设备取消而跳过。
-            r.log("恢复本次覆盖前的服务端航班数据")
-            restore = copy.deepcopy(plan["original"])
-            restore.update(plan["query"])
-            try:
-                post("/internal/test-data/flight", restore)
-                actual = post("/api/flight/detail", plan["query"])
-                if _business(actual) != _business(plan["original"]):
-                    raise UiError("恢复后回读与原数据不一致")
-            except Exception as exc:
-                raise UiError(f"服务端航班数据恢复失败，原始数据保存在 {backup}：{exc}") from exc
-            recovery["restored"] = True
-            backup.write_text(json.dumps(recovery, ensure_ascii=False, indent=2), encoding="utf-8")
-            r.log("服务端原数据已恢复并回读确认；手机行程与频控保留")
+            needs_restore = overridden
+            if not overridden:
+                try:
+                    actual = post("/api/flight/detail", plan["query"])
+                    needs_restore = _business(actual) != _business(plan["original"])
+                except Exception:  # 查询也失败时宁可尝试恢复
+                    needs_restore = True
+            if needs_restore:
+                r.log("恢复本次覆盖前的服务端航班数据")
+                restore = copy.deepcopy(plan["original"])
+                restore.update(plan["query"])
+                try:
+                    post("/internal/test-data/flight", restore)
+                    actual = post("/api/flight/detail", plan["query"])
+                    if _business(actual) != _business(plan["original"]):
+                        raise UiError("恢复后回读与原数据不一致")
+                except Exception as exc:
+                    raise UiError(f"服务端航班数据恢复失败，原始数据保存在 {backup}：{exc}") from exc
+                recovery["restored"] = True
+                backup.write_text(json.dumps(recovery, ensure_ascii=False, indent=2), encoding="utf-8")
+                r.log("服务端原数据已恢复并回读确认；手机行程与频控保留")
+            else:
+                recovery["restored"] = True
+                backup.write_text(json.dumps(recovery, ensure_ascii=False, indent=2), encoding="utf-8")
+                r.log("测试 PUSH 写入失败，回读确认服务端原数据未被覆盖")
     finally:
         _lock.release()
