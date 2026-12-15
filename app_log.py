@@ -168,6 +168,11 @@ def event(e: dict) -> None:
         msg = ""
         if kind == "shot":
             msg = "截图 %d 字节(base64)" % len(str(e.get("png_b64") or ""))
+        # 事件正文（例如 t=log 的 {"t": "log", "msg": "..."}）作为位置参数传给
+        # write()；若仍留在 fields 里会与 write(kind, msg="", **fields) 的 msg
+        # 形参冲突 → TypeError 被外层 except 吞掉 → evt:log 一条都落不了盘。
+        if "msg" in fields:
+            msg = str(fields.pop("msg") or "")
         write("evt:" + kind, msg, **fields)
     except Exception:  # noqa: BLE001
         pass

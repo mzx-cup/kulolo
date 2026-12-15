@@ -18,6 +18,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 
@@ -364,6 +365,31 @@ class Device:
     def shell(self, cmd: str) -> str:
         return self._call(lambda: self.d.shell(cmd))
 
+    def _call_bounded(self, fn, timeout: float, what: str):
+        """在守护线程里跑一次 adb 操作，最多等 timeout 秒。
+
+        adbutils 的 sync 通道（sync.stat / pull_file）内部用
+        open_transport(timeout=None)，设备侧一句卡住的命令会让调用线程
+        永远阻塞；场景线程一旦卡在这里，前端就永远停在「运行中」。
+        超时后线程留在后台自然结束，调用方拿到 UiError 继续走。
+        """
+        box: dict = {}
+
+        def worker() -> None:
+            try:
+                box["value"] = self._call(fn)
+            except BaseException as exc:  # noqa: BLE001
+                box["error"] = exc
+
+        t = threading.Thread(target=worker, name="adb-op", daemon=True)
+        t.start()
+        t.join(timeout)
+        if t.is_alive():
+            raise UiError(f"截图失败：{what}超时（{timeout:.0f} 秒）")
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
     def shell_timeout(self, cmd: str, timeout: float = 8.0) -> str | None:
         """跑一条 shell 命令，超时就返回 None（**不重试、不抛传输层错误**）。
 
@@ -653,13 +679,17 @@ class Device:
         remote = f"/sdcard/.dsh_screen_{os.getpid()}_{_uuid.uuid4().hex[:8]}.png"
         local = ""
         try:
-            self.shell(f"screencap -p {remote}")
-            info = self._call(lambda: self.d.sync.stat(remote))
+            out = self.shell_timeout(f"screencap -p {remote}", timeout=20.0)
+            if out is None:
+                raise UiError("截图失败：screencap 超时（20 秒）")
+            info = self._call_bounded(
+                lambda: self.d.sync.stat(remote), 15.0, "读取截图文件")
             if info.mode & stat.S_IFREG == 0:
                 raise UiError("截图失败：screencap 没有生成图片文件")
             fd, local = tempfile.mkstemp(suffix=".png")
             os.close(fd)
-            self._call(lambda: self.d.sync.pull_file(remote, local))
+            self._call_bounded(
+                lambda: self.d.sync.pull_file(remote, local), 30.0, "拉取截图")
             with open(local, "rb") as fh:
                 data = fh.read()
             if not data.startswith(b"\x89PNG"):
@@ -672,7 +702,7 @@ class Device:
                 except OSError:
                     pass
             try:
-                self.shell(f"rm -f {remote}")
+                self.shell_timeout(f"rm -f {remote}", timeout=5.0)
             except Exception:
                 pass
 

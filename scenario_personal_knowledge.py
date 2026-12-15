@@ -175,12 +175,17 @@ def _sample_blue(dev: Device, r: Runner, samples: int = 5,
     best, best_png = 0.0, b""
     box = card_inject._widget_box(dev) if hasattr(card_inject, "_widget_box") else None
     for i in range(samples):
-        png = dev.screenshot_png()
-        blue = _blue_ratio(png)
-        if blue > best:
-            best, best_png = blue, png
-        if best > BLUE_THRESHOLD:
-            break
+        try:
+            png = dev.screenshot_png()
+        except Exception as exc:
+            r.log(f"截图失败（第 {i + 1}/{samples} 帧）：{exc}")
+            png = b""
+        if png:
+            blue = _blue_ratio(png)
+            if blue > best:
+                best, best_png = blue, png
+            if best > BLUE_THRESHOLD:
+                break
         if i < samples - 1:
             # 换一屏再采：蓝卡不在首屏时，光等轮播大概率永远等不到
             try:

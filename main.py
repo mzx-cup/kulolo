@@ -3715,6 +3715,36 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
         return False
     log(f"第 {round_no} 轮命中，共用时 {int(time.time() - started)}s")
 
+    # 命中即结算：先写 confirm_state / emit card，让前端（主窗 + 悬浮小窗）
+    # 立刻看到识别成功；截图/抠图/入库放到守护线程里慢慢做。
+    # 2026-12-15 的「停电恢复卡命中后一直运行中」就是命中后卡在截图链的
+    # adb 调用上（shell/sync 都没有超时），场景线程十几分钟回不来，
+    # 前端只能等 run 结束（result.confirmed_ok）才结算成功。
+    with _lock:
+        sess = _session(getattr(dev, "serial", "") or "")
+        sess.confirm_state["ok"] = True
+    emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
+          "text": hit.text, "keyword": hit.keyword, "where": hit.where,
+          "has_shot": False})
+    log(f"已识别：{hit.where} / 「{hit.text}」")
+    _spawn_hit_card_art(dev, sid, sce, hit, log)
+    return True
+
+
+def _spawn_hit_card_art(dev, sid: str, sce: dict, hit, log) -> None:
+    """命中结算之后的旁路：起守护线程截图/抠图/入库（不阻塞场景返回）。"""
+    def run() -> None:
+        try:
+            _save_hit_card_art(dev, sid, sce, hit, log)
+        except Exception as exc:  # noqa: BLE001
+            log(f"卡片截图入库失败（不影响判定）：{type(exc).__name__}: {exc}")
+    try:
+        threading.Thread(target=run, name="card-art", daemon=True).start()
+    except Exception as exc:  # noqa: BLE001
+        log(f"卡片截图线程启动失败（不影响判定）：{type(exc).__name__}: {exc}")
+
+
+def _save_hit_card_art(dev, sid: str, sce: dict, hit, log) -> None:
     # 命中：截图 → 抠成透明圆角卡片 → 存进卡片库。
     # 截图失败不影响判定（控件树里的文案已经是足够的证据）。
     #
@@ -3778,16 +3808,10 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
             sid, title=sce.get("title") or sid, png=png,
             text=hit.text, keyword=hit.keyword, where=hit.where,
             serial=getattr(dev, "serial", "") or None, lang=_shot_lang)
-    log(f"已识别：{hit.where} / 「{hit.text}」"
-        + (f"，截图已存入卡片库（{entry.get('file')}）" if entry else "，但没有卡片图可入库"))
-    emit({"t": "card", "no": r._no, "ok": True, "scenario": sid,
-          "text": hit.text, "keyword": hit.keyword, "where": hit.where,
-          "has_shot": bool(entry)})
-    # 命中也要写进 confirm_state：confirmed_ok=True 才会触发前端的绿卡结算动效。
-    with _lock:
-        sess = _session(getattr(dev, "serial", "") or "")
-        sess.confirm_state["ok"] = True
-    return True
+    if entry:
+        log(f"卡片截图已存入卡片库（{entry.get('file')}）")
+    else:
+        log("已识别，但没有卡片图可入库")
 
 
 def _safe_screenshot(dev) -> bytes:

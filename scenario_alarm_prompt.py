@@ -195,7 +195,12 @@ def _disable_daily_alarm(dev: Device, r: Runner) -> None:
     if _has_alarm(dev.shell("dumpsys alarm")):
         # 兜底一：截图找橙色开关（LTR 下在右侧，RTL 下在左侧，两半都扫）。
         for _ in range(3):
-            center = _orange_switch(dev.screenshot_png())
+            try:
+                png = dev.screenshot_png()
+            except Exception as exc:
+                r.log(f"兜底截图失败，跳过橙色开关识别：{exc}")
+                break
+            center = _orange_switch(png)
             if center is None:
                 break
             r.log(f"兜底：点击橙色开关 ({center[0]}, {center[1]})")

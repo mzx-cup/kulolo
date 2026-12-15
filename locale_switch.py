@@ -60,6 +60,21 @@ APPLY_SETTLE = 2.0
 #   读状态
 # ═══════════════════════════════════════════════════════════════════
 
+def _shell_brief(dev: Device, cmd: str, timeout: float = 5.0) -> str:
+    """读语言只用短通道：超时当空结果，不重试（读不到只是少一个标签）。
+
+    dev.shell() 走 adbutils 默认 600 秒超时，设备侧半死时会拖住整条流程；
+    有 shell_timeout 就用它，测试里的假设备没有就退回 shell。
+    """
+    fn = getattr(dev, "shell_timeout", None)
+    try:
+        if callable(fn):
+            return (fn(cmd, timeout=timeout) or "").strip()
+        return dev.shell(cmd).strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def read_locale(dev: Device) -> str:
     """读设备当前**生效**的 locale，归一化成 BCP-47（'ar-EG' 这种）。
 
@@ -67,26 +82,17 @@ def read_locale(dev: Device) -> str:
     读不到再退回 `system_locales` 的第一项。
     """
     for cmd in ("cmd locale get-device-locale", "settings get system system_locales"):
-        try:
-            raw = dev.shell(cmd).strip()
-        except Exception:
-            continue
+        raw = _shell_brief(dev, cmd)
         if raw and raw != "null":
             got = lk.normalize_locale(raw)
             if got:
                 return got
-    try:
-        return lk.normalize_locale(dev.shell("getprop persist.sys.locale").strip()) or ""
-    except Exception:
-        return ""
+    return lk.normalize_locale(_shell_brief(dev, "getprop persist.sys.locale")) or ""
 
 
 def read_locale_list(dev: Device) -> list[str]:
     """读 `system_locales` 里的完整语言列表（用户可能配了好几个）。"""
-    try:
-        raw = dev.shell("settings get system system_locales").strip()
-    except Exception:
-        return []
+    raw = _shell_brief(dev, "settings get system system_locales")
     if not raw or raw == "null":
         return []
     out: list[str] = []
