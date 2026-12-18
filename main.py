@@ -258,6 +258,19 @@ _VIDEO_PKG_PARAM = {
 }
 
 
+# 「播放中怎么办」：PD 规定能力 57（media playing）不满足就不出卡。默认不替用户
+# 暂停正在播放的视频（发媒体键会把小窗视频关掉），只把拦截原因报出来；用户显式
+# 选「自动暂停播放后出卡」时才发媒体键并重试。
+_VIDEO_STOP_PARAM = {
+    "key": "stop_playback", "type": "select", "label": "播放中怎么办",
+    "value": "",
+    "options": [
+        {"v": "", "t": "不暂停（按 PD 规则，播放中不出卡）"},
+        {"v": "auto", "t": "自动暂停播放后出卡（会打断正在播放的视频）"},
+    ],
+}
+
+
 # 「第几次触发」：给所有带频控的卡片用。
 #
 # 为什么要它：频控计数（ability 21/22/35/43）存在设备里，同一个卡在一个周期内
@@ -674,7 +687,11 @@ SCENARIOS = [
         "id": "one_tap_taxi",
         "title": "一键打车卡片",
         "tag": "life · taxi",
-        "desc": "Yango 一键打车卡片，任何时间都可以触发。发送 AppSuggestEvent"
+        "desc": "Yango 一键打车卡片，任何时间都可以触发，但出卡前会把 mock 国家码"
+                "设成 PK（TAXI 规则 10011 的 ability 9 只认 PK，出厂 OOBE 是 NG 时"
+                "永远不出卡；本来就是 PK 就跳过），并把规则总开关"
+                "atomic_switch_item_one_click_taxi 确保为 1（被关掉时规则会被"
+                "isRuleSkip 直接跳过、发事件也不判定）。发送 AppSuggestEvent"
                 "（app_list=com.yandex.yango）后立刻回桌面智慧建议小部件实时检查"
                 "出卡；到点还没出现，就清缓存按原步骤重试一次。支持中文 / 英文 /"
                 "阿拉伯语三种系统语言下的卡片识别。",
@@ -812,38 +829,6 @@ SCENARIOS = [
             {"k": "息屏", "v": "跨过那个整点后解锁"},
             {"k": "频控", "v": "保留原状态，无直投兜底"},
             {"k": "限制", "v": "真实链路需 root（自动开国内感知管线）"},
-        ],
-    },
-    {
-        "id": "flight_delay",
-        "title": "航班延误提醒（仅直投）",
-        "tag": "flight · delay · 延误",
-        "desc": "航班延误卡：桌面智慧建议出现「FM9101 / 上海虹桥T2 / 18:15 [延误] / "
-                "北京大兴」—— 起飞时间右边多一个橙黄小方块写着「延误」。"
-                "它跟航班出行卡是**同一个 TPK 65376**，只是换成另一个 page："
-                "index_depart_delay.json 里 delayVisibility=visible、"
-                "delay_bg_color=#33FF5F0F、delay_text_color=#FF5F0F、"
-                "delay_22_image=@tpk/assets/images/delay_22.png，同时 "
-                "checkInVisibility 与 separatorVisibility 都是 gone（延误了就不给值机按钮）。"
-                "走直投：载荷顶层 cardData.pageId 指定这个页。"
-                "延误分支的真实链路同样被 IS_FANS_ROM 挡着，所以本场景没有 mode=sms，"
-                "只走直投。",
-        "module": scenario_flight,
-        "group": "出行&快递服务",
-        "icon": "plane",
-        "retryable": False,
-        "card_keywords": scenario_flight.DELAY_KEYWORDS,
-        "params": [
-            {"key": "wait_sec", "type": "number", "label": "找卡超时",
-             "value": 25, "min": 5, "max": 180, "unit": "秒"},
-        ],
-        "hidden": {"mode": "mock", "variant": "delay",
-                   "flight_no": scenario_flight.DEFAULT_FLIGHT_NO},
-        "specs": [
-            {"k": "主路", "v": "直投 65376 + pageId 切页"},
-            {"k": "页", "v": "index_depart_delay.json"},
-            {"k": "黄标", "v": "tvStatus（#33FF5F0F）"},
-            {"k": "语言", "v": "中 / 英 / 阿"},
         ],
     },
     {
@@ -1102,14 +1087,17 @@ SCENARIOS = [
                 "使用视频 App 的习惯推荐，当前没在播放视频时出卡。发 "
                 "AppSuggestEvent（app_list 取白名单里已装的那个视频 App）后"
                 "回桌面实时找卡；每天上限 2 次、置顶 15 分钟、距上次出卡要隔 "
-                "2 小时。用哪个 App 可以在参数里选，默认优先国内 App。",
+                "2 小时。用哪个 App 可以在参数里选，默认优先国内 App。"
+                "播放中（能力 57）默认直接报拦截、不打断你的视频；要在播放中出卡，"
+                "可在参数「播放中怎么办」里选「自动暂停播放后出卡」。",
         icon="video",
         card="video",
         keywords=scenario_life_card.VIDEO_KEYWORDS,
-        params=[_WAIT_PARAM, _VIDEO_PKG_PARAM],
+        params=[_WAIT_PARAM, _VIDEO_PKG_PARAM, _VIDEO_STOP_PARAM],
         specs=[
             {"k": "应用", "v": "白名单任一（抖音 / B站 / 快手 / 腾讯视频…）"},
             {"k": "时机", "v": "不在播放 + 10:00~22:00"},
+            {"k": "播放中", "v": "能力 57 拦下即不出卡，默认不暂停你的视频"},
             {"k": "规则", "v": "10102 / video_recommend"},
             {"k": "每天上限", "v": "2 次"},
             {"k": "出卡间隔", "v": "距上次至少 2 小时（能力 21）"},
@@ -1162,7 +1150,8 @@ SCENARIOS = [
         desc="写一条 12306 购票短信（G12 上海虹桥→北京南 10:00），"
              "把系统时间挪到发车前 6 小时内让感知器解析入库，"
              "再跳到发车前 3 小时那一分钟派发 TimeTickEvent，"
-             "桌面智慧建议出现「G12 / 上海虹桥 → 北京南 / 10:00」。",
+             "桌面智慧建议出现「G12 / 上海虹桥 → 北京南 / 10:00」。"
+             "云端车次接口不可用时默认改用离线兜底车次（只凭短信出卡，卡片不含检票口/晚点信息）。",
         kind="first",
         supported=True,
         params=[
@@ -1171,6 +1160,10 @@ SCENARIOS = [
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "实时检查",
              "value": 25, "min": 5, "max": 120, "unit": "秒"},
+            {"key": "offline_fallback", "type": "select", "label": "云端不可用时",
+             "value": "1",
+             "options": [{"v": "1", "t": "离线兜底继续出卡（推荐）"},
+                         {"v": "0", "t": "严格：直接报错"}]},
             {"key": "day_offset", "type": "number", "label": "目标日期往后挪",
              "value": 0, "min": 0, "max": 30, "unit": "天"},
         ],
@@ -1237,6 +1230,10 @@ SCENARIOS = [
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 25, "min": 5, "max": 180, "unit": "秒"},
+            {"key": "offline_fallback", "type": "select", "label": "云端不可用时",
+             "value": "1",
+             "options": [{"v": "1", "t": "离线兜底继续出卡（推荐）"},
+                         {"v": "0", "t": "严格：直接报错"}]},
             TRIGGER_APP_PARAM,
             DROP_OTHER_PARAM,
         ],
@@ -1253,7 +1250,7 @@ SCENARIOS = [
         "id": "train_gate_change",
         "title": "火车检票口变更",
         "tag": "train · ticket gate · change · 变更",
-        "desc": "一键运行会在缺少原子化模拟器时自动下载安装，再打开调试功能切换到测试环境。确认后才会查车、写短信和改口，运行结束后恢复原云环境。",
+        "desc": "一键运行会自动切换并确认正式云环境，写入 12306 短信建立常态卡，然后等待正式环境公布新检票口并识别变更卡。不做测试接口覆盖，也不使用 mock 直投。",
         "module": scenario_train_gate,
         "group": "出行&快递服务",
         "icon": "train",
@@ -1261,12 +1258,11 @@ SCENARIOS = [
         "card_keywords": scenario_train_gate.CARD_KEYWORDS,
         "params": [
             {"key": "mode", "type": "select", "label": "触发方式", "value": "real",
-             "options": [{"v": "real", "t": "短信与测试接口改口（推荐）"},
+             "options": [{"v": "real", "t": "正式环境真实短信 + 等待新检票口（推荐）"},
                          {"v": "mock", "t": "直投卡片（调试用）"}]},
             {"key": "train_no", "type": "text", "label": "车次", "value": "", "placeholder": "留空自动选车"},
             {"key": "train_station", "type": "text", "label": "出发站", "value": "", "placeholder": "随车次自动选择"},
             {"key": "travel_date", "type": "text", "label": "出发日期（留空当天）", "value": ""},
-            {"key": "new_gate", "type": "text", "label": "新检票口（留空自动）", "value": ""},
             {"key": "wait_sec", "type": "number", "label": "找卡超时",
              "value": 60, "min": 60, "max": 180, "unit": "秒"},
         ],
@@ -1853,11 +1849,10 @@ SCENARIOS = [
         "id": "smart_traffic",
         "title": "智能路况卡片",
         "tag": "smart · traffic · weather",
-        "desc": "对应 atomicbrain 规则 10058。只走真实链路：打开天气 App 刷天气快照、"
-                "系统时间调到当天 12 点前、把异常天气写进天气记忆、设闹钟等响再解锁，"
-                "全程不打开 test brain。直投卡片与调试页 MOCK 两种触发方式已删除"
-                "（用户要求只保留真实链路；老安装包触发的卡片没有动效）。",
+        "desc": "优先复用已装的 AtomicBrain，仅在不兼容时换包。天气记忆模式同步天气名称，"
+                "模拟服务模式的卡面可能保留原预报。调至上午，通过真实闹钟触发。",
         "module": scenario_smart_traffic,
+        "no_cache_clear": True,
         "group": "路况天气",
         "icon": "road",
         "card_keywords": (
@@ -1882,14 +1877,9 @@ SCENARIOS = [
              "value": 90, "min": 20, "max": 240, "unit": "秒"},
             {"key": "alarm_wait", "type": "number", "label": "等闹钟响",
              "value": 150, "min": 10, "max": 300, "unit": "秒"},
-            {"key": "retry_on_miss", "type": "select",
-             "label": "没出卡时清当日计数再重跑",
-             "value": "1",
-             "options": [{"v": "1", "t": "允许（进一次调试页清计数，ability 22 每天只给 1 次）"},
-                         {"v": "0", "t": "不允许（只跑一遍真实链路）"}]},
         ],
         "specs": [
-            {"k": "规则", "v": "10058 · 智能路况"},
+            {"k": "规则", "v": "10058 · 每天 1 次，满额自动顺延至可用日"},
             {"k": "触发", "v": "真实链路（天气记忆 + 末闹 dismiss + 评规则）"},
             {"k": "异常天气", "v": "7 暴雨 / 10 大雨 / 12 中雨 / 15 雷雨"},
             {"k": "语言", "v": "中 / 英 / 阿"},
@@ -1926,7 +1916,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_xinnian",
-        "title": "节日祝福卡片 · 新年",
+        "title": "新年",
         "tag": "festival · New Year",
         "desc": "把系统日期调到新年当天（2027-01-01，云端 HOLIDAY 卡表里新年在 2027 年）、"
                 "时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后上滑解锁，"
@@ -1946,7 +1936,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_duanwu",
-        "title": "节日祝福卡片 · 端午节",
+        "title": "端午节",
         "tag": "festival · Dragon Boat",
         "desc": "把系统日期调到端午节当天（2026-06-19）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -1965,7 +1955,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_zhongqiu",
-        "title": "节日祝福卡片 · 中秋节",
+        "title": "中秋节",
         "tag": "festival · Mid-Autumn",
         "desc": "把系统日期调到中秋节当天（2026-09-25）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -1984,7 +1974,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_guoqing",
-        "title": "节日祝福卡片 · 国庆节",
+        "title": "国庆节",
         "tag": "festival · National Day",
         "desc": "把系统日期调到国庆节当天（2026-10-01）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -2003,7 +1993,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_dongzhi",
-        "title": "节日祝福卡片 · 冬至",
+        "title": "冬至",
         "tag": "festival · Winter Solstice",
         "desc": "把系统日期调到冬至当天（2026-12-21）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -2022,7 +2012,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_shengdanye",
-        "title": "节日祝福卡片 · 圣诞夜",
+        "title": "圣诞夜",
         "tag": "festival · Christmas Eve",
         "desc": "把系统日期调到圣诞夜当天（2026-12-24）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -2041,7 +2031,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_shengdan",
-        "title": "节日祝福卡片 · 圣诞节",
+        "title": "圣诞节",
         "tag": "festival · Christmas",
         "desc": "把系统日期调到圣诞节当天（2026-12-25）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -2060,7 +2050,7 @@ SCENARIOS = [
     },
     {
         "id": "festival_chunjie",
-        "title": "节日祝福卡片 · 春节",
+        "title": "春节",
         "tag": "festival · Spring Festival",
         "desc": "把系统日期调到春节当天（2027-02-06，明年）、时间调到 13:00 之后"
                 "，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
@@ -2326,12 +2316,14 @@ SCENARIOS = [
         "title": "图片省存储卡片",
         "tag": "phonemaster · storage · low storage · img compress",
         "desc": "PhoneMaster 低存储建议卡（intent transsion.intent.aitips.AITIPS_STORAGE，"
-                "serviceId 00211，卡名 Aitips_Storage）。三组条件按可用空间分档："
-                "A 剩余>50%、B 剩余 20%~50%、C 剩余<20%。场景会先堆够可压缩的图片素材"
-                "（设备端逐张 cp 生成互不相同的图 + MediaStore 入库，只落在自建目录），"
+                "serviceId 00211，卡名 Aitips_Storage）。按可用空间分三档："
+                "A 剩余≥50%、B 20%~50%、C <20%。B/C 看可压缩量阈值（256G 机 B 5GB / C 3GB，"
+                "7/3 天频控）；A 档不比压缩阈值，要求图片总量≥标称容量 10%（或视频≥10%，"
+                "先图片后视频）。场景会先堆够图片素材（占标称容量约 11%，先清残留母本）"
                 "再用 /data/local/tmp 的 1G 填充块把剩余空间调到目标档位，然后"
-                "「改时间到 10 点后 → 进 Phone Master → 回桌面 → 灭屏等低存储扫描 → "
-                "解锁回桌面」，launcher 从 TACS 拉到卡片，卡面标题为「图片压缩」。",
+                "「改时间到 10 点后 → 进 Phone Master → 等远端低存储配置 → 回桌面 → "
+                "灭屏等低存储扫描 → 解锁回桌面」，且必须匹配本轮 logcat 的 "
+                "sendAtomicCoreData 派发证据，避免把轮播旧卡当成功；卡面标题为「图片压缩」。",
         "module": scenario_storage_saving,
         "group": "存储清理",
         "icon": "battery",
@@ -2361,7 +2353,7 @@ SCENARIOS = [
             {"k": "触发", "v": "可用<20% / 20%~50% / >50% 三档"},
             {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
             {"k": "卡面", "v": "图片压缩 3.13 GB · 18.26 GB/128 GB"},
-            {"k": "闸门", "v": "可压缩量≥档位阈值 · 图片总量<总容量10% · 3/7 天频控"},
+            {"k": "闸门", "v": "B/C: 可压缩量≥2/3/5/8G 或 1/2/3/5G（7/3天频控）· A: 图片总量≥10%标称容量（先图后视频）"},
             {"k": "档位", "from": "band"},
             {"k": "息屏", "from": "scan_sec", "suffix": "s"},
         ],
@@ -2372,19 +2364,20 @@ SCENARIOS = [
         "tag": "phonemaster · storage · low storage · video compress",
         "desc": "和图片省存储卡走同一条 PhoneMaster 低存储链路（intent "
                 "transsion.intent.aitips.AITIPS_STORAGE，serviceId 00211），发卡时 "
-                "type 取 «24»（视频）。场景先用 ffmpeg 造真实可解码的 1280x720@40M mp4 "
-                "（单条约 1G）推到自建目录并入库 MediaStore，让低存储扫描算出可压缩量，"
-                "再用 /data/local/tmp 的 1G 填充块把剩余空间调到目标档位，然后"
-                "「改时间到 10 点后 → 进 Phone Master → 回桌面 → 灭屏等扫描 → 解锁回桌面」，"
-                "launcher 从 TACS 拉到卡，卡面标题为「视频压缩」。",
+                "type 取 «24»（视频）。B/C 看视频可压缩量阈值（256G 机 B 5GB / C 3GB，"
+                "7/3 天频控），A 档不比阈值而要求视频总量≥标称容量 10%。场景会先清掉"
+                "图片场景自造的竞争素材（图片分支优先，图片过线会先发图片卡），再用 ffmpeg "
+                "并行造真实可解码的 1280x720@40M mp4（单条约 1.05G，按目标条数补齐）推到"
+                "自建目录并入库 MediaStore，再用 /data/local/tmp 的 1G 填充块把剩余空间调到"
+                "目标档位，然后「改时间到 10 点后 → 进 Phone Master → 等远端低存储配置 → "
+                "回桌面 → 灭屏等扫描 → 解锁回桌面」，必须匹配本轮 sendAtomicCoreData 与"
+                "「视频压缩」卡面的派发证据（避免旧轮播卡误判）；卡面标题为「视频压缩」。",
         "module": scenario_storage_saving_video,
         "group": "存储清理",
         "icon": "video",
         "retryable": False,
         "card_keywords": (
-            "视频压缩", "图片压缩",
-            "Video Compression", "Compress Images",
-            "ضغط الفيديو", "ضغط الصور",
+            "视频压缩", "Video Compression", "ضغط الفيديو",
         ),
         "params": [
             {"key": "band", "type": "select", "label": "存储档位", "value": "B",
@@ -2406,7 +2399,7 @@ SCENARIOS = [
             {"k": "触发", "v": "可用<20% / 20%~50% / >50% 三档"},
             {"k": "意图", "v": "aitips.AITIPS_STORAGE · 00211"},
             {"k": "卡面", "v": "视频压缩 8.41 GB · 90.25 GB/256 GB"},
-            {"k": "闸门", "v": "视频总量<总容量10% · 3/7 天频控"},
+            {"k": "闸门", "v": "B/C: 视频可压缩量≥2/3/5/8G 或 1/2/3/5G（7/3天频控）· A: 视频总量≥10%标称容量（图片优先）"},
             {"k": "档位", "from": "band"},
             {"k": "息屏", "from": "scan_sec", "suffix": "s"},
         ],
@@ -2432,7 +2425,7 @@ def _wire_freq_params() -> None:
     """
     for sce in SCENARIOS:
         sid = str(sce.get("id") or "")
-        if freq_control.freq_of(sid) is None:
+        if sid == "smart_traffic" or freq_control.freq_of(sid) is None:
             continue
         params = list(sce.get("params") or [])
         keys = {str(p.get("key") or "") for p in params}
@@ -2449,7 +2442,6 @@ def _wire_freq_params() -> None:
 # 火车附属卡 → 快递/其它服务。其余分组保持原注册顺序。
 _TRAVEL_ORDER = {
     "flight_reminder": 10,
-    "flight_delay": 20,
     "airport_security": 30,
     "baggage_carousel": 40,
     "transfer_ride": 50,
@@ -2494,8 +2486,8 @@ _MEDIA_SCENARIOS = frozenset(("qqmusic_played_widget", "music_recent_widget", "v
 _RULE_CONTROLLED_SCENARIOS = _COMMUTE_SCENARIOS | _MEDIA_SCENARIOS | {"ximalaya_audiobook_widget"}
 for _life_sce in SCENARIOS:
     if (_life_sce.get("module") is scenario_life_card
-            and _life_sce.get("hidden", {}).get("card") in scenario_life_card.TEST_CLOUD_CARDS):
-        _life_sce["specs"].append({"k": "云环境", "v": "一键运行自动切换并检查测试环境"})
+            and _life_sce.get("hidden", {}).get("card") in scenario_life_card.PROD_CLOUD_CARDS):
+        _life_sce["specs"].append({"k": "云环境", "v": "一键运行自动切换并检查正式环境"})
 for _commute_sce in SCENARIOS:
     if _commute_sce["id"] not in _COMMUTE_SCENARIOS:
         continue
@@ -2549,15 +2541,8 @@ for _train_sce in SCENARIOS:
         _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前90分钟"},
                                {"k": "App", "v": "没装滴滴就自动装（支付宝 388MB 不做默认）"},
                                {"k": "设备", "v": "root"}]
-_flight_form = next(s for s in SCENARIOS if s["id"] == "flight_reminder")
-_delay_form = next(s for s in SCENARIOS if s["id"] == "flight_delay")
-_delay_form.update(title="航班延误提醒", desc="按当前设备云环境运行：正式环境只采用当天已公布延误的真实航班；测试环境查询当天航班后模拟延误。搜索过程会显示每班与排除原因。若当天没有可用航班，可在测试环境选「手动填写测试行程」。",
-    params=[dict(p) for p in _flight_form["params"] if p["key"] != "mode"] + [
-        {"key": "delay_minutes", "type": "number", "label": "模拟延误（测试环境）", "value": 60, "min": 1, "max": 360}],
-    hidden={"mode": "sms", "variant": "delay", "sender": scenario_flight.DEFAULT_SENDER},
-    specs=[{"k": "触发", "v": "短信 + 延误状态"}, {"k": "频控", "v": "保留原状态"}])
 for _sms_sce in SCENARIOS:
-    if _sms_sce["id"].startswith("train_") or _sms_sce["id"] in ("flight_reminder", "flight_delay", "baggage_carousel"):
+    if _sms_sce["id"].startswith("train_") or _sms_sce["id"] in ("flight_reminder", "baggage_carousel"):
         _sms_sce["params"] = [p for p in _sms_sce["params"]
                               if p["key"] not in ("trigger_no", "auto_retry", "day_offset")]
 # 图片省存储卡的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 /
@@ -2571,6 +2556,32 @@ for _ss_sce in SCENARIOS:
     if _ss_sce["id"] in ("storage_saving_img", "storage_saving_video"):
         _ss_sce["params"] = [p for p in _ss_sce["params"] if p["key"] != "trigger_no"]
 SCENARIOS_BY_ID = {s["id"]: s for s in SCENARIOS}
+
+# 卡片运行在哪个「云环境」——目录卡片上的小字标注用（正式环境 / 测试环境 / 跟随设备）：
+#   test  = 场景自己会切到测试云 / 勾选 rb_test 再跑（公告 17.1、防偷窥等）
+#   follow= 按设备当前云环境（getCloudEnv）决定出真数据还是模拟（出行类）
+#   prod  = 不碰云环境、默认正式（其余全部）
+# 事实来源见各场景模块里的 prepare_test_cloud / uses_test_cloud / rb_prod。
+_ENV_TEST_IDS = frozenset({
+    # 17.1 公告 7 张（scenario_notice_171 / scenario_power_outage_171 校验 rb_test）
+    "power_outage_warning_171", "power_outage_warning_171_24",
+    "power_outage_restore_171", "traffic_warning_171", "traffic_restore_171",
+    "water_outage_warning_171", "water_outage_restore_171",
+    # 其余自动切测试云的场景
+    "anti_peek_notice", "personal_knowledge",
+})
+# 出行场景已统一改为自动切到正式云环境运行，不再跟随设备当前环境。
+
+
+def _scenario_env(s: dict) -> str:
+    """场景卡片的云环境标注值：prod / test / follow。"""
+    if s.get("env"):
+        return s["env"]
+    sid = s["id"]
+    if sid in _ENV_TEST_IDS:
+        return "test"
+    return "prod"
+
 
 # 已确认存在的常见位置；找不到就在 SEARCH_ROOTS 下按 scrcpy*/scrcpy.exe 扫一层。
 SCRPCY_CANDIDATES = [
@@ -3361,11 +3372,13 @@ def _scenarios_json() -> list[dict]:
             item["wip_note"] = s["wip_note"]
         item["group"] = s.get("group") or (
             "节日祝福卡片" if s["id"].startswith("festival_") else "重要日卡片")
+        # 卡片运行所在的云环境（目录/舞台上的小字标注用）
+        item["env"] = _scenario_env(s)
         item["retryable"] = bool(s.get("retryable", not s["id"].startswith("festival_")))
         # 频控元信息：前端据此说明「这张卡多久能再触发一次」，并在失败弹窗里
         # 说清「已经自动顺延了多久」。freq 为 None 的卡没有自动重试。
         _freq = freq_control.freq_of(s["id"])
-        if _freq is not None and not (s["id"].startswith("train_") or s["id"] in ("flight_reminder", "flight_delay", "baggage_carousel")):
+        if _freq is not None and not (s["id"].startswith("train_") or s["id"] in ("flight_reminder", "baggage_carousel")):
             item["freq"] = {"unit": _freq[0], "step": _freq[1],
                             "max": _freq[2],
                             "label": freq_control.unit_label(_freq[0], _freq[1])}
@@ -3408,6 +3421,8 @@ def _allowed_params(sce: dict, params: dict) -> dict:
     # 老前端/脚本仍可能带着这两个键来，直接丢掉会让「第 2 次触发」静默失效）。
     keys.add("trigger_no")
     keys.add("auto_retry")
+    if sce.get("id") == "smart_traffic":
+        keys.difference_update({"trigger_no", "auto_retry"})
     hidden = sce.get("hidden", {})
     keys.update(hidden)
     out = {k: params[k] for k in keys if k in params}
@@ -4106,8 +4121,6 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             # 听书模块依据规则 21/22 自行顺延，框架不能再跳日或刷新桌面。
             kwargs.pop("trigger_no", None)
             kwargs["auto_retry"] = "0"
-        if scenario_id == "flight_delay":
-            kwargs["mode"] = "sms"
         import trip_environment
         _preserve_trip = trip_environment.preserves_sms_frequency(scenario_id, kwargs)
         import train_quota
@@ -4163,6 +4176,9 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             trigger_no = 1
             auto_retry = True
         freq = freq_control.freq_of(scenario_id)
+        if scenario_id == "smart_traffic":
+            # 由场景核实 10058 当日额度；旧收藏的次数和通用重试不能提前跳日。
+            trigger_no, auto_retry = 1, False
         if _preserve_trip:
             trigger_no, auto_retry, freq = 1, False, None
             note = ("短信触发：检查共享额度，满额时查找下一天的班次"
@@ -4187,6 +4203,9 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # 把「暂停/结束」闸门挂到设备句柄上：长等待/动作前实时响应，
         # 而不是等步骤边界才生效（用户点了暂停但手机还在动的那种假死感）。
         dev.control = ctrl
+        if scenario_id == "smart_traffic":
+            # 在切语言、跳日及清缓存前排除不支持天气注入的设备。
+            scenario_smart_traffic.weather_access(dev, scenario_birthday.Runner(dev, emit=emit, control=ctrl))
         import trip_environment
         if trip_environment.is_trip_scenario(scenario_id):
             from sms_mock import require_root
@@ -4303,6 +4322,13 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 if scenario_id == "visha_music_suggest":
                     rung = {"shift": True, "clear": "none", "settle": 1,
                             "why": "Visha 当前测试日额度已满，自动切到下一天重试"}
+                if (scenario_id in ("storage_saving_img", "storage_saving_video")
+                        and last_reason == "freq_quota"):
+                    rung = {"shift": True, "clear": "none", "settle": 1,
+                            "why": "存储卡频控达上限，保留 PhoneMaster 状态顺延 7 天重试"}
+                    # 重试必须保留 PhoneMaster 的频控 sp；否则 reset_freq=1 会
+                    # pm clear，看似成功实际清掉了被测的频控状态。
+                    kwargs["reset_freq"] = 0
                 emit({"t": "log", "no": 0,
                       "msg": f"第 {attempt}/{max_attempts} 次尝试：{rung['why']}"
                              + (f"（上次没出卡的原因：{last_reason_text}）"
@@ -4360,20 +4386,27 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 # Visha 的识别失败本身是“没有出卡”而不是场景崩溃；转成
                 # confirm_state=False 后，自动模式才能按频控顺延到下一天。
                 # 其它场景保持原有异常语义，避免吞掉真正的设备/参数错误。
-                if (scenario_id != "visha_music_suggest"
-                        or "未识别到 Visha 音乐卡" not in str(exc)):
-                    raise
-                _quota_full = isinstance(exc, scenario_visha_music.VishaQuotaError)
-                _reason, _reason_text = "", ""
-                if _quota_full:
-                    _reason = "freq_quota"
-                    _reason_text = "Visha 规则 10104 当天额度已满（DayCountAbility value=2 count=2）"
-                if _reason != "freq_quota":
-                    raise
-                with _lock:
-                    sess.confirm_state.update(ok=False, reason=_reason,
-                                              reason_text=_reason_text)
-                result = {"ok": False, "summary": str(exc)}
+                if isinstance(exc, scenario_storage_saving.StorageFreqLimited):
+                    with _lock:
+                        sess.confirm_state.update(ok=False, reason="freq_quota",
+                                                  reason_text=str(exc))
+                    result = {"ok": False, "summary": str(exc),
+                              "freq_blocked": str(exc)}
+                else:
+                    if (scenario_id != "visha_music_suggest"
+                            or "未识别到 Visha 音乐卡" not in str(exc)):
+                        raise
+                    _quota_full = isinstance(exc, scenario_visha_music.VishaQuotaError)
+                    _reason, _reason_text = "", ""
+                    if _quota_full:
+                        _reason = "freq_quota"
+                        _reason_text = "Visha 规则 10104 当天额度已满（DayCountAbility value=2 count=2）"
+                    if _reason != "freq_quota":
+                        raise
+                    with _lock:
+                        sess.confirm_state.update(ok=False, reason=_reason,
+                                                  reason_text=_reason_text)
+                    result = {"ok": False, "summary": str(exc)}
             with _lock:
                 _ok = sess.confirm_state["ok"]
                 last_reason = str(sess.confirm_state.get("reason") or "")

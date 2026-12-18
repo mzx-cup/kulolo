@@ -28,7 +28,7 @@ import time
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
 import card_inject
-from scenario_atomic_mock import ensure_installed
+from brain_packages import ensure_installed
 from scenario_birthday import (
     Runner,
     _cli_emit,
@@ -51,8 +51,6 @@ from scenario_power_saving import (
     DEFAULT_MONTH,
     DEFAULT_YEAR,
     KPLC_AREA,
-    OUTAGE_DEBUG_APK,
-    OUTAGE_DEBUG_VERSION,
     PAGE_RESTORE,
     SETUP_HOUR,
     SETUP_MIN,
@@ -220,8 +218,7 @@ def run(dev: Device | None = None, emit=None, *,
         return result
 
     # ── 真实链路（不再有直投兜底）──
-    ensure_installed(dev, r, apk_path=OUTAGE_DEBUG_APK,
-                     version_code=OUTAGE_DEBUG_VERSION)
+    ensure_installed(dev, r, "restore")
     _ensure_network(dev, r)
     # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
     # 下面 finally 里写回（main.py 的 finally 还会再兜一次，幂等）。

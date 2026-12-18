@@ -355,6 +355,7 @@ def run(
     dep_city: str = "", arr_city: str = "",
     wait_sec: int = CHECK_WINDOW_SEC,
     trigger_app: str = "", drop_other: str = "1",
+    offline_fallback: str = "1",
     control: dict | None = None,
     confirm_fn=None,
     ask_fn=None,
@@ -376,6 +377,7 @@ def run(
             dep_city=dep_city, arr_city=arr_city,
             travel_date=travel_date, day_offset=day_offset, wait_sec=wait_sec,
             trigger_app=trigger_app, drop_other=drop_other,
+            offline_fallback=offline_fallback,
             control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
 
     if mode == "mock":

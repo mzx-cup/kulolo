@@ -233,53 +233,27 @@ class FlightApiTest(unittest.TestCase):
                 api.prepare(**self.args(), records=records)
             self.assertEqual({c.args[0] for c in post.call_args_list}, {"/api/flight/detail"})
 
-    def run_transaction(self, fail_body=False, fail_prepare=False, fail_restore=False):
-        current = original()
-        calls = []
-        def post(path, body, *, production=False):
-            nonlocal current
-            calls.append((path, copy.deepcopy(body)))
-            if path == "/api/flight/detail":
-                return copy.deepcopy(current)
-            current = copy.deepcopy(body)
-            if fail_prepare and current["data"]["dataUpdateSource"] == "PUSH":
-                raise UiError("write result uncertain")
-            if fail_restore and current["data"]["dataUpdateSource"] == "QUERY":
-                raise UiError("restore unavailable")
-            return {"code": 0}
+    def test_prepared_data_always_reads_production_even_on_test_cloud(self):
+        """航班已统一按正式环境触发：设备云环境只影响手机侧，不写测试覆盖、不做恢复事务。"""
         dev, runner = Mock(), Mock()
         dev.shell.return_value = "cloud_environment_type=1"
-        with tempfile.TemporaryDirectory() as folder, patch.object(api, "post", side_effect=post), \
-                patch.object(api, "state_dir", return_value=Path(folder)):
-            def run():
+        with patch.object(api, "post", return_value=original()) as post, \
+                patch.object(api, "remember_flight"):
+            with api.prepared_data(dev, runner, **self.args()) as plan:
+                self.assertFalse(plan["business_simulation"])
+                self.assertFalse(plan["server_restored"])
+        self.assertEqual([(c.args[0], c.kwargs) for c in post.call_args_list],
+                         [("/api/flight/detail", {"production": True})])
+
+    def test_stopping_after_yield_neither_writes_nor_restores(self):
+        dev, runner = Mock(), Mock()
+        with patch.object(api, "post", return_value=original()) as post, \
+                patch.object(api, "remember_flight") as remember:
+            with self.assertRaisesRegex(UiError, "stopped / quota retained"):
                 with api.prepared_data(dev, runner, **self.args()):
-                    if fail_body:
-                        raise UiError("stopped / quota retained")
-            if fail_body or fail_prepare or fail_restore:
-                with self.assertRaises(UiError):
-                    run()
-            else:
-                run()
-            saved = json.loads(next(Path(folder).rglob("*.json")).read_text(encoding="utf-8"))
-            self.assertEqual(saved["restored"], not fail_restore)
-            self.assertEqual(saved["original"], original())
-        self.assertEqual(api._business(current), api._business(original()))
-        writes = [body for path, body in calls if path == "/internal/test-data/flight"]
-        self.assertEqual(len(writes), 2)
-        self.assertEqual(writes[-1]["data"], original()["data"])
-        return calls
-
-    def test_success_restores_and_verifies(self):
-        self.run_transaction()
-
-    def test_cancel_or_quota_failure_still_restores(self):
-        self.run_transaction(fail_body=True)
-
-    def test_uncertain_prepare_write_still_restores(self):
-        self.run_transaction(fail_prepare=True)
-
-    def test_restore_failure_retains_recovery_snapshot(self):
-        self.run_transaction(fail_restore=True)
+                    raise UiError("stopped / quota retained")
+        self.assertEqual([c.args[0] for c in post.call_args_list], ["/api/flight/detail"])
+        remember.assert_not_called()
 
     @staticmethod
     def stateful(detail_map):
@@ -320,19 +294,20 @@ class FlightApiTest(unittest.TestCase):
             self.assertEqual(api.last_flight("上海", "北京"), "MU5137")
 
     def test_manual_flight_is_not_remembered(self):
-        """手填行程的航班号未必属于该城市对，不能写进下次首选。"""
+        """正式环境只接受真实航班数据，手填行程会被拒绝且不写首选记录。"""
         dev, runner = Mock(), Mock()
-        dev.shell.return_value = "cloud_environment_type=1"
         args = dict(self.args(), source="manual", number="MU5137", manual=dict(
             depart_hour=18, depart_minute=15, arrive_hour=20, arrive_minute=30,
             from_city="上海虹桥", from_code="SHA", from_terminal="T2",
             to_city="北京大兴", to_code="PKX", to_terminal="", checkin_table="C03-D07"))
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(api, "state_dir", return_value=Path(tmp)), \
-                patch.object(api, "post", side_effect=self.stateful({})):
-            with api.prepared_data(dev, runner, **args):
-                pass
+                patch.object(api, "post") as post:
+            with self.assertRaisesRegex(UiError, "正式环境按实际航班数据触发"):
+                with api.prepared_data(dev, runner, **args):
+                    pass
             self.assertEqual(api.last_flight("上海", "北京"), "")
+        post.assert_not_called()
 
     def test_production_environment_never_writes(self):
         dev = Mock()

@@ -1,7 +1,7 @@
 # AGENTS.md — 手机遥控台（phone-remote）
 
 > 给 AI 编码代理的项目说明书。目标：**用最少的轮次和 token 完成一次正确改动**。
-> 完整技术档案在 `README.md`（2200+ 行），是权威但**不要整篇读**——按需 grep 章节。
+> 完整技术档案在 `README.md`（约 3500 行），是权威但**不要整篇读**——按需 grep 章节。
 
 ## 1. 这是什么
 
@@ -24,33 +24,34 @@ python main.py --port 9000 --no-open
 
 | 路径 | 职责 |
 |---|---|
-| `main.py` | 入口 + HTTP 路由 + **场景注册表 `SCENARIOS`（第 263 行）** |
+| `main.py` | 入口 + HTTP 路由 + **场景注册表 `SCENARIOS`（第 417 行，注册 70 个场景）** |
 | `phone_ctl.py` | 设备控制层：dump 解析、控件查找、点击滑动滚轮、回桌面首页 |
 | `card_inject.py` | 卡片「mock 直投」公共通道（绕过规则引擎，见 §4） |
 | `card_probe.py` | 卡片自动识别：滑智慧建议轮播 + 比对控件树关键词 |
 | `card_gallery.py` / `card_thumbs.py` | 卡片库落盘 / 缩略图 WebP 派生 |
 | `runtime_paths.py` | 只读资源 vs 可写状态的路径分离 |
-| `scenario_*.py` | 38 个场景模块，每个暴露 `run(dev, emit, **kwargs)` |
+| `brain_packages.py` | AtomicBrain 多版本包选择：按卡片需要的调试能力挑包并安装（`inspect_apk` / `ensure_installed`），缓存按 APK 内容复用 |
+| `scenario_*.py` | 50 个场景模块（注册表 70 个场景，部分由 `_life_card` 等工厂生成），每个暴露 `run(dev, emit, **kwargs)` |
 | `scenario_aviation_common.py` | 航空/火车三张附属卡的公共骨架（`run_generic` / `reset_tpk_registry`） |
-| `web-src/src/` | 前端源码：`actions/`（按职责拆分）、`components/`、`stores/core.ts`（唯一响应式状态）、`styles/`（35 个 partial） |
-| `tools/` | 正经工具脚本：`dump_ui.py` / `grep_log.py` / `dex_grep.py` / `collect_*.py` / `make_card_art.py` |
-| `docs/` | 4 篇深度调查（卡片复现、多设备、总结卡） |
+| `web-src/src/` | 前端源码：`actions/`（按职责拆分）、`components/`、`stores/core.ts`（唯一响应式状态）、`styles/`（37 个 partial） |
+| `tools/` | 正经工具脚本：`dump_ui.py` / `grep_log.py` / `dex_grep.py` / `collect_*.py` / `make_card_art.py`；20 个 `test_*.py` 离线单测（`test_event_persist.py` 是连真机的脚本，不算） |
+| `docs/` | 5 篇深度调查（卡片复现、多设备、总结卡、节日卡、异常天气） |
 
 **不要看（噪音，会大量浪费 token）**
 
-- `_*.py`（仓库根，**1409 个一次性探针脚本、约 3.5 万行**）——已被 `.gitignore` 的 `/_*` 排除，但**物理存在，grep 会扫到**。查任何东西都请显式限定路径。
+- `_*.py`（仓库根，**1400+ 个一次性探针脚本、约 3.4 万行**）——已被 `.gitignore` 的 `/_*` 排除，但**物理存在，grep 会扫到**。查任何东西都请显式限定路径。
 - `_backup_web_*/`、`.dsh-tmp/`、`_*_shots/`、`*_log*.txt`、`androguard.db*`、`apks/`
 - `web/`（构建产物，改前端请改 `web-src/` 再 build）
 
 ## 3. 铁律
 
-1. **只绑 `127.0.0.1`**（`main.py:65`）。改成 `0.0.0.0` 会让同局域网任何人操控插着的手机，绝对不能改。
+1. **只绑 `127.0.0.1`**（`main.py:89`）。改成 `0.0.0.0` 会让同局域网任何人操控插着的手机，绝对不能改。
 2. **不要手改 `web/`**（构建产物），改前端一律改 `web-src/` 再 `npm run build`。
 3. **`DESKTOP_WAIT_SEC = 90` / `LOCK_RENDER_SEC = 30`（`scenario_birthday.py` 顶部）不要调小** —— 这台 X6766 上等不够就是不出卡。
 4. **默认 `wait_sec = 60` 不要调小** —— 卡片生成必需，参数下限就是 5。
 5. **`input text` 不支持中文**，事件名必须 ASCII（`gen_name()`）。中文需装 ADBKeyboard。
 6. 场景运行会**改手机系统时间**，跑完手机停在过去，属预期行为。
-7. 新增场景时**不要写死 `unsupported_note`**：能否跑取决于机型，应由前端按 `/api/status` 的 `modelInfo` 实时置灰（见 `main.py:311-314` 注释）。
+7. 新增场景时**不要写死 `unsupported_note`**：能否跑取决于机型，应由前端按 `/api/status` 的 `modelInfo` 实时置灰（见 `main.py:465-468` 注释）。
 
 ## 4. 架构：一张卡片的三种出卡路径
 
@@ -81,7 +82,7 @@ python main.py --port 9000 --no-open
 
 ## 5. 新增一个场景
 
-1. 在 `main.py` 的 `SCENARIOS`（第 263 行）加一项。必填 `id / title / tag / desc / module / params / specs`；
+1. 在 `main.py` 的 `SCENARIOS`（第 417 行）加一项。必填 `id / title / tag / desc / module / params / specs`；
    可选 `group / retryable / icon / hidden / card_keywords / unsupported_note`。
 2. 写 `scenario_xxx.py`，暴露：
 
@@ -95,7 +96,10 @@ python main.py --port 9000 --no-open
 
 3. 前端**通常不用改**——目录、搜索、筛选、折叠、参数行都由 `SCENARIOS` 驱动。
 4. 改前端：`cd web-src && npm run build`（`vue-tsc --noEmit` + `vite build`，产物直接进 `../web/`）。
-   只想快速看效果用 `npm run build:fast`（跳过类型检查）。
+   只想快速看效果用 `npm run build:fast`（跳过类型检查），单跑类型检查用 `npm run typecheck`。
+5. 前端开发可以直接 `npm run dev`（vite 5273）：`web-src/vite.config.ts:11` 挂了 `previewBackend()`
+   —— 如果 8765 上跑的就是这份源码（`/api/version` 对得上、没有场景在跑）且根目录 `.py` 比进程新，
+   它会自动另起一个 `main.py --desktop-child --port 0` 并把 `/api` 代理切过去，改后端不用手动重启。
 
 ## 6. 调试工具箱（先看这里，别自己写探针）
 
@@ -147,12 +151,33 @@ python main.py --port 9000 --no-open
 - **LK7k 会自己恢复出厂**：Google Zero Touch 拉起 `FactoryResetActivity`。Shell 无权禁组件，只能
   `pm disable-user --user 0 com.google.android.gms`，并用 `tools/install_gms_guard.ps1` 兜底。
 - **时间管理三场景先断网**：`wake_alarm_delay` / `alarm_early_prompt` / `alarm_early_close` 第一步关 Wi-Fi 和数据，跑完自动恢复。
-- **未出卡重试会 `pm clear com.transsion.launcher3`**，桌面会短暂重启，属预期。
+- **未出卡重试不再 `pm clear`，只重启 launcher 进程**：识别轮内 `main.py:3657`、重试前置 `main.py:4303` 走
+  `freq_control.apply_clear(dev, "launcher")`（`freq_control.py:375`）= `am force-stop launcher3` + HOME 重新拉起，
+  保留小部件布局；重试阶梯 `main.py:4383` 按 `RETRY_LADDER`（`freq_control.py:335`）取档，默认档全是 `"launcher"`。
+  `"clear"`（`pm clear launcher3`，会把智慧建议小部件删成 2x2 图标格）和
+  `"deep"`（连 atomiccore 一起 `pm clear`，`cardsCount` 归 0）**有毒**，都需重启手机才能恢复，只在用户显式要求时才用。
+- **总结类/节日卡失败不清任何缓存**：`main.py:3571` 的 `no_cache_clear` 只轮询等待，
+  一旦清了 launcher 反而再也认不到卡。
+- **规则总开关 `atomic_switch_item_*` 关成 0 → 整条规则静默跳过**：logcat 只有一行
+  `TAB.RuleSetting: isRuleSkip:ruleId=10011 key=atomic_switch_item_one_click_taxi value=0`，
+  连能力判定都不做。`scenario_app_suggest.py:53 APP_SWITCH` 列了已知开关（一键打车/一键点餐/Visha 音乐），
+  `ensure_rule_switch()`（`scenario_app_suggest.py:307`）在每轮发事件前读一次并置 1。
+- **AppSuggestAbility 的 country 是 per-package 写死的**（yango 只有 `country=["PK"]`，无 allow_all_country），
+  OOBE=NG 的设备必须 mock 国家码：`scenario_app_suggest.py:46 APP_COUNTRY`；
+  `scenario_life_card.py:872 ensure_mock_country(dev, r, country, *, restart_brain=True)`（`:934 ensure_country_cn` 是薄包装）。
+- **DemoHost 被 Hiber 冻结时 `am start-service` 回 `Error: Not found; no service started.`**（进程还在）：
+  `scenario_app_suggest._fire_and_watch`（`:402`）失败后调 `card_inject.warm_demo_host(dev, r, force=True)`（`card_inject.py:565`）再重发。
+- **CloudActivity 的「更新云端数据」按钮在首屏下方**，要先上滑：`scenario_visha_music.py:269 _find_cloud_control` /
+  `:298 _usable_bottom` / `:307 refresh_cloud_config`（Visha 云端配置拉不到时靠它自愈）。
+- **生活组卡片的云环境已切到正式**：`scenario_life_card.py:223 PROD_CLOUD_CARDS` / `:768 prepare_prod_cloud`
+  （旧的 `TEST_CLOUD_CARDS` 已改名；`prepare_test_cloud`（`:773`）仍留给防偷窥/17.1 公告等确实要走测试云的场景，别删）。
+- **AtomicBrain 多版本包**：`brain_packages.ensure_installed()` 按卡片需要的调试能力挑包、缓存按 APK 内容复用，
+  用在 `scenario_atomic_mock` / `scenario_power_restore` / `scenario_power_saving` / `scenario_smart_traffic`。
 
 ## 8. Token / 轮次效率约定（给代理的硬性工作方式）
 
-1. **先定位再读**：用 grep 按符号/字符串定位行号，再只读那一段（`main.py` 3800 行、`README.md` 2200 行，整文件读一次就烧掉几千 token）。
-2. **搜索必须限定路径**：永远带上具体目录或 `include` 过滤，否则会命中 1409 个 `_*.py` 探针脚本。
+1. **先定位再读**：用 grep 按符号/字符串定位行号，再只读那一段（`main.py` 5400 行、`README.md` 3500 行，整文件读一次就烧掉几千 token）。
+2. **搜索必须限定路径**：永远带上具体目录或 `include` 过滤，否则会命中 1400+ 个 `_*.py` 探针脚本。
 3. **一次改一处**：改前先读目标段落，改完不要全量重读验证；用 `git diff --stat` 或针对性 grep 确认。
 4. **三个以上互相独立的改动才拆分**；同一个文件的连续小改合并成一轮。
 5. **贴日志只贴关键行**：用 `tools/grep_log.py` 过滤后再贴，不要把整段 logcat 塞进上下文。
@@ -160,6 +185,7 @@ python main.py --port 9000 --no-open
 7. **不确定就查 `README.md` 对应章节**（grep 找标题行号再读那段），不要靠猜——
    这个项目里大量「看起来该这样」的写法都有反例记录在上面。
 8. **写入文件前先读**（除新建文件）；**改完至少跑一次验证**（`python -c "import module"` 或 `npm run typecheck`）。
+9. 有离线单测的模块跑一遍：`python -m unittest tools.test_app_suggest tools.test_visha_music`（`tools/test_*.py` 共 20 个 unittest 模块，`test_event_persist.py` 除外）；全量离线单测 235 个，几十秒跑完。
 
 ## 9. 状态与约定
 

@@ -137,7 +137,7 @@ class TripFrequencyTest(unittest.TestCase):
             builtin.assert_not_called()
 
     def test_sms_policy_includes_legacy_auto(self):
-        for sid in ("train_first_show", "train_change", "train_transfer_ride", "train_gate", "train_gate_change", "flight_reminder", "flight_delay", "baggage_carousel"):
+        for sid in ("train_first_show", "train_change", "train_transfer_ride", "train_gate", "train_gate_change", "flight_reminder", "baggage_carousel"):
             self.assertTrue(trip_environment.preserves_sms_frequency(sid, {}))
             self.assertTrue(trip_environment.preserves_sms_frequency(sid, {"mode": "auto"}))
             self.assertFalse(trip_environment.preserves_sms_frequency(sid, {"mode": "mock"}))
@@ -172,11 +172,16 @@ class TripFrequencyTest(unittest.TestCase):
         with self.assertRaisesRegex(UiError, "默认网络"):
             trip_environment.require_device_network(dev, runner)
         self.assertEqual(dev.shell.call_count, 1)
-        dev.shell.side_effect = ["Active default network: 110", "cloud_environment_type=0", "ping: unknown host os-atomic.transsion-os.com"]
+        # 出行固定正式云：不读设备云环境，直接按正式域名校验解析。
+        dev.shell.side_effect = ["Active default network: 110", "ping: unknown host os-atomic.transsion-os.com"]
         with self.assertRaisesRegex(UiError, "解析"):
             trip_environment.require_device_network(dev, runner)
-        dev.shell.side_effect = ["Active default network: 110", "cloud_environment_type=0", "PING nlb.example (8.222.247.159) 56(84) bytes\n100% packet loss"]
+        self.assertIn("ping -c 1 -W 2 os-atomic.transsion-os.com", dev.shell.call_args_list[-1].args[0])
+        dev.shell.side_effect = ["Active default network: 110", "PING nlb.example (8.222.247.159) 56(84) bytes\n100% packet loss"]
         trip_environment.require_device_network(dev, runner)  # ICMP 被拦不能误报 DNS 失败。
+        dev.shell.side_effect = ["Active default network: 110", "PING nlb.example (8.222.247.159) 56(84) bytes"]
+        trip_environment.require_device_network(dev, runner, test_cloud=True)
+        self.assertIn("ping -c 1 -W 2 test-os-atomic.transsion-os.com", dev.shell.call_args_list[-1].args[0])
 
     def test_failed_legacy_auto_never_calls_mock(self):
         dev = Mock()
@@ -186,6 +191,7 @@ class TripFrequencyTest(unittest.TestCase):
              patch.object(flight, "fans_prop", return_value="1"), \
              patch.object(flight, "device_date", return_value=dt.date(2026, 11, 26)), \
              patch.object(flight.card_inject, "device_lang", return_value="zh"), \
+             patch.object(trip_environment, "ensure_prod_cloud"), \
              patch.object(trip_environment, "require_device_network"), \
              patch("flight_state.read_trips", return_value=[]), \
              patch("scenario_flight_api.prepared_data", return_value=nullcontext(dict(
@@ -220,13 +226,15 @@ class TripFrequencyTest(unittest.TestCase):
         dev.shell.return_value = ""
         with patch.object(flight, "require_root"), \
                 patch.object(trip_environment, "ensure_fans_pipeline"), \
-                patch.object(trip_environment, "require_device_network"), \
+                patch.object(trip_environment, "ensure_prod_cloud"), \
+                patch.object(trip_environment, "require_device_network") as network, \
                 patch.object(flight, "device_date", return_value=departure.date()), \
                 patch.object(flight.card_inject, "device_lang", return_value="zh"), \
                 patch("flight_state.read_trips", return_value=[]), \
                 patch("scenario_flight_api.prepared_data", return_value=nullcontext(plan)), \
                 patch.object(flight, "_run_real", return_value=real):
             result = flight.run(dev, variant="delay")
+            network.assert_called_once_with(dev, unittest.mock.ANY, test_cloud=False)
         self.assertTrue(json.loads(json.dumps(result))["ok"])
         self.assertEqual(result["card_keyword"], "FM9101")
         self.assertIn("正式环境航班数据", result["summary"])

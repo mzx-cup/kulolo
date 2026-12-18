@@ -41,10 +41,10 @@ import time
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
 import card_inject
+from brain_packages import ensure_installed
 from scenario_atomic_mock import (
     ATOMIC_ACTIVITY,
     ATOMIC_PACKAGE,
-    ensure_installed,
 )
 from scenario_birthday import (
     Runner,
@@ -82,9 +82,6 @@ KPLC_AREA = "MATASIA"
 DEFAULT_YEAR = 2026
 DEFAULT_MONTH = 9
 DEFAULT_DAY = 18
-OUTAGE_DEBUG_APK = (r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk"
-                    r"\TransAtomicBrain_full_signed.apk")
-OUTAGE_DEBUG_VERSION = 171100104
 # 先把时间设到 12:29（debug 页日期框会取当天），mock 完再拨到 12:30 触发
 SETUP_HOUR = 12
 SETUP_MIN = 29
@@ -719,8 +716,7 @@ def run(dev: Device | None = None, emit=None, *,
 
     # ── 真实链路（root + KPLC 公告 + 时区 + 电量 mock + 息屏解锁）──
     # 这里不再有「直投失败就退回」的兜底，也不再有「没 root 就直投」。
-    ensure_installed(dev, r, apk_path=OUTAGE_DEBUG_APK,
-                     version_code=OUTAGE_DEBUG_VERSION)
+    ensure_installed(dev, r, "saving")
     _ensure_network(dev, r)
     # 时区/国家是设备级开关，_set_timezone 会把整机搬到内罗毕；跑前记一份，
     # 下面 finally 里写回（main.py 的 finally 还会再兜一次，幂等）。
@@ -823,7 +819,7 @@ def run(dev: Device | None = None, emit=None, *,
     result["ok"] = True
     result["summary"] = (
         f"完成。时区 {TIMEZONE}、国家 {COUNTRY}；"
-        f"在 atomicbrain 调试页（{OUTAGE_DEBUG_VERSION}）把 KPLC 区域设成 {KPLC_AREA}、"
+        f"在 atomicbrain 调试页把 KPLC 区域设成 {KPLC_AREA}、"
         f"查到 {target.isoformat()} 的真实停电公告（{(result.get('kplc_result') or '')[:80]}），"
         f"再用「Mock 电量=30」把电量注入成 {int(battery)}% / 放电中，时间设到 "
         f"{target.isoformat()} {int(hour):02d}:{int(minute):02d}，"

@@ -7,7 +7,9 @@ import train_routes
 import transfer_apps
 from phone_ctl import Device, KEY_HOME, UiError
 from scenario_birthday import Runner, _prepare, set_system_datetime, device_date
-from scenario_train_gate_api import post, select_train, dispatch, pause, trip_delay, published_gate
+from scenario_train_gate_api import (
+    CloudTrainUnavailable, post, select_train, dispatch, pause, trip_delay, published_gate,
+)
 from sms_mock import insert_sms, require_root
 from trip_environment import ensure_fans_pipeline, is_fans_rom, uses_test_cloud
 
@@ -46,6 +48,26 @@ def set_clock(dev, r, at):
     set_system_datetime(dev, r, at.date(), at.hour, at.minute, at.second)
 
 
+def _trip_saved(logs, number):
+    """手机已把这趟行程解析进 TRAIN_SET。
+
+    云端车次状态不可用时手机不会再打 `parseTrainStatus: data=`（实测 2026-12-18：
+    只有 saveTrainData + refreshTrainStatus + fetchTrainStatus:onSuccess status=FAILED），
+    但行程确实入库、卡片也照样会出（实测 G12 卡在 status=FAILED 下正常出现）。
+    """
+    lines = logs.splitlines()
+    return (any(f"saveTrainData:trainNo={number} " in line for line in lines)
+            and any(f"refreshTrainStatus:trainNo={number} " in line for line in lines))
+
+
+def _status_note(logs):
+    if "fetchTrainStatus:onSuccess status=FAILED" in logs:
+        return "云端车次状态 FAILED（火车正晚点接口未启用），卡片不含检票口/晚点信息"
+    if "fetchTrainStatus:onError" in logs or "SSLHandshakeException" in logs:
+        return "手机拉取云端车次状态失败（网络或证书），卡片可能不含检票口/晚点信息"
+    return "未见到云端车次状态回包，卡片可能不含检票口/晚点信息"
+
+
 def wait_parsed(dev, r, number, depart, allow_cache=False):
     """等短信被感知器解析入库，返回是否成功。
 
@@ -74,6 +96,9 @@ def wait_parsed(dev, r, number, depart, allow_cache=False):
             raise UiError(
                 f"TRAIN_SET 里已有 {number}（saveTrainData 去重只看车次号、不看日期），"
                 f"新短信被丢弃：{logs[-1200:]}")
+        if _trip_saved(logs, number):
+            r.ok(f"{number} 行程已由短信解析入库（{_status_note(logs)}）")
+            return True
         pause(r, 2)
     raise UiError(f"未确认 {number} 短信被解析入库：{logs[-1600:]}")
 
@@ -83,6 +108,51 @@ _MAX_PARSE_TRIES = 3
 
 # 写短信要落在「发车前 6 小时内」，否则 saveTrainData 不入库。
 WRITE_LEAD_MINUTES = 181
+
+
+# 云端车次接口整体不可用时的兜底车次（实测 2026-12-18，X6765 4426913000852154）：
+# 云端 status=FAILED 时手机照样走 checkTrain:replayMain → sendTrainIntent 出卡，
+# 卡片只有车次/车站/发车时间，没有检票口和晚点信息。所以「出发提醒」「接驳」可以
+# 离线兜底，「改签」「检票口」不行（必须读云端的真实班次与检票口）。
+OFFLINE_TRIP = ("G12", "上海虹桥")
+OFFLINE_LEAD = dt.timedelta(hours=4)
+OFFLINE_EARLIEST = dt.time(3, 30)    # 写短信窗口 = 发车前 181 分钟，不能跨日
+OFFLINE_LATEST = dt.time(23, 30)
+
+_OFFLINE_HINT = {
+    "first": "可在参数里把「云端不可用时离线兜底」打开继续出卡。",
+    "transfer": "可在参数里把「云端不可用时离线兜底」打开继续出卡。",
+    "change": "改签要云端给出两趟真实班次，离线兜底不适用，请等接口恢复。",
+    "gate": "检票口验证必须读云端公布的检票口，离线兜底不适用，请等接口恢复。",
+}
+
+
+def device_now(dev):
+    raw = dev.shell("date '+%Y-%m-%d %H:%M:%S'").strip()
+    try:
+        return dt.datetime.strptime(raw[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError as exc:
+        raise UiError(f"无法解析设备时间：{raw!r}") from exc
+
+
+def offline_trip(dev, day, r, *, number="", station=""):
+    """云端不可用时的兜底车次。
+
+    车次/车站沿用用户填的（没填就用 G12 上海虹桥），发车时刻取「手机当前时间 + 4 小时」
+    并夹在当天 03:30~23:30，保证写短信窗口（发车前 181 分钟）和出卡窗口都落在手机当前测试日。
+    """
+    number = (number or OFFLINE_TRIP[0]).strip().upper()
+    station = (station or OFFLINE_TRIP[1]).strip()
+    now = device_now(dev)
+    if now.date() != day:
+        now = dt.datetime.combine(day, dt.time(0, 0))
+    depart = now + OFFLINE_LEAD
+    depart += dt.timedelta(minutes=(10 - depart.minute % 10) % 10)
+    depart = depart.replace(second=0, microsecond=0)
+    depart = min(max(depart, dt.datetime.combine(day, OFFLINE_EARLIEST)),
+                 dt.datetime.combine(day, OFFLINE_LATEST))
+    r.log(f"离线兜底车次：{number} {station} {depart:%Y-%m-%d %H:%M} 发车（手机当前 {now:%H:%M}）")
+    return number, station, depart
 
 
 def write_and_parse(dev, r, number, station, depart):
@@ -156,6 +226,8 @@ def select_sms_trip(day, r, *, kind, number="", station="", other="", origin="",
             r.check()
             try:
                 checked[pair] = query_trip(*pair, day_text, needs_gate=kind == "gate", production=production)
+            except CloudTrainUnavailable:
+                raise
             except UiError as exc:
                 r.log(f"跳过 {pair[0]} {pair[1]}，{exc}")
                 checked[pair] = None
@@ -185,6 +257,7 @@ def select_sms_trip(day, r, *, kind, number="", station="", other="", origin="",
 def run(dev=None, emit=None, *, kind="first", train_no="", changed_train_no="",
         train_station="", travel_date="", day_offset=0, wait_sec=60,
         dep_city="", arr_city="", trigger_app="", drop_other="1",
+        offline_fallback="1",
         control=None, confirm_fn=None, ask_fn=None):
     dev = dev or Device()
     r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
@@ -192,16 +265,29 @@ def run(dev=None, emit=None, *, kind="first", train_no="", changed_train_no="",
     r.preserve_frequency = True
     require_root(dev)
     ensure_fans_pipeline(dev, r)
+    from trip_environment import ensure_prod_cloud
+    ensure_prod_cloud(dev, r)
     if int(day_offset or 0):
         raise UiError("短信频控验证不允许自动顺延日期，请使用手机当前测试日期")
     day = dt.date.fromisoformat(travel_date) if travel_date else device_date(dev)
     if day != device_date(dev):
         raise UiError("短信频控验证要求行程与手机当前测试日一致，不自动换日")
-    number, train_station, depart, other, new_depart = select_sms_trip(
-        day, r, kind=kind, number=train_no.strip().upper(), station=train_station.strip(),
-        other=changed_train_no.strip().upper(), origin=dep_city.strip(), destination=arr_city.strip(),
-        production=not uses_test_cloud(dev),
-    )
+    allow_offline = str("1" if offline_fallback is None else offline_fallback).strip().lower() not in (
+        "0", "false", "no", "off", "关", "否")
+    try:
+        number, train_station, depart, other, new_depart = select_sms_trip(
+            day, r, kind=kind, number=train_no.strip().upper(), station=train_station.strip(),
+            other=changed_train_no.strip().upper(), origin=dep_city.strip(), destination=arr_city.strip(),
+            production=True,
+        )
+    except CloudTrainUnavailable as exc:
+        if not allow_offline or kind not in ("first", "transfer"):
+            raise UiError(f"{exc}。{_OFFLINE_HINT.get(kind, '请等接口恢复。')}") from exc
+        number, train_station, depart = offline_trip(
+            dev, day, r, number=train_no.strip().upper(), station=train_station.strip())
+        other, new_depart = "", None
+        r.step(f"云端车次接口不可用（{exc}），改用离线兜底车次 {number} {train_station} "
+               f"{depart:%H:%M}：只凭 12306 短信出卡，卡片不含检票口与晚点信息")
     r.ok(f"选定 {number} {train_station} {depart:%H:%M} 发车")
     # 接驳卡还有第二道门：TrainChinaUtils.maybeSendTransferRide 进来先查
     # PMUtils.isAppInstalled，滴滴/支付宝都没装就打 transferRide:skip no

@@ -133,7 +133,10 @@ class TriggerTests(unittest.TestCase):
         prod = node(rid="rb_prod")
         prod.attrs["checked"] = "true"
         button = node(rid="btn_update_tcs_cloud_data")
-        dev.find_opt.return_value = prod
+        dev.screen_size.return_value = (1080, 2364)
+        dev.dump.return_value = [prod, button]
+        dev.find_opt.side_effect = lambda nodes=None, rid="": (
+            prod if rid == "rb_prod" else button if rid == "btn_update_tcs_cloud_data" else None)
         dev.find.return_value = button
         # refresh_localized_config 会先取一次设备时间来拼 logcat -T，Mock 默认返回
         # Mock 对象会让 shlex.quote 抛 TypeError，这里给回真实格式的字符串。
@@ -392,6 +395,45 @@ class TriggerTests(unittest.TestCase):
             with self.assertRaises(UiError):
                 visha.run(dev, **params)
         self.assertEqual(dev.mock_calls, [])
+
+    def test_rule_switch_is_restored_before_trigger(self):
+        """规则开关被关成 0 时 brain 会 isRuleSkip 跳过 10104，发事件也不出卡。"""
+        dev = Mock()
+        switch_state = {"value": "0"}
+
+        def shell(cmd, *args, **kwargs):
+            if "pm path" in cmd:
+                return "package:/data/app/visha/base.apk"
+            if "settings get global atomic_switch_item_aitips_visha_music" in cmd:
+                return switch_state["value"]
+            if "settings put global atomic_switch_item_aitips_visha_music 1" in cmd:
+                switch_state["value"] = "1"
+                return ""
+            return ""
+
+        dev.shell.side_effect = shell
+        dev.shell_timeout.return_value = ""
+        dev.screenshot_png.return_value = b"diagnostic screenshot"
+        dev.screen_size.return_value = (1080, 2364)
+        dev.launcher_visible.return_value = True
+        dev.dump.return_value = actual_card_nodes()
+        found = card_probe.CardHit("home", "音乐与视频", "音乐与视频", box=(572, 221, 1006, 655))
+        with patch.object(visha, "_prepare"), \
+                patch.object(visha, "prepare_first_launch"), \
+                patch.object(visha, "query_music_eligibility", return_value={
+                    "can_show": True, "hit_reasons": "SEARCH>=3", "raw": "true"}), \
+                patch.object(visha, "day_quota_exhausted", return_value=False), \
+                patch.object(visha.card_inject, "resolve_channel", return_value=(
+                    "com.example.tpk.client/.RuleMockService", "core.intent.action.DISPATCH_EVENT")), \
+                patch.object(visha, "dispatch_app_suggest", return_value="Starting service: Intent {}"), \
+                patch.object(visha, "_dispatch_event",
+                             return_value="Starting service: Intent {}"), \
+                patch.object(visha, "_watch_actual_card", return_value=found):
+            result = visha.run(dev, headset="disconnected", confirm_fn=Mock(return_value=True))
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["rule_switch"])
+        shells = " ".join(str(c) for c in dev.shell.call_args_list)
+        self.assertIn("settings put global atomic_switch_item_aitips_visha_music 1", shells)
 
 
 class OneClickQuotaTests(unittest.TestCase):

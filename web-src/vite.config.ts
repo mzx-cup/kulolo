@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { previewBackend } from "./previewBackend.mjs";
 declare const process: { env: Record<string, string | undefined> };
 
 /* 构建产物直接写进 ../web/，main.py 原样当静态目录发出去，
@@ -7,7 +8,7 @@ declare const process: { env: Record<string, string | undefined> };
    （这里刻意不用 node:url —— 相对路径 Vite 自己会按 root 解析，
      省掉一个 @types/node 依赖。） */
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), previewBackend()],
   base: "./",
   resolve: {
     alias: {

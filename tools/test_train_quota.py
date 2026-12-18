@@ -11,6 +11,7 @@ from phone_ctl import UiError
 import scenario_train_gate_api
 import scenario_train_sms
 import train_quota
+import trip_environment
 
 
 TODAY = dt.date(2026, 12, 2)
@@ -86,7 +87,7 @@ class TrainQuotaTest(unittest.TestCase):
                 log, None,
             )
         search.assert_called_once_with(TOMORROW, "上海", "杭州", limit=40)
-        self.assertTrue(all(not call.kwargs.get("production") for call in post.call_args_list))
+        self.assertTrue(all(call.kwargs.get("production") is True for call in post.call_args_list))
         self.assertEqual(changed, {"travel_date": TOMORROW.isoformat(), "train_no": "G2",
                                    "train_station": "上海南", "dep_city": "", "arr_city": ""})
         self.assertEqual(clock.call_args.args[2:], (TOMORROW, 6, 57))
@@ -160,6 +161,7 @@ class TrainQuotaTest(unittest.TestCase):
         with patch.object(scenario_train_sms, "Runner", return_value=runner), \
              patch.object(scenario_train_sms, "require_root"), \
              patch.object(scenario_train_sms, "ensure_fans_pipeline"), \
+             patch.object(trip_environment, "ensure_prod_cloud"), \
              patch.object(scenario_train_sms, "device_date", return_value=TODAY), \
              patch.object(scenario_train_sms.transfer_apps, "ensure_real", return_value="taxi"), \
              patch.object(scenario_train_sms, "query_trip", return_value=dt.datetime.combine(TODAY, dt.time(10))), \

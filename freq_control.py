@@ -103,8 +103,8 @@ SCENARIO_FREQ: dict[str, tuple[str, int, int]] = {
     "worship_mode": ("day", 7, 2),   # ability 21 是 7 天间隔
     # PhoneMaster 低存储「图片压缩 / 视频压缩」卡：按存储水位触发，和日期无关。
     # 同档位 3 天 / 7 天各发一次，顺延一天既能避开闸门也不会让目标漂移。
-    "storage_saving_img": ("day", 1, 2),
-    "storage_saving_video": ("day", 1, 2),
+    "storage_saving_img": ("day", 7, 2),
+    "storage_saving_video": ("day", 7, 2),
 }
 
 #: 没有登记的卡片一律不自动重试 —— 不知道它的周期就推时间，比不推更糟：

@@ -36,7 +36,7 @@ import card_probe
 import scenario_flight as flight
 import scenario_flight_api as flight_api
 from scenario_birthday import Runner, device_date, set_system_datetime, ensure_home_before_confirm
-from trip_environment import ensure_fans_pipeline, require_device_network
+from trip_environment import ensure_fans_pipeline, ensure_prod_cloud, require_device_network
 from sms_mock import insert_sms, require_root
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Baggage_Carousel"
@@ -121,8 +121,9 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 120,
     r.preserve_frequency = True
     dev.log = r.log
     require_root(dev)
-    require_device_network(dev, r)
+    require_device_network(dev, r, test_cloud=False)
     ensure_fans_pipeline(dev, r)
+    ensure_prod_cloud(dev, r)
     day = device_date(dev)
     if travel_date and dt.date.fromisoformat(travel_date) != day:
         raise UiError("不自动换日，请使用手机当前测试日期")

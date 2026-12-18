@@ -216,8 +216,10 @@ Mock 触发对应关系：
 
 Mock 触发流程（`scenario_atomic_mock.py`）：
 
-1. 检查 `com.transsion.atomicbrain` 是否已安装；未装则从网络共享装
-   `\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk\TransAtomicBrain_full_signed.apk`
+1. 由 brain_packages.py 检查当前包的规则、调试入口及按钮。三张闹钟 Mock 卡、
+   停电省电、停电恢复、智能路况共用这个入口。已安装包满足要求时直接复用。
+   否则在共享 apk 目录按清单包名筛选，从最近修改的文件开始检查。支持改名和同版本换包。
+   安装采用 adb install -r -t -d，允许系统接受的测试包降级，保留数据，不自动卸载。
 2. `am start -n com.transsion.atomicbrain/.debug.Test` 打开调试页
 3. 按 resource-id 点击对应 mock 按钮（`btn_mock_early_wakeup_alarm_delay` /
    `btn_mock_early_alarm_open` / `btn_mock_early_alarm_dismissal`）
@@ -255,18 +257,33 @@ Mock 触发流程（`scenario_atomic_mock.py`）：
    - 未安装：从网络共享直接装
      `\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk\yango_full.apk`
      （329467629 字节，普通 APK）→ `adb install -r -t -d <路径>`
-2. 任何时间发送 `AppSuggestEvent`，`app_list=["com.yandex.yango"]`
-3. **发完立刻回桌面**，在智慧建议小部件里**实时轮询**有没有出卡
+2. **先把 mock 国家码设成 `PK`**：TAXI 规则（10011）不靠 ability 29，但
+   ability 9 `AppSuggestAbility` 的 extra.limit 给 `com.yandex.yango` 写死了
+   `country=["PK"]` 且没有 `allow_all_country`；X6878 出厂 OOBE 国家是 `NG`，
+   不设的话事件发出去也会被
+   `AppSuggestAbility: isAbilityMatch:match=false ... country=NG` 直接拒掉，
+   等多久都不会出卡（`logcat` 搜 `TAB.AppSuggestAbility` / `not match:sb=9, ruleId=10011`）。
+   场景会自动用厂商调试页写 `et_mock_country=PK` 并重启 brain；**已经是 PK 就跳过**。
+   点餐（TAKEOUT 10010）的 ability 9 里 foodpanda 没有 country 条目，不需要改。
+   **同时确保规则总开关开着**：`settings get global atomic_switch_item_one_click_taxi`
+   必须是 `1`。被关成 `0` 时 brain 的 `RuleSetting` 会直接
+   `isRuleSkip:ruleId=10011 ... value=0` 把整条规则跳过（连能力判定都不做，
+   日志里没有 `not match` 也查不到卡在哪）。场景每轮发事件前会读一次、
+   不是 1 就 `settings put global ... 1` 并复核（`pm clear` 不会重置它）。
+   点餐对应的是 `atomic_switch_item_one_click_order`（未写入时默认算开）。
+3. 任何时间发送 `AppSuggestEvent`，`app_list=["com.yandex.yango"]`
+4. **发完立刻回桌面**，在智慧建议小部件里**实时轮询**有没有出卡
    （参数「实时检查」，默认 10 秒）。窗口内一出现就收工，不干等满。
    卡片文案三语都认：
    - 中文 `出行时间` / `差不多该出发了`
    - 英文 `Ride Hailing` / `Time to get a ride`
    - 阿拉伯语 `طلب سيارة أجرة` / `حان وقت الحصول على رحلة`
-4. **10 秒内没出卡**：清空 `launcher3` / `atomicbrain` / `atomiccore`
+5. **10 秒内没出卡**：清空 `launcher3` / `atomicbrain` / `atomiccore`
    三个包的数据（`pm clear`），等桌面重建后**按原步骤整轮重试一次**
    （回桌面亮屏 → 再发一次 `AppSuggestEvent` → 再实时检查 10 秒）。
    两轮都不出卡才判失败，提示检查 App 登录、系统时间与网络。
-5. 桌面出现一键打车卡片 → 截图确认
+   第 2 轮清缓存不会动 mock 国家码（`com.example.tpk.client` 不在清理列表里）。
+6. 桌面出现一键打车卡片 → 截图确认
 
 **一键点餐卡片**（one_tap_food · 生活服务卡片）
 
@@ -591,7 +608,13 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
    （`et_mock_country` + `btn_save_dev_options`），写进 SharedPreferences 由
    `DeviceInfoHelper.getCountry()` 优先读走 —— 但**有静态缓存，写完必须
    `am force-stop com.transsion.atomicbrain` 重启才生效**。
-   `ensure_country_cn()` 把这一整套（含转竖屏）都做了。
+   `ensure_country_cn()` 把这一整套（含转竖屏）都做了；`ensure_mock_country(dev, r, "PK")`
+   是可传目标国家的通用版（一键打车用它）。
+   **能力 9 内部也有国家限制**：TAXI 10011 的 `extra.limit` 给 `com.yandex.yango`
+   写了 `country=["PK"]`（没写 `allow_all_country`）——这种不走 ability 29，
+   `sb=` 里看到的是 `not match:sb=9, ruleId=10011`，只能靠 mock 国家码 PK 救。
+   遇到「包在白名单里但 match=false」优先看 `AppSuggestAbility: isAbilityMatch`
+   那行的 `country=...` 与 `allowAllCountry=...`。
 4. **能力 21（`MinTimeIntervalAbility`）记的是「上次成功出卡的时刻」，不是间隔数**。
    日志里 `isAbilityMatch:formatStr=2026-11-28 14_02_00` + `value=2 type=HOUR`
    表示「上次出卡时间 = 11-28 14:02，要求间隔 2 小时」，必须
@@ -604,7 +627,23 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
    音乐卡的能力组合是 **9 / 18 / 2 / 21 / 22 / 57**，全天候能撞上的典型序列是
    21（不到 2 小时）→ 22（当天 2 次已满）→ 次日 12:00 才通，所以一张音乐卡跑
    两分钟以上是正常的，别以为卡死了。
-5. **控件树里的文案是 XML 转义过的**，卡片里的换行写成 `&#10;`
+5. **规则总开关被关掉 = 规则静默跳过（`isRuleSkip`）**。`Settings.Global` 里
+   每张卡有一个 `atomic_switch_item_*` 开关；值 `0` 时 `RuleSetting` 打一行
+   `isRuleSkip:ruleId=<id> key=... value=0`，`RuleManager` 直接跳过该规则，
+   事件照进 `BrainEventManager` 却**不做任何 ability 判定** —— 表现和「能力全过
+   但没出卡」完全不同：日志里既没有 `not match` 也没有 `match`。
+   一键打车是 `atomic_switch_item_one_click_taxi`（10011），点餐是
+   `atomic_switch_item_one_click_order`（10010，没写时默认 1）。
+   `scenario_app_suggest.ensure_rule_switch()` 每轮发事件前读并置 1。
+   `pm clear com.transsion.atomicbrain` **不会**重置这个开关（它存在 global settings）。
+6. **`am start-service` 偶发 `Not found; no service started.`**：DemoHost 进程
+   还在、`query-services` 也查得到，但被 `Usf_Hiber` 冻结成 Frozen 时，
+   `am start-service` 会先打 `Starting service: Intent ...` 再跟一句
+   `Error: Not found; no service started.`（logcat 同期有
+   `Usf_Hiber ... transition from Frozen to Running`）。`_fire_and_watch()`
+   收到失败后先 `card_inject.warm_demo_host(dev, r, force=True)` 强制重启并拉到
+   前台，再重发一次；两次都失败才按原样降级成警告。
+7. **控件树里的文案是 XML 转义过的**，卡片里的换行写成 `&#10;`
    （实测音乐卡：`Music for &#10;You`、`为你推荐&#10;专属音乐`）。
    `phone_ctl.dump()` 现在在建 `Node` 时就把 `text` / `content-desc` 反转义
    （`xml_unescape()`，`&#10;` → 换行、`&amp;` → `&`），`card_probe.match_any()`
@@ -612,7 +651,7 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
    `Music for you` 中间夹着五个字符永远命中不了；只反转义不折叠的话，
    跨行关键词（`Music for you`）仍然拼不起来。中文卡之所以一直能认到，
    只是因为「专属音乐」恰好落在换行之后。
-6. **规则没进评估集合 = 装错 brain 构建，不是能力判定问题**。brain 只加载
+8. **规则没进评估集合 = 装错 brain 构建，不是能力判定问题**。brain 只加载
    自己 `assets/rule/` 里带的规则，被覆盖安装过精简构建时，那批规则**一行日志
    都不会打** —— 现象和「评估了但没有结论」一模一样，但处理方式完全不同。
    实测：覆盖版 `17.11.00.104` 的 assets 里只有 75 条规则、**没有**
@@ -633,7 +672,7 @@ provider 映射本地无可改配置（`assets/prebuild_widget_service/prebuild_
    `_brief_blocked()` 在 `blocked is None and not rule_seen` 时直接给这条提示。
    **千万别用 `pm clear com.transsion.atomicbrain` 去「治」不出卡**：它会把
    `10097~10104` 这批规则的注册/配置一起清掉，规则直接不再评估，比原来更难查。
-7. **`isRuleMatch AND match:` 那一行不带 `ruleId`**，`not match` 才有。真机原样：
+9. **`isRuleMatch AND match:` 那一行不带 `ruleId`**，`not match` 才有。真机原样：
    ```
    I/TAB.RuleManager: isRuleMatch AND match:sb=9,18,2,21,22,57,        <- 没有 ruleId
    I/TAB.RuleManager: isRuleMatch AND not match:sb=9, ruleId=10102    <- 才有
@@ -988,6 +1027,25 @@ LocationEvent 后，桌面智慧建议槽会同时下发三张卡，纵向 swipe
 intent 被 TACS 的 intentDefinition 白名单过滤（213 条白名单里没有它），改日期、改时段、
 换区域（US / GB / AE / SG）、重启都试过，出不来。应用中心 / 面对面翻译这两张卡面目前
 也**只有中文**素材（阿语、英语版同一次触发同样会轮播到，但没单独取证抠图）。
+
+> **2026-12-18 补：TACS 意图定义缺行也会让这三张卡全部触发不出来。**
+> 实测 X6765 4426913000852154（X6765-17.0.0.053SP01）的 TACS
+> `intent_definition_info`（207 行，listVersion=20261202001100）里
+> `CROSS_BORDER_DATA_TRAFFIC` 与 `CROSS_BORDER_DATA_TRAFFIC_V2` 两行都没有，
+> 该机 brain 云规则 10114 发 V2 → logcat `handleCreateOrUpdateIntent:
+> filter by intentDefinition` 直接丢弃、卡片永远不出来；它的 atomiccore APK
+> `assets/prebuild_intent_definition/prebuild_intent_definition.json` 同样没有
+> CROSS_BORDER（`pm clear com.transsion.atomiccore` 从 assets 重建也补不回来）。
+> 对照机 0826B28000001233（17.0.0.056）两机都有 `CROSS_BORDER_DATA_TRAFFIC`（V2 无），
+> 且 `prebuild_tpk_package_list.json` 有 serviceId 71368 / host `com.transtech.gotii` 那条；
+> 它内置规则 10020 发 V1 → TACS 放行 → `com.transtech.gotii/com.transtech.gotii.AppWidget`
+> 渲染出「漫游流量」白卡（serviceId 750050，不需要装 71368 的 TPK 包，hostPackageName
+> 已是 gotii）。所以 `scenario_cross_region.` 现在会：投递遇 "Error: app is in background"
+> 时先 `card_inject.warm_demo_host(dev, r, force=True)` 再重发一次（照 app_suggest 先例）；
+> 投递后用 `_ensure_intent_defined` 按 method 查 `content://com.transsion.tcs.channel.provider/
+> atomicCheckIntentId/<intentId>`（任一候选 result=1 通过，全 result=0 直接 `UiError`
+> 说明是 TACS 定义表缺行/filter by intentDefinition，而不是干等超时只剩「桌面没有看到卡片」；
+> 查询无结果按未知跳过）。单测 `tools/test_cross_region.py`。
 
 也可以直接命令行跑（绕过后端）：`python scenario_cross_region.py --method mock_city_1148`，
 `--method` 仍认原来的四个值。
@@ -1967,18 +2025,30 @@ if page_id:
 `JsonDataParser.INSTANCE.addCallingPackage("com.transsion.atomicbrain")`、
 `put("options", ...)`。我们直投时手工复现的就是这四步。
 
-### 检票口变更的接口自动流程（2026-11-26）
+### 检票口变更的正式环境流程（2026-12-17 改）
 
 前端 `train_gate_change` 默认 `mode=real`，由 `scenario_train_gate_api.py`
-直接请求测试服务，无需 Postman。可填车次、出发站、出发日期和新检票口；
-日期留空使用手机当前测试日，不自动顺延、更换测试日。
+直接请求**正式**服务，不再使用测试环境，也不再调用 `/internal/test-data/train`
+测试覆盖接口（正式环境没有该接口）。可填车次、出发站、出发日期；
+新检票口参数已删除——正式环境只认车站实际发布的检票口。日期留空使用手机当前测试日，
+不自动顺延、更换测试日。
 
-流程：`POST /api/train/status` 取得计划发车时间及原检票口 → 开启 DemoHost
-测试环境/感知服务 Flag（不重启 brain、不清理缓存） → 用 `getCloudEnv` 确认
-`cloud_environment_type=1`（不确认就停在出发前，且不改服务端） → 发车前181分钟写
-12306短信（复用 SmsMock 的 UTF-8 脚本写入） → 等手机日志确认原检票口 → 到发车前180分钟确认常态卡记录了原检票口 → `POST /internal/test-data/train`
-修改检票口并回查 → 调到发车前91分钟等待61秒 → 检查同一车次、新检票口和变更标记。
-服务器覆盖仅持续300秒，调手机时间不会延长它；超时、权限或基线失败会明确报错。
+流程：`ensure_prod_cloud` 切到并确认正式云环境 → `require_device_network` 检查默认网络与
+正式域名解析 → `_ensure_tacs_train_intent` 确认 TACS 意图定义表有
+`AITIPS_Train_Reminder_China` 行（缺行时 `pm clear com.transsion.atomiccore` 重建） →
+`POST /api/train/status` 取得计划发车时间及原检票口 → 发车前183分钟写 12306 短信（SmsMock）
+→ 等手机日志确认原检票口 → 到发车前180分钟确认常态卡记录了原检票口 → 调时到 90/90/75 分钟
+系统广播刷新窗口 → 观察到正式环境公布的新检票口（`parseTrainStatus` 的 `gate`）→ 轮播里
+识别带车次、新检票口与「变更」标记的卡。
+
+**TACS 意图定义会被云端清单整表替换删行**（2026-12-17 X6765 实测）：缺
+`AITIPS_Train_Reminder_China` 行时派发日志直接
+`handleCreateOrUpdateIntent: filter by intentDefinition` 丢弃，卡片永不出——
+即使 `parseTrainStatus` 已读到新检票口且 `gateChangeCard=true`。
+`pm clear com.transsion.atomiccore` 会清掉 assets 版本标记，TACS 下次启动从 APK assets
+重建两张表（实测 `result=0 → result=1`）；清的是渲染层 atomiccore，不是 atomicbrain，
+行程与频控不受影响。但 `intent_limit_info` 在 atomiccore 的数据库里，所以重建必须在
+`train_quota.prepare_run` 读额度之前做。
 
 2026-12-01 修正的两处坑（都会表现成“链路全跑完但没出卡”）：
 
@@ -2485,62 +2555,26 @@ adb shell am start-foreground-service --user 0 \
 
 按需求给的步骤走，**正常链路全程不打开调试页**：
 
-1. 确认 atomicbrain 已安装（**不再自动下载/覆盖安装 APK**：老包触发的卡片没有动效，
-   用户明确不让再下载；包不在就直接报错，由人工装好可用的 atomicbrain）
+1. 先检查已装包的 SMART_TRAFFIC 规则和天气输入能力。服务或可写天气记忆任一可用就复用，否则再去共享目录找兼容包。
 2. 打开天气 App 并下拉刷新一次（首次会依次弹 GDPR「同意」页和系统定位授权页，自动点掉）
 3. 系统时间调到当天 12 点前（默认 11:28）
 4. `logcat` 查 `WeatherMemorySimulator|isAbnormalFromMemory|ingest normalized.*weather|SmartTrafficWeatherJudge`
-5. 直接把当天异常天气写入 atomicbrain 的 MMKV 天气记忆（复用已安装的包）
+5. 按所选通道构造目标日天气并核对写入结果。
 6. 设「当前时间 + 1 分钟」闹钟 → 息屏等响 → 关闹钟 → 解锁回桌面
 
 > 闹钟时间必须**现读设备时钟**再 +1 分钟。用流程开始时算好的时刻会落在过去
 > （开天气 App + 刷新的耗时会让它过期），时钟会把它排到第二天。
 
-旧流程的 `simulate_weather_memory` 命令在本版本 App 上不生效 —— 这个 action 在
-17.10.00.101 / 17.11.00.104 里都不存在，`DebugService` 收到会打
-`E TAB.RuleActionHandler: handleTestDataAction: unknown action_type=simulate_weather_memory`。
-全 dex 扫 `simulate` / `weather_memory` / `abnormal_type` / `target_date` 都是 0 命中；
-本地 6 个 atomicbrain APK（含共享路径两个）全扫也都是 0 命中。现在不再发送这条
-命令：它会进入公共直投通道，在某些固件上连带触发 DemoHost 的自动下载安装，
-而智能路况真实链路完全不需要 DemoHost。
+X6765 实测 17.10.00.009 虽然有 DebugService，但返回 unknown action_type。
+遇到这个明确回执时排除该文件并重选。18.00.00.000 支持该命令。
+若提示 empty weather json，应先刷新天气 App，不应换包。
 
-#### 真正生效的做法：直接改 MMKV 里的天气记忆
+#### 天气名称和异常类型
 
-`activity` 的天气记忆存在
-`/data/user_de/0/com.transsion.atomicbrain/files/mmkv/memory_current_status`，
-键名 `memory.current.status.weather`，值的形状是
-
-```json
-{"fields":{"kind":"SUCCESS","hasDays":"1"},"eventTime":<ms>,"source":"debug",
- "provider":"com.rlk.weathers",
- "extra":"{\"kind\":\"SUCCESS\",\"weather\":{\"cityName\":\"Debug City\",\"days\":[{\"date\":\"YYYY-MM-DD\",\"weatherName\":\"大雨\",\"minTemperature\":24,\"maxTemperature\":29,\"currentAbnormalWeather\":{\"abnormalWeatherType\":10}}]}}"}
-```
-
-`extra` 里是**字符串化的 JSON**（所以文件里存的是 `\"abnormalWeatherType\"`，
-校验时要搜不带引号的 `b"abnormalWeatherType"`）。App 是 DEBUGGABLE，`run-as` 能读写这个目录。
-
-MMKV 文件格式：`[u32 actualSize][u32 seed]` + 逐条
-`[varint keyLen][key][varint recordLen][varint valLen][val]`，
-`recordLen = valLen + len(varint(valLen))`，**记录之间有 `0x00` 对齐填充要跳过**，
-剩余补 `0x00` 到文件大小。同名 `.crc` 文件（4096 B）首 u32 =
-`zlib.crc32(data[4:actualSize+4])`，其余 guard 区原样保留。
-写入只能用 `adb push` 到 `/data/local/tmp` 再 `run-as cp` ——
-`run-as cat >` 报 `Permission denied`，`run-as tee` 会被 adb 的 stdin 截断。
-
-**必须同时满足五个条件，少一个都会被 App 自己追加的记录盖掉**（都是实测出来的）：
-
-1. `pm disable-user --user 0 com.rlk.weathers` —— 冻住天气 App
-2. `svc wifi disable` + `svc data disable` —— 断网，防天气云回刷
-3. `am force-stop com.transsion.atomicbrain` + `pm disable-user --user 0 com.transsion.atomicbrain`
-4. `run-as ... rm -f` 掉 `databases/` 下的 `taps_data_service*` / `weather_sdk_cache.db*` /
-   `tds_data_service*`（`taps_data_service-wal` 是 geohash 记忆的回刷源头，`grep -rl geohash` 只命中它）
-5. 写入时 `eventTime` 用**设备时钟** + 1 小时（`device_now_ms(dev) + MEMORY_TIME_LEAD_MS`），
-   写完 `pm enable --user 0 com.transsion.atomicbrain` 再启动 App
-
-注入之后**天气 App 与网络要继续冻着**，直到规则评完 —— 否则 App 重启后 10~20 秒内
-就会追加一条 `source=com.rlk.weathers` 的记录把我们的盖掉（MMKV 同 key 后写赢，
-`eventTime` 领先也没用）。所以 `inject_weather_memory(..., keep_frozen=True)`，
-`run_real` 外层有 `restore_once()` 兜底还原（异常路径也不会把天气 App 留在禁用态）。
+支持天气模拟的包（如 18.00.00.000）优先走服务，改变异常类型，卡面名称和温度可能沿用预报。
+仅支持天气记忆的包（如 17.10.00.009）检查对应字段和实际读写权限，追加目标日天气记录，
+同时设置 weatherName 和 currentAbnormalWeather.abnormalWeatherType，优先保留当天预报气温。
+写入前校验数据，写入后读回核对。不清空日计数、闹钟或天气缓存数据库。
 
 #### 闹钟这一环：必须「上滑关闭」+ 必须重复闹钟
 
@@ -2554,22 +2588,19 @@ MMKV 文件格式：`[u32 actualSize][u32 seed]` + 逐条
 - **必须是重复闹钟**（`--eia ...DAYS 1,2,3,4,5,6,7`）。一次性闹钟响过就从列表消失，
   dismiss 时同样打 `dismissed alarm not in list`；重复闹钟响完顺延到明天、仍在列表里，
   才能得到 `isLastMorningAlarmDismissed=true` → `MorningDismissLatch: arm`。
-- **设闹钟之前必须清掉历史闹钟**（`pm clear com.transsion.deskclock`）。
-  设备上只要还堆着前几轮跑剩的闹钟，coordinator 判断「上午最后一个闹钟」时会选中别的条目，
-  于是 dismiss 完仍然 `isLastMorningAlarmDismissed=false`，卡片出不来。
+- 保留已有闹钟。若另有更晚的上午闹钟，测试闹钟可能不符合末闹条件。
 
 `MorningDismissLatch` 是**进程内**的闩，不落任何文件（全盘搜 `last_morning_alarm_dismiss`
 只在 dex 里作为常量存在），所以 dismiss 之后必须立刻让规则评一次 —— 这也意味着
 **`am force-stop com.transsion.atomicbrain` 就够了**：系统 1 秒内自动拉起，
 `SmartTrafficDismissCoordinator` 重新订阅 `alarm_list`，完全不需要打开调试页界面。
 
-#### 万一没出卡：自动清当日计数重试一次
+#### 智能路况的真实日限额
 
-ability 22 每天只给 1 次额度。第一次跑满 `wait_sec` 还没看到卡片时，
-`retry_on_miss=True` 会用 `clear_day_count()` 直接清理智能路况当日计数，
-再重新注入天气记忆 + 重设闹钟跑第二遍；两轮都不打开调试页，也不需要重装 APK。
-该函数把 `brain_SP` 里 `<YYYY-MM-DD>-10058`
-的计数从 1 改回 0（brain_SP 的值是定长 int32、没有 `recordLen` 那层，改完同样要重算 `.crc`）。
+规则 10058 每天 1 次。默认从设备当天开始，只读核对当日计数。
+若无法读取，以本轮闹钟后的规则拒绝日志为准。确认满额后逐日检查，直到找到可用日期或手动停止。
+不会清空频控，普通未出卡不会改日重试。
+旧收藏中的 trigger_no、auto_retry、retry_on_miss、quota_policy 参数会被忽略。
 
 #### 实测结果：三语言全部通过（历史；mock/direct 两条路径已删除）
 
@@ -3311,7 +3342,7 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_power_outage.py` | 停电建议：停电预警卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 `AITIPS_Power_outage`（TPK 64379），不需要 root / 联网 / KPLC 公告；`mode=real` 才是原来的 root 链路（注入内罗毕常住区 → 清原子化 → 目标日 11:49 → 息屏 60s → 解锁出卡），`mode=auto` 先真链路失败后兜底直投 |
 | `scenario_power_saving.py` | 停电建议：停电省电提醒卡片。**主路 `mode=mock`（默认）** 用 `card_inject` 直投 TPK 64379 的 `pages/index_v2.json`（`cardData.pageId` 换页），不需要 root / KPLC 公告 / 改时区 / mock 电量；`mode=real` 才是原来的 root 链路（mock 电量 30% + KPLC 查公告 → 时间 12:30 → 息屏 10s → 解锁出卡） |
 | `scenario_power_restore.py` | 停电建议：停电恢复卡片。**主路 `mode=mock`（默认）** 直投 TPK 64379 的 `pages/index_v3.json`，不需要 root；`mode=real` 才是原链路（先清电池 mock 避免 conflict_group 抢卡 → KPLC 查公告 → 时间 16:30 → 息屏 10s → 解锁出卡）。**英文标题必须 `Power restoration`**，`Power restored` 会被 TPK 截断成 `Power restore…` 导致识别不上 |
-| `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：天气 App + 12 点前 + 写 MMKV 天气记忆 + 1 分钟后重复闹钟上滑关闭，全程不碰 test brain（直投 `direct` 与调试页 `mock` 触发方式已删除） |
+| `scenario_smart_traffic.py` | 路况天气：智能路况卡片。**只走真实链路**：自动选包 + 天气 App + 12 点前 + 模拟天气 + 1 分钟后重复闹钟上滑关闭，不打开调试页（直投 `direct` 与调试页 `mock` 触发方式已删除） |
 | `scenario_abnormal_weather.py` | 路况天气：异常天气卡片 18 种（规则 10008）。**走本机反代**：天气 App `.035` 补丁包把 Retrofit Base URL 指向 `https://127.0.0.1:8899/aaaaaaaaaaaaaaaa/`，`tools/local_weather_mock.py --tls` 改写 `/weather/hours` 前两条与 `/v2/realtime` 的 `timeZ`，再刷新天气 → 发 `WeatherTipsEvent` → 识别桌面「未来 1 小时内预计有 X。」卡片。采集脚本 `tools/collect_apifox_weather.py --variant {day,night}`；产物 `web-src/public/cards/abnormal_weather_<code>_{day,night}_zh.png`（白天/夜空两套，靠设备时钟切换皮肤；每次运行自动同步时钟偏移与定位权限）。详见 `docs/abnormal-weather-adb-audit.md` |
 | `scenario_personal_knowledge.py` | 隐私合规：个人知识库授权卡片（蓝色底图，规则 10061）。DemoHost 云端配置 → 清原子服务重置 6 次额度 → 关闭个人知识库服务 → 拨到关闭后第 1/4/6/36/72/108 天 12:35 → 息屏亮屏解锁出卡；判定用多帧蓝色占比 + logcat 派发，不按控件树文字 |
 | `scenario_privacy_common.py` | 隐私合规三卡的共享执行骨架（`stage_offsets` + `run_stages`）。真实通道（默认 `mode=real`）：拨到目标节点傍晚 → 执行动作 → 读 logcat 判定真实派发，没派发就换下一天再试（默认连续 3 天），额度耗尽（ability 15 / 本机 3 次用完）直接报「额度已用完，请重置手机」，**真实通道不直投**；`mode=mock` 只把同 intentId 的 TPK 直投进 TACS，不拨时间、不吃额度 |

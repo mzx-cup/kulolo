@@ -46,8 +46,28 @@ class MediaRuleTests(unittest.TestCase):
             life._watch_video_card(dev, runner, life.CARDS["video"], 60)
         fire.assert_not_called()
 
-    def test_only_requested_cards_require_test_cloud(self):
-        self.assertEqual(life.TEST_CLOUD_CARDS, {"navi", "tencent_navi", "baidu_navi", "audiobook", "qqmusic"})
+    def test_only_requested_cards_require_prod_cloud(self):
+        self.assertEqual(life.PROD_CLOUD_CARDS, {"navi", "tencent_navi", "baidu_navi", "audiobook", "qqmusic"})
+
+    def test_switch_and_refresh_prod_cloud_before_going_home(self):
+        dev, runner = Mock(), Mock()
+        dev.shell.return_value = ""
+        dev.shell_timeout.return_value = "InsetsSource type=navigationBars frame=[0,2322][1080,2364] visible=true"
+        prior = SimpleNamespace(attrs={"checked": "false"})
+        selected = SimpleNamespace(attrs={"checked": "true"})
+        config = SimpleNamespace(center=(250, 1800))
+        cloud = SimpleNamespace(center=(250, 2260))
+        dev.find_opt.side_effect = [prior, config, cloud]
+        dev.find.return_value = selected
+        with patch.object(life.card_inject, "ensure_demo_host"), \
+                patch.object(life, "_prepare", return_value=(1080, 2364)), \
+                patch.object(life, "cloud_environment_type", side_effect=[1, 0]), \
+                patch.object(life, "_intent_config_replies", side_effect=[set(), {"IntentDefinitionResponse(code=0,"}]), \
+                patch.object(life.time, "sleep"):
+            life.prepare_prod_cloud(dev, runner)
+        self.assertEqual([call.args[0] for call in dev.tap_node.call_args_list], [prior, config, cloud])
+        self.assertIn("rb_prod", dev.find_opt.call_args_list[0].kwargs.get("rid", ""))
+        dev.key.assert_called_once_with(life.KEY_HOME)
 
     def test_switch_and_refresh_test_cloud_before_going_home(self):
         dev, runner = Mock(), Mock()
@@ -257,6 +277,43 @@ class MediaRuleTests(unittest.TestCase):
                 z.writestr("manifest.json", json.dumps({"package_name": "example.music"}))
                 z.writestr("base.apk", base.getvalue())
             self.assertEqual(life.apk_share.abi_of(path), {"arm64-v8a": 1})
+
+
+    def test_playing_reports_blocker_without_touching_playback_by_default(self):
+        dev, runner = Mock(), Mock()
+        info = {**life.CARDS["video"], "app": "com.google.android.youtube"}
+        with patch.object(life, "_stop_playback") as stop:
+            with self.assertRaisesRegex(life.UiError, "能力 57"):
+                life._handle_blocker(dev, runner, info, {"blocked": "57"},
+                                     dt.date(2026, 12, 4), 10, 0, 0)
+        stop.assert_not_called()
+        dev.shell.assert_not_called()
+
+    def test_playing_pauses_only_when_explicitly_allowed(self):
+        dev, runner = Mock(), Mock()
+        info = {**life.CARDS["video"], "app": "com.google.android.youtube",
+                "stop_playback": life._wants_stop_playback("auto")}
+        with patch.object(life, "_stop_playback") as stop:
+            result = life._handle_blocker(dev, runner, info, {"blocked": "57"},
+                                          dt.date(2026, 12, 4), 10, 0, 0)
+        self.assertEqual(result, (dt.date(2026, 12, 4), True))
+        stop.assert_called_once_with(dev, runner)
+
+    def test_stop_playback_option_values(self):
+        for value, expected in (("", False), (None, False), (False, False), ("0", False),
+                                ("auto", True), (True, True), ("1", True)):
+            with self.subTest(value=value):
+                self.assertEqual(life._wants_stop_playback(value), expected)
+
+    def test_video_defaults_to_no_pause_and_other_cards_keep_pausing(self):
+        self.assertFalse(life._stop_playback_choice("video", ""))
+        self.assertTrue(life._stop_playback_choice("video", "auto"))
+        self.assertTrue(life._stop_playback_choice("music", ""))
+        self.assertTrue(life._stop_playback_choice("qqmusic", None))
+
+    def test_run_accepts_stop_playback_keyword(self):
+        import inspect
+        self.assertIn("stop_playback", inspect.signature(life.run).parameters)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ import { resetRunUi } from "@/actions/session";
 import { loadScenarios } from "@/actions/boot";
 import { artFor, openCardZoom } from "@/actions/cards";
 import { oobeBlockLabel, oobeBlockReason } from "@/actions/oobe";
+import { envLabel } from "@/lib/env";
 
 export default defineComponent({
   name: "CatalogPanel",
@@ -142,6 +143,7 @@ export default defineComponent({
       isBusy,
       blocked,
       oobeBlockLabel,
+      envLabel,
     };
   },
   mounted() {
@@ -320,6 +322,8 @@ export default defineComponent({
                           <span class="card-no">{{ pad2(s._no) }}</span>
                           <span class="card-title" v-html="highlight(s.title, state.query)" />
                           <small v-if="s.id.startsWith('power_outage_warning_171')" class="card-version">（17.1）</small>
+                          <!-- 云环境小字：正式环境 / 测试环境 / 跟随设备环境 -->
+                          <small v-if="envLabel(s.env)" class="card-env" :class="'env-' + s.env">{{ envLabel(s.env) }}</small>
                           <span v-if="s.wip_note" class="card-wip">未完成</span>
                           <span v-if="s.unsupported_note" class="card-unsupported">{{ s.unsupported_note }}</span>
                           <!-- 17.1 专卡：机型不满足时除了整卡变灰，再打一枚小标说明原因 -->

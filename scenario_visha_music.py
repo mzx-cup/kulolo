@@ -19,7 +19,7 @@ import card_probe
 import fast_clock
 import locale_switch
 from phone_ctl import KEY_HOME, Device, UiError
-from scenario_app_suggest import dispatch_app_suggest
+from scenario_app_suggest import dispatch_app_suggest, ensure_rule_switch
 from scenario_birthday import Runner, _prepare
 from scenario_boomplay_music import _dispatch_event
 
@@ -266,23 +266,71 @@ def renderer_failure(dev, since):
     return ""
 
 
+def _find_cloud_control(dev, r, rid, width, height, *, scrolls=4):
+    """在原子化模拟器 CloudActivity 里找控件；按钮可能在首屏下方，需要上滑。
+
+    CloudActivity 是单个 ScrollView，且会记住上次停留的滚动位置，所以当前
+    没看到目标时先滚回顶部再从顶部往下逐屏找。
+    """
+    nodes = dev.dump()
+    node = dev.find_opt(nodes=nodes, rid=rid)
+    if node is not None:
+        return nodes, node
+    for _ in range(2):
+        r.check()
+        dev.swipe(width // 2, height * 25 // 100, width // 2, height * 85 // 100, 300)
+        _pause(r, .3)
+    nodes = dev.dump()
+    node = dev.find_opt(nodes=nodes, rid=rid)
+    if node is not None:
+        return nodes, node
+    for _ in range(scrolls):
+        r.check()
+        dev.swipe(width // 2, height * 83 // 100, width // 2, height * 20 // 100, 300)
+        _pause(r, .4)
+        nodes = dev.dump()
+        node = dev.find_opt(nodes=nodes, rid=rid)
+        if node is not None:
+            return nodes, node
+    return nodes, None
+
+
+def _usable_bottom(dev, height):
+    """滚动内容可用底边：优先取导航栏顶边，避免点到系统导航栏。"""
+    insets = dev.shell_timeout("dumpsys window displays", timeout=3) or ""
+    nav = re.search(r"type=navigationBars frame=\[0,(\d+)\]\[\d+,(\d+)\] visible=true", insets)
+    if nav and int(nav[2]) == height:
+        return int(nav[1])
+    return height * 94 // 100
+
+
 def refresh_cloud_config(dev, r, *, required=None):
     """按当前语言通过原子化模拟器更新正式环境配置。"""
     r.step("自动更新 Visha 正式环境云端配置")
     card_inject.ensure_demo_host(dev, r)
-    dev.shell(f"am start -n {card_inject.DEMO_HOST_ACTIVITY}")
-    nodes = dev.wait_nodes(rid="btn_update_tcs_cloud_data", timeout=12)
-    production = dev.find_opt(nodes=nodes, rid="rb_prod")
-    if not production:
-        raise UiError("原子化模拟器中找不到正式环境选项")
+    dev.shell(f"am start -W -n {card_inject.DEMO_HOST_ACTIVITY}")
+    dev.wait_focus("CloudActivity", timeout=12)
+    width, height = dev.screen_size()
+    usable_bottom = _usable_bottom(dev, height)
+    _, production = _find_cloud_control(dev, r, "rb_prod", width, height)
+    if production is None:
+        raise UiError("原子化模拟器 CloudActivity 中找不到正式环境选项")
     if production.attrs.get("checked") != "true":
+        if production.center[1] >= usable_bottom:
+            raise UiError("正式环境选项落在系统导航栏内，无法点击，停止刷新 Visha 配置")
         dev.tap_node(production)
         _pause(r, 1)
-        nodes = dev.wait_nodes(rid="btn_update_tcs_cloud_data", timeout=12)
-        if dev.find(nodes=nodes, rid="rb_prod").attrs.get("checked") != "true":
-            raise UiError("未能切换到正式环境，停止刷新 Visha 配置")
+        _, production = _find_cloud_control(dev, r, "rb_prod", width, height)
+    if production is None or production.attrs.get("checked") != "true":
+        raise UiError("未能切换到正式环境，停止刷新 Visha 配置")
+    _, button = _find_cloud_control(dev, r, "btn_update_tcs_cloud_data", width, height)
+    if button is None:
+        r.ok("当前原子化模拟器版本没有「触发TCS更新云端数据」按钮，跳过刷新，继续用设备已有配置验证")
+        return False
+    if button.center[1] >= usable_bottom:
+        raise UiError("更新按钮落在系统导航栏内，无法点击，停止刷新 Visha 配置")
     since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
-    dev.tap_node(dev.find(nodes=nodes, rid="btn_update_tcs_cloud_data"))
+    dev.tap_node(button)
     wanted = (required,) if required else ("getIntentDefinition", "getWidgetService")
     deadline = time.monotonic() + 50
     while time.monotonic() < deadline:
@@ -572,7 +620,12 @@ def run(dev: Device | None = None, emit=None, *, headset="disconnected",
             refresh_cloud_config(dev, r)
         refreshed = False
         interval_retry_at = None
+        rule_switch = True
         while True:
+            # 规则总开关被关成 0 时 brain 的 RuleSetting 会直接 isRuleSkip 跳过
+            # 整条 10104（日志只有一行 isRuleSkip…value=0），发事件也不会做能力判定、
+            # 不会出卡，更不会留下渲染/频控日志。每轮发事件前都确认它是 1。
+            rule_switch = ensure_rule_switch(dev, r, PACKAGE)
             try:
                 hit, eligibility = _trigger_and_watch(dev, r, headset, wait_sec, eligibility)
                 break
@@ -607,7 +660,7 @@ def run(dev: Device | None = None, emit=None, *, headset="disconnected",
         if not r.confirm():
             raise UiError("Visha 卡片入库确认失败")
         return {"ok": True, "app_package": PACKAGE, "headset": headset,
-                "music_eligibility": eligibility,
+                "music_eligibility": eligibility, "rule_switch": rule_switch,
                 "actual_layout": layout, "interval_retry_at": interval_retry_at,
                 "wait_sec": wait_sec, "steps": r._no,
                 "summary": f"已识别 Visha 音乐卡片，实际卡面 {layout}"}

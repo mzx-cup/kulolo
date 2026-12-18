@@ -533,7 +533,7 @@ def prepared_data(dev, r, *, day, number, source, lead_hours, manual, window_day
     if not _lock.acquire(blocking=False):
         raise UiError("另一个航班场景正在运行，请等待结束")
     try:
-        production = not uses_test_cloud(dev)
+        production = True
         if production and phase == "transfer" and records is None:
             from flight_state import read_trips
 

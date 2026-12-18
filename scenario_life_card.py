@@ -220,7 +220,7 @@ CARDS: dict[str, dict] = {
 }
 
 COMMUTE_CARDS = frozenset(("navi", "tencent_navi", "baidu_navi"))
-TEST_CLOUD_CARDS = COMMUTE_CARDS | {"audiobook", "qqmusic"}
+PROD_CLOUD_CARDS = COMMUTE_CARDS | {"audiobook", "qqmusic"}
 MEDIA_CARDS = frozenset(("qqmusic", "music", "video"))
 RULE_CONTROLLED_CARDS = COMMUTE_CARDS | MEDIA_CARDS | {"audiobook"}
 MUSIC_HEADSET_RULES = {"qqmusic": "10023", "music": "10042"}
@@ -759,43 +759,80 @@ def _intent_config_replies(dev: Device) -> set[str]:
     return {line for line in (dev.shell(command) or "").splitlines() if "getIntentDefinition response=" in line}
 
 
+_CLOUD_MODES = {
+    "prod": ("rb_prod", 0, "正式"),
+    "test": ("rb_test", 1, "测试"),
+}
+
+
+def _open_cloud_activity(dev: Device) -> None:
+    """把 DemoHost 的 CloudActivity 拉到前台并确认焦点真的切过去了。
+
+    为什么不能裸 `am start -n .CloudActivity`：DemoHost 的 MainActivity 已经在同一个
+    task 顶上时（warm_demo_host 之后、或上一张卡留下的状态），系统会把 intent 判成
+    「已投给当前顶层实例」而不新建 Activity —— am 原文：
+      Warning: Activity not started, intent has been delivered to currently running
+      top-most instance. / Activity: com.example.tpk.client/.MainActivity
+    焦点永远停在 MainActivity，等窗口必然超时（实测出行场景就死在这一步）。
+    加 FLAG_ACTIVITY_CLEAR_TOP(0x00008000) 能把已存在的 CloudActivity 提到 task 顶；
+    仍然不行就 force-stop 冷启一次再等。
+    """
+    dev.shell(f"am start -W -f 0x00008000 -n {CLOUD_ACTIVITY}")
+    try:
+        dev.wait_focus("CloudActivity", timeout=8)
+    except UiError:
+        dev.shell(f"am force-stop {card_inject.DEMO_HOST_PKG}")
+        dev.shell(f"am start -W -n {CLOUD_ACTIVITY}")
+        dev.wait_focus("CloudActivity", timeout=8)
+
+
+def prepare_prod_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_switch=True) -> None:
+    """切到正式云环境并确认设置，再触发卡片事件。"""
+    _prepare_cloud(dev, r, "prod", refresh=refresh, refresh_on_switch=refresh_on_switch)
+
+
 def prepare_test_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_switch=True) -> None:
+    """切到测试云环境并确认设置，再触发卡片事件（仅防偷窥等场景使用）。"""
+    _prepare_cloud(dev, r, "test", refresh=refresh, refresh_on_switch=refresh_on_switch)
+
+
+def _prepare_cloud(dev: Device, r: Runner, mode: str, *, refresh=False, refresh_on_switch=True) -> None:
     """Switch using DemoHost and confirm the setting before publishing a card event."""
-    r.step("切换并检查测试环境")
+    rid, expected, label = _CLOUD_MODES[mode]
+    r.step(f"切换并检查{label}环境")
     card_inject.ensure_demo_host(dev, r)
     width, height = _prepare(dev, r)
-    dev.shell(f"am start -W -n {CLOUD_ACTIVITY}")
-    dev.wait_focus("CloudActivity", timeout=8)
+    _open_cloud_activity(dev)
     nodes = dev.dump()
-    test = dev.find_opt(nodes=nodes, rid="rb_test")
-    if test is None:
+    option = dev.find_opt(nodes=nodes, rid=rid)
+    if option is None:
         dev.swipe(width // 2, height * 35 // 100, width // 2, height * 85 // 100)
-        nodes = dev.wait_nodes(rid="rb_test", timeout=8)
-        test = dev.find(nodes=nodes, rid="rb_test")
-    switched = test.attrs.get("checked") != "true"
+        nodes = dev.wait_nodes(rid=rid, timeout=8)
+        option = dev.find(nodes=nodes, rid=rid)
+    switched = option.attrs.get("checked") != "true"
     if switched:
-        dev.tap_node(test)
-        nodes = dev.wait_nodes(rid="rb_test", timeout=8, settle=0.5)
-        test = dev.find(nodes=nodes, rid="rb_test")
-    if test.attrs.get("checked") != "true":
-        raise UiError("原子化模拟器未选中测试环境，停止触发卡片。")
+        dev.tap_node(option)
+        nodes = dev.wait_nodes(rid=rid, timeout=8, settle=0.5)
+        option = dev.find(nodes=nodes, rid=rid)
+    if option.attrs.get("checked") != "true":
+        raise UiError(f"原子化模拟器未选中{label}环境，停止触发卡片。")
 
     env = cloud_environment_type(dev)
-    if switched and env not in (1, None):
+    if switched and env not in (expected, None):
         for _ in range(3):
             r.check()
             time.sleep(0.5)
             env = cloud_environment_type(dev)
-            if env == 1:
+            if env == expected:
                 break
-    if env is not None and env != 1:
-        raise UiError(f"原子化模拟器已选中测试环境，但云环境接口仍返回 {env}，停止触发卡片。")
+    if env is not None and env != expected:
+        raise UiError(f"原子化模拟器已选中{label}环境，但云环境接口仍返回 {env}，停止触发卡片。")
     if env is None:
-        r.log("云环境接口未提供可读状态，已从原子化模拟器核对测试环境选中状态")
-    r.ok("测试环境已确认")
+        r.log(f"云环境接口未提供可读状态，已从原子化模拟器核对{label}环境选中状态")
+    r.ok(f"{label}环境已确认")
 
     if refresh or (switched and refresh_on_switch):
-        r.step("请求刷新测试环境的 TCS 配置和云端数据")
+        r.step(f"请求刷新{label}环境的 TCS 配置和云端数据")
         before = _intent_config_replies(dev)
         insets = dev.shell_timeout("dumpsys window displays", timeout=3)
         nav = re.search(r"type=navigationBars frame=\[0,(\d+)\]\[\d+,(\d+)\] visible=true",
@@ -809,7 +846,7 @@ def prepare_test_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_swit
                 nodes = dev.wait_nodes(rid=rid, timeout=8, settle=0.3)
                 node = dev.find(nodes=nodes, rid=rid)
             if node.center[1] >= usable_bottom:
-                raise UiError("更新按钮仍在系统导航栏内，无法刷新测试配置。")
+                raise UiError(f"更新按钮仍在系统导航栏内，无法刷新{label}配置。")
             dev.tap_node(node)
             time.sleep(0.4)
         for _ in range(8):
@@ -817,7 +854,7 @@ def prepare_test_cloud(dev: Device, r: Runner, *, refresh=False, refresh_on_swit
             replies = _intent_config_replies(dev) - before
             if replies:
                 if any("IntentDefinitionResponse(code=0," in line for line in replies):
-                    r.ok("已收到测试环境意图定义配置的回复")
+                    r.ok(f"已收到{label}环境意图定义配置的回复")
                 else:
                     r.log("已收到意图定义回复，本次刷新未报告成功")
                 break
@@ -837,44 +874,92 @@ def _country_is_cn(dev: Device) -> bool:
     return probe["country"] == "CN"
 
 
-def ensure_country_cn(dev: Device, r: Runner) -> bool:
-    """让 brain 看到的国家是 CN，否则生活组这几张卡全都过不了 ability 29。
+def _mock_country_of(dev: Device) -> str:
+    """读厂商调试页写进 com.example.tpk.client 的 mock 国家码（没写就是空串）。
 
+    写的是 SharedPreferences（DEV_OPTIONS_PREFS_NAME.xml 里的 KEY_MOCK_COUNTRY_CODE），
+    DeviceInfoHelper.getCountry() 会优先取它而不是 persist.tr_oobe.country。
+    """
+    try:
+        out = dev.shell("run-as com.example.tpk.client cat "
+                        "shared_prefs/DEV_OPTIONS_PREFS_NAME.xml")
+    except Exception:
+        return ""
+    m = re.search(r'KEY_MOCK_COUNTRY_CODE"\s*>\s*([^<]*)<', out or "")
+    return (m.group(1) if m else "").strip().upper()
+
+
+def ensure_mock_country(dev: Device, r: Runner, country: str,
+                        *, restart_brain: bool = True) -> bool:
+    """让 brain 看到的国家是 ``country``，否则按国家/包限定的规则全都会 match=false。
+
+    生活组七张卡（导航/音乐/视频/听书）靠 ability 29 CountryArea=CN；一键打车
+    （TAXI 10011）不靠 ability 29，但 ability 9 AppSuggestAbility 的 extra.limit
+    给 com.yandex.yango 写了 country=["PK"]，出厂 NG 的设备同样会被直接拒掉。
     真机的 OOBE 国家读的是 ``persist.tr_oobe.country``（出厂 NG），该属性不可写；
     厂商在 com.example.tpk.client 的「调试功能」页留了 Mock 国家码入口，写进
     SharedPreferences（DEV_OPTIONS_PREFS_NAME），由 DeviceInfoHelper 优先读。
     关键：这个值有静态缓存，**写完必须重启 brain 进程**才会生效。
     """
-    if _country_is_cn(dev):
+    want = (country or "").strip().upper()
+    if not want:
+        return False
+    oobe = dev.shell("getprop persist.tr_oobe.country").strip().upper()
+    if oobe == want:
         return True
+    current = _mock_country_of(dev)
+    if current == want:
+        r.log(f"mock 国家码已经是 {want}（OOBE 是 {oobe or '空'}），不用再改调试页")
+    else:
+        r.log(f"当前 OOBE 国家 {oobe or '空'} / mock 国家码 {current or '空'}，"
+              f"这张卡需要 {want} —— 用厂商调试页设成 {want}")
+        # 调试页在 DemoHost 里，没装就点不出来（顺带保证直投通道也在）
+        card_inject.ensure_demo_host(dev, r)
+        # 这个页面默认横屏，转竖屏后控件更好点，也方便人工复核
+        dev.shell("settings put system accelerometer_rotation 0")
+        dev.shell("settings put system user_rotation 0")
+        try:
+            _open_cloud_activity(dev)
+        except UiError as exc:
+            r.log(f"警告：原子化模拟器调试页没能打开（{exc}），跳过。")
+            return False
+        try:
+            node = dev.wait_node(rid="et_mock_country", timeout=12)
+        except UiError:
+            node = None
+        if node is None:
+            r.log(f"警告：调试页里没找到 Mock国家码 输入框（rid=et_mock_country），跳过。"
+                  f"国家不是 {want} 时相关卡片不会出卡。")
+            return False
+        from scenario_power_outage_171 import _set_field
+        _set_field(dev, "et_mock_country", want)
+        try:
+            save = dev.wait_node(rid="btn_save_dev_options", timeout=8)
+        except UiError:
+            save = None
+        if save is None:
+            r.log("警告：调试页里没找到「设置MOCK属性」按钮，mock 国家码没写进去。")
+            return False
+        dev.tap_node(save)
+        time.sleep(0.8)
+        r.ok(f"mock 国家码已设为 {want}（重启 brain 生效）")
 
-    r.log("当前不是 CN（OOBE 国家与 mock 国家码都不是）—— 用厂商调试页设成 CN")
-    # 调试页在 DemoHost 里，没装就点不出来（顺带保证直投通道也在）
-    card_inject.ensure_demo_host(dev, r)
-    # 这个页面默认横屏，转竖屏后控件更好点，也方便人工复核
-    dev.shell("settings put system accelerometer_rotation 0")
-    dev.shell("settings put system user_rotation 0")
-    dev.shell(f"am start -n {CLOUD_ACTIVITY}")
-    node = dev.wait_node(rid="et_mock_country", timeout=12)
-    if node is None:
-        r.log("警告：调试页里没找到 Mock国家码 输入框（rid=et_mock_country），跳过。"
-              "这几张卡都带 CountryArea 条件，国家不是 CN 时不会出卡。")
-        return False
-    from scenario_power_outage_171 import _set_field
-    _set_field(dev, "et_mock_country", "CN")
-    save = dev.wait_node(rid="btn_save_dev_options", timeout=8)
-    if save is None:
-        r.log("警告：调试页里没找到「设置MOCK属性」按钮，mock 国家码没写进去。")
-        return False
-    dev.tap_node(save)
-    time.sleep(0.8)
-    r.ok("mock 国家码已设为 CN（重启 brain 生效）")
-
+    if not restart_brain:
+        dev.key(KEY_HOME)
+        time.sleep(0.5)
+        return True
     dev.shell(f"am force-stop {BRAIN_PKG}")
     time.sleep(6)
     dev.key(KEY_HOME)
     time.sleep(1.0)
     return True
+
+
+def ensure_country_cn(dev: Device, r: Runner) -> bool:
+    """让 brain 看到的国家是 CN，否则生活组这几张卡全都过不了 ability 29。"""
+    if _country_is_cn(dev):
+        return True
+    return ensure_mock_country(dev, r, "CN")
 
 
 def _install_from_share(dev: Device, r: Runner, package: str,
@@ -1180,6 +1265,25 @@ def _stop_playback(dev: Device, r: Runner) -> None:
     dev.shell("input keyevent KEYCODE_MEDIA_STOP")
 
 
+def _wants_stop_playback(value) -> bool:
+    """前端「播放中怎么办」参数：默认不替用户暂停正在播放的视频。"""
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in (
+        "1", "true", "yes", "auto", "stop", "pause")
+
+
+def _stop_playback_choice(card: str, value) -> bool:
+    """能力 57 被拦下时要不要替用户暂停播放。
+
+    视频卡默认不暂停：PD 规定播放中不出卡，发媒体键会把用户的小窗视频关掉，
+    所以只把拦截原因报出来。其它卡保持既有的「自动暂停后重试」行为。
+    """
+    if value in (None, ""):
+        value = "" if card == "video" else "auto"
+    return _wants_stop_playback(value)
+
+
 def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
                     day, hh: int, mm: int, accum_min: int) -> tuple:
     """针对这一轮的失败能力做对应的补救，返回 (day, did_something)。
@@ -1192,7 +1296,7 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
       22  当天次数已满 —— 日期推到下一天
       26  前台时长不够 —— 保持前台攒时长（唯一必须真等的一步）
       29  国家不是 CN —— mock 国家码
-      57  正在播放 —— 暂停
+      57  正在播放 —— 默认直接上报（不打断播放），参数授权时才暂停
       63  语言不是中文 —— 上报
     """
     blocked = probe["blocked"]
@@ -1228,6 +1332,14 @@ def _handle_blocker(dev: Device, r: Runner, info: dict, probe: dict,
         return day, True
 
     if blocked == "57":
+        # PD 规定播放中不出卡。默认只上报、不碰用户的播放（发媒体键会把小窗
+        # 视频关掉）；用户显式选了「自动暂停播放后出卡」才暂停并重试。
+        if not _wants_stop_playback(info.get("stop_playback")):
+            raise UiError(
+                f"规则 {info.get('rule_id', '')} 被能力 57 拦下：手机正在播放音视频，"
+                "PD 规定播放中不出卡，本次没有暂停你的视频。"
+                "需要出卡请先手动暂停播放，或在参数「播放中怎么办」里选"
+                "「自动暂停播放后出卡」。")
         _stop_playback(dev, r)
         return day, True
 
@@ -1555,6 +1667,7 @@ def _verify_click_target(dev: Device, r: Runner, hit, info: dict,
 def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         hour=None, minute=None, wait_sec: int = CHECK_WINDOW_SEC,
         accum_min: int = 0, pkg: str | None = None, headset: str = "disconnected",
+        stop_playback: str | bool = "",
         control: dict | None = None,
         confirm_fn=None, ask_fn=None) -> dict:
     if card not in CARDS:
@@ -1574,8 +1687,8 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             info = {**info, "rule_id": MUSIC_HEADSET_RULES[card], "trigger": "headset", "need_headset": True}
             r.log(f"检测到{'蓝牙' if kind == 2 else '有线'}耳机，使用耳机规则 {info['rule_id']}")
 
-    if card in TEST_CLOUD_CARDS:
-        prepare_test_cloud(dev, r)
+    if card in PROD_CLOUD_CARDS:
+        prepare_prod_cloud(dev, r)
 
     result = {
         "card": card,
@@ -1614,7 +1727,8 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     app = _ensure_installed(dev, r, info, pkg or None)
     result["app"] = app
     result["app_installed"] = True
-    info = {**info, "app": app, "preserve_frequency": card in RULE_CONTROLLED_CARDS}
+    info = {**info, "app": app, "preserve_frequency": card in RULE_CONTROLLED_CARDS,
+            "stop_playback": _stop_playback_choice(card, stop_playback)}
 
     if info["preserve_frequency"]:
         result["mock_country"] = False

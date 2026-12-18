@@ -1,4 +1,4 @@
-"""出行卡使用设备当前云环境。"""
+"""出行卡固定使用正式云环境。"""
 import re
 
 from phone_ctl import UiError
@@ -27,17 +27,27 @@ def preserves_sms_frequency(scenario_id, params):
     # transfer_ride 也接了短信+测试 PUSH：一旦据此重试，会重复写短信、重复消耗
     # 行程频控，所以同样按「保留频控、不自动重试」处理。
     return ((scenario_id.startswith("train_")
-             or scenario_id in ("flight_reminder", "flight_delay", "airport_security", "baggage_carousel", "transfer_ride"))
+             or scenario_id in ("flight_reminder", "airport_security", "baggage_carousel", "transfer_ride"))
             and params.get("mode", "sms" if scenario_id == "flight_reminder" else "real") != "mock")
 
 
-def require_device_network(dev, r, *, test_cloud=None):
-    """检查手机网络及目标云域名解析，默认读取设备当前环境。"""
+def ensure_prod_cloud(dev, r):
+    """切换并确认手机处于正式云环境（出行场景统一要求正式环境）。
+
+    复用生活卡那套 CloudActivity 切换 + getCloudEnv 校验流程；运行时导入
+    避免 scenario_life_card -> trip_environment -> scenario_life_card 的循环。
+    """
+    from scenario_life_card import prepare_prod_cloud
+    prepare_prod_cloud(dev, r, refresh_on_switch=False)
+
+
+def require_device_network(dev, r, *, test_cloud=False):
+    """检查手机网络及目标云域名解析，默认按正式环境校验。"""
     r.step("检查手机联网与当前云服务域名解析")
     connectivity = dev.shell("dumpsys connectivity | grep 'Active default network:'") or ""
     if not re.search(r"Active default network:\s*\d+", connectivity):
         raise UiError("手机没有可用默认网络，原子感知无法查询出行业务。请连接可上网的 Wi-Fi 或移动网络。")
-    test_cloud = uses_test_cloud(dev) if test_cloud is None else test_cloud
+    test_cloud = False if test_cloud is None else test_cloud
     host = (TEST_URL if test_cloud else PRODUCTION_URL).split("://", 1)[1]
     dns = dev.shell(f"ping -c 1 -W 2 {host}") or ""
     if not re.search(r"PING\s+\S+\s+\(", dns):

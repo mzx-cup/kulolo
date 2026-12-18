@@ -500,9 +500,10 @@ def run(dev: Device | None = None, emit=None, *,
     if mode == "sms":
         if day_offset:
             raise UiError("短信频控验证禁止自动顺延日期")
-        from trip_environment import ensure_fans_pipeline, require_device_network
+        from trip_environment import ensure_fans_pipeline, ensure_prod_cloud, require_device_network
         ensure_fans_pipeline(dev, r)
-        require_device_network(dev, r)
+        ensure_prod_cloud(dev, r)
+        require_device_network(dev, r, test_cloud=False)
     lead_hours = max(1, min(72, int(lead_hours)))
     off_sec = max(10, min(300, int(off_sec)))
     wait_sec = max(5, min(180, int(wait_sec)))

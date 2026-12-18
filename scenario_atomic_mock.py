@@ -3,7 +3,7 @@
 真实触发要先建/关闹钟、把系统时间拨到特定星期几、再息屏等待，一步不对就不出卡；
 Mock 触发只是让 atomicbrain 直接注入一条事件，等价于系统自己判定出了场景：
 
-  1. 从网络共享装 `com.transsion.atomicbrain`（TransAtomicBrain_full_signed.apk）
+  1. 按按钮能力选择并按需安装 `com.transsion.atomicbrain`
   2. `am start -n com.transsion.atomicbrain/.debug.Test` 打开调试页
   3. 按 resource-id 点对应 mock 按钮（睡眠晚 / 工作日开闹 / 休息日关闹）
   4. 唤醒 + 上滑解锁 → 按 HOME 回桌面 → 等 N 秒 → 截图 → 前端确认
@@ -16,93 +16,19 @@ import time
 
 from phone_ctl import KEY_HOME, KEY_WAKEUP, Device, UiError
 
-from scenario_app_suggest import _adb, _app_installed, _zip_broken
+from brain_packages import BUTTONS, PACKAGE as ATOMIC_PACKAGE, ensure_installed
 from scenario_birthday import Runner, _unlock_with_retries, _wait_screen_on, ensure_home_before_confirm
 
-ATOMIC_PACKAGE = "com.transsion.atomicbrain"
-ATOMIC_ACTIVITY = "com.transsion.atomicbrain/.debug.Test"
-ATOMIC_APK = (r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk"
-              r"\TransAtomicBrain_full_signed(5).apk")
-# 共享盘那个包 2026-11-05 时是 53395133 字节，但这只是**参考值，不当作门槛**：
-# 共享盘上的文件会被重新上传、ROM 每周都在更新，硬编码一个字节数当白名单，
-# 遇到任何一次重新上传就永远报「疑似没传完」。现在它只用于装失败时给提示，
-# 装不装得下去一律交给 adb 自己判断。
-ATOMIC_REF_SIZE = 53395133
-# 「版本够不够」不再由 versionCode 判定 —— 见 ensure_installed() 的说明。
-# 这个常量只留着给日志打印用，不参与任何判断。
-ATOMIC_SMART_TRAFFIC_RID = "com.transsion.atomicbrain:id/btn_mock_smart_traffic"
+ATOMIC_ACTIVITY = f"{ATOMIC_PACKAGE}/.debug.Test"
 
 # kind -> (mock 按钮 resource-id, 按钮文案, 卡片名)
 MOCK_BUTTONS = {
-    "delay": ("btn_mock_early_wakeup_alarm_delay", "MOCK 睡得有点晚卡", "起床闹钟延迟卡片"),
-    "open": ("btn_mock_early_alarm_open", "MOCK 工作日开闹卡", "提前打开提示卡片"),
-    "close": ("btn_mock_early_alarm_dismissal", "MOCK 休息日关闹卡", "提前关闭提示卡片"),
+    "delay": (BUTTONS["delay"], "MOCK 睡得有点晚卡", "起床闹钟延迟卡片"),
+    "open": (BUTTONS["open"], "MOCK 工作日开闹卡", "提前打开提示卡片"),
+    "close": (BUTTONS["close"], "MOCK 休息日关闹卡", "提前关闭提示卡片"),
 }
 
 OPEN_TIMEOUT = 20.0
-
-
-def _install(dev: Device, r: Runner, problem: str | None, apk_path: str = ATOMIC_APK) -> None:
-    rc, out = _adb(dev, "install", "-r", "-t", "-d", apk_path)
-    if rc != 0 or not _app_installed(dev, ATOMIC_PACKAGE):
-        hint = f"根因：{problem}。" if problem else ""
-        raise UiError(
-            f"从网络共享安装 {ATOMIC_PACKAGE} 失败，{hint}"
-            f"adb 输出：{out.strip()[:300]}。共享路径：{apk_path}")
-    ver = dev.shell(f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionName").strip()
-    r.ok(f"安装成功 {ver.split('=')[-1] if '=' in ver else ''}".strip())
-
-
-def ensure_installed(dev: Device, r: Runner, *, apk_path: str | None = None,
-                     version_code: int | None = None) -> None:
-    """确保 atomicbrain 在位**且它的调试页能打开** —— 不比对 versionCode。
-
-    早先这里比 `versionCode >= ATOMIC_MIN_VERSION_CODE`（171000000），
-    理由是「只有带智能路况调试区的版本才够用」。2026-11-21 复查发现这个理由
-    根本站不住：
-
-      * 三个候选包（设备上装的 17.00.00.113、共享盘 full_signed(5) 17.00.00.113、
-        共享盘 full_signed 17.11.00.104）的 dex 里**都搜不到**
-        `btn_mock_smart_traffic` / `btn_reset_smart_traffic_day_count` /
-        `btn_query_smart_traffic_state` 这三个字符串 —— 它想保护的按钮压根不存在；
-      * 而这个门槛真正会做的事是：设备上装的是 170000113，低于 171000000，
-        于是**每次跑都判定「版本不够」**，去共享盘装那个 50558691 字节的包
-        （`ATOMIC_OK_SIZES` 又期望 53395133 字节，预检再报一次「疑似没传完」）。
-        结果是时间管理三张卡一点就报错，纯粹是门槛自己造出来的假失败。
-
-    现在的策略（用户 2026-11-21 确认）：
-      1. 包在、`am start` 得起来调试页 → 直接用，不看版本号；
-         这样 ROM 每周更新、atomicbrain 跟着换版本，都不会因为「版本号比
-         硬编码值高/低」被拒绝。
-      2. 包不在 → 才尝试从共享盘安装；装失败时把 adb 的原始输出如实回传。
-      3. 真的缺某个按钮时，由用到它的场景在**运行时**报错并说明缺哪个 rid，
-         而不是提前用版本号猜。
-    """
-    r.step(f"检查 Mock 测试 App 是否在位：{ATOMIC_PACKAGE}")
-    installed = _app_installed(dev, ATOMIC_PACKAGE)
-    if installed and version_code is not None:
-        version = dev.shell(f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionCode=")
-        if f"versionCode={version_code} " not in version:
-            installed = False
-    if installed:
-        # `dumpsys package | grep` 的 stderr 有时会混进 stdout
-        # （"Failed to write while dumping service package: Broken pipe"），
-        # 所以只认带 versionName= 的那一行，别把噪声当版本号打给用户看。
-        ver = ""
-        for line in (dev.shell(
-                f"dumpsys package {ATOMIC_PACKAGE} | grep -m1 versionName") or "").splitlines():
-            if "versionName=" in line:
-                ver = line.split("versionName=", 1)[1].strip()
-                break
-        r.ok(f"已安装{f' {ver}' if ver else ''}（不校验版本号，就地使用）")
-        return
-
-    source = apk_path or ATOMIC_APK
-    r.log(f"安装调试版 {ATOMIC_PACKAGE}：{source}")
-    problem = _zip_broken(source, None)   # None = 不拿大小白名单当门槛
-    if problem:
-        r.log(f"预检提示：{problem}")
-    _install(dev, r, problem, source)
 
 
 def open_mock_page(dev: Device, r: Runner) -> None:
@@ -203,7 +129,7 @@ def run_mock(dev: Device, r: Runner, kind: str, wait_sec: int) -> dict:
     _rid, label, card = MOCK_BUTTONS[kind]
     r.log(f"触发方式：Mock（{label}），不改系统时间、不建闹钟、不息屏等待")
 
-    ensure_installed(dev, r)
+    ensure_installed(dev, r, kind)
     open_mock_page(dev, r)
     tap_mock(dev, r, kind)
     back_to_desktop(dev, r)

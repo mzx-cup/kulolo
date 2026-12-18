@@ -146,9 +146,10 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         r = Runner(dev, emit, control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         dev.log = r.log
         transfer_apps.resolve_alipay(dev, r, trigger_app or "alipay", drop_other)
-        from trip_environment import ensure_fans_pipeline, require_device_network
+        from trip_environment import ensure_fans_pipeline, ensure_prod_cloud, require_device_network
         ensure_fans_pipeline(dev, r)
-        require_device_network(dev, r)
+        ensure_prod_cloud(dev, r)
+        require_device_network(dev, r, test_cloud=False)
         from scenario_flight_api import prepared_data
         day = device_date(dev)
         flight_source = (flight_source or "query").strip().lower()

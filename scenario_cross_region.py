@@ -41,6 +41,23 @@ import card_inject
 DISPATCH_ACTION = card_inject.CORE_DISPATCH_ACTION
 DATA_TYPE = "LocationEvent"
 
+# TACS 的意图定义表（只读查询）：content://com.transsion.tcs.channel.provider/
+# atomicCheckIntentId/<intentId> 返回 Row: 0 result=1（有行）/ result=0（缺行）。
+# 缺行时 TACS 日志 handleCreateOrUpdateIntent: filter by intentDefinition 直接丢弃，
+# 卡片永远不会出现（X6765 4426913000852154 实测：云端清单 20261202001100 整表替换后
+# CROSS_BORDER_DATA_TRAFFIC / _V2 两行都没了，atomiccore 预置清单也没有，pm clear 自愈无效）。
+TACS_DEF_CHECK_URI = "content://com.transsion.tcs.channel.provider/atomicCheckIntentId/"
+INTENT_CANDIDATES = {
+    # country 路径：brain 内置规则 10020 发 V1，云端规则 10114 发 V2 —— 任一在表里就算通过。
+    "mock_country": ("transsion.intent.aitips.CROSS_BORDER_DATA_TRAFFIC",
+                     "transsion.intent.aitips.CROSS_BORDER_DATA_TRAFFIC_V2"),
+    # 城市路径：国家前缀 / 纯城市名两条都可能被用到，任一在表里就算通过。
+    "mock_city_1148": ("transsion.intent.aitips.AITIPS_CITY_INTRO",
+                       "transsion.intent.aitips.AITIPS_COUNTRY_CITY_INTRO"),
+    "mock_city_1057": ("transsion.intent.aitips.AITIPS_CITY_INTRO",
+                       "transsion.intent.aitips.AITIPS_COUNTRY_CITY_INTRO"),
+}
+
 # DISPATCH_EVENT 的通道：老固件是 TransAtomicBrain 的 .debug.DebugService
 # （brain.intent.action），17.00.00.119 起 release 包裁掉了它，实际走
 # DemoHost 的 .RuleMockService。二者由 card_inject.resolve_channel 运行时挑。
@@ -217,6 +234,74 @@ def _dispatch_ok(out: str) -> bool:
     return card_inject.dispatch_ok(out)
 
 
+def _dispatch_with_warm_retry(dev: Device, r: Runner, data: str) -> str:
+    """投递 LocationEvent；失败时强制预热 DemoHost 再重发一次。
+
+    先例是 scenario_app_suggest._fire_and_watch：DemoHost 进程还在、但被系统
+    冻结在后台时，am start-service 会回
+    "Error: app is in background uid UidRecord{... caps=---------}"，
+    仅靠 resolve_channel 里非 force 的 warm（pidof 非空就跳过）救不回来，
+    必须 am force-stop + am start 把进程拉回前台后重发（card_inject.warm_demo_host
+    force=True）。重发后仍失败由调用方按原口径处理。
+    """
+    out = dispatch_location_event(dev, data)
+    if _dispatch_ok(out):
+        return out
+    r.log("LocationEvent 首次投递失败，先强制重启 DemoHost 拉回前台再重发一次…")
+    try:
+        card_inject.warm_demo_host(dev, r, force=True)
+    except Exception as exc:          # 预热失败也不要吞掉原始投递输出
+        r.log(f"重发前预热 DemoHost 失败：{type(exc).__name__}: {exc}")
+    out2 = dispatch_location_event(dev, data)
+    if _dispatch_ok(out2):
+        return out2
+    return out2 or out
+
+
+def _tacs_definition_present(dev: Device, intent_id: str) -> bool | None:
+    """TACS 意图定义表里有没有这一行；查询本身失败或无输出时返回 None（未知）。"""
+    try:
+        out = dev.shell(f'content query --uri "{TACS_DEF_CHECK_URI}{intent_id}"')
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(out, str) or not out:
+        return None
+    if "result=1" in out:
+        return True
+    if "result=0" in out:
+        return False
+    return None
+
+
+def _ensure_intent_defined(dev: Device, r: Runner, method: str) -> None:
+    """确认 TACS 意图定义表里有这张卡要用到的意图，整组缺行时给出明确失败原因。
+
+    以前只会等到超时后报「桌面没有看到卡片」，看不出是被 TACS 的
+    filter by intentDefinition 丢弃。这里按 method 查候选意图：
+    - 任一存在 → 通过（country 路径两台机器分别走 V1 / V2，未知具体走哪条）；
+    - 全部为 result=0 → 明确 UiError（云端清单整表替换删行，pm clear atomiccore
+      对预置清单里也没有的意图无效）；
+    - 查询无结果/异常（None）→ 记日志跳过，不阻塞。
+    """
+    ids = INTENT_CANDIDATES.get(method, ())
+    if not ids:
+        return
+    states = {i: _tacs_definition_present(dev, i) for i in ids}
+    if any(v is True for v in states.values()):
+        return
+    if all(v is False for v in states.values()):
+        rows = " / ".join(ids)
+        r.log(f"TACS 意图定义表缺行：{rows}")
+        raise UiError(
+            f"TACS 意图定义表里查不到 {rows}（atomicCheckIntentId 全是 result=0）："
+            "LocationEvent 已经发出，但 TACS 会按 filter by intentDefinition 直接丢弃该意图，"
+            "卡片不会出现。通常是云端意图清单整表替换时删掉了这行"
+            "（X6765 实测清单 listVersion=20261202001100 里没有 CROSS_BORDER_DATA_TRAFFIC / _V2），"
+            "而本机 atomiccore 的预置清单里也没有它，pm clear com.transsion.atomiccore 重建也补不回来；"
+            "需要在云端 intent_definition 里补回该意图，或升级带该定义的系统版本。")
+    r.log("TACS 意图定义查询无结果（设备未响应 content query），跳过缺行判断")
+
+
 # ---------------------------------------------------------------- 主流程
 def _run_location(dev: Device, r: Runner, wait_min: int, settle_sec: int) -> bool:
     minutes = max(1, int(wait_min))
@@ -257,7 +342,7 @@ def _run_mock(dev: Device, r: Runner, method: str, wait_sec: int) -> bool:
     dev.stayon(True)
 
     r.step(f"发送 LocationEvent：{label}")
-    out = dispatch_location_event(dev, data)
+    out = _dispatch_with_warm_retry(dev, r, data)
     if "Not found; no service started" in out:
         # 两条通道都没人接收：这台机器没装任何 mock service。卡片仍可能由
         # 系统定位变化真实触发，所以降级成提示继续等，不要直接判失败。
@@ -265,6 +350,7 @@ def _run_mock(dev: Device, r: Runner, method: str, wait_sec: int) -> bool:
               "这台机器没装 mock service；改为依赖真实定位变化等待出卡")
     elif "Error" in out or "Exception" in out:
         raise UiError(f"LocationEvent 发送失败：{out.strip()[:400]}")
+    _ensure_intent_defined(dev, r, method)
     r.ok(out.strip()[:200] or "已下发")
 
     r.step(f"等待 {wait_sec} 秒检查卡片")

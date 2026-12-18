@@ -369,12 +369,16 @@
 /* ── 分组下的场景子列表（下拉展开） ─────────────────────────────── */
 .catnav-sub {
   display: grid;
+  /* 列宽必须钉死在容器内：grid 的隐式 auto 列会被子项的 min-content
+     撑宽（长标题 + 右侧环境小字撑到导航列外面），结果小字被右侧裁掉。
+     用 minmax(0, 1fr) 让标题自己缩，小字永远留在可见区域。 */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   opacity: 0;
   transition: grid-template-rows .35s var(--ease-out), opacity .25s var(--ease-out);
 }
 .catnav-sub.open { grid-template-rows: 1fr; opacity: 1; }
-.catnav-sub-inner { overflow: hidden; }
+.catnav-sub-inner { min-width: 0; overflow: hidden; }
 
 /* 展开的子列表**不再自己滚动** —— 让整个左侧只有一个滚动区（.catnav-scroll）。
  *
@@ -396,6 +400,8 @@
   align-items: center;
   gap: 9px;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 5px 8px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -541,11 +547,21 @@
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  /* 名字 + 「未完成」小标排一行；小标 flex:none 不会被挤扁，
-     名字自己 min-width:0 负责省略号。 */
+  /* 两行结构：第一行 名字 + 「未完成」小标，第二行 环境小字。
+     导航列只有 220~300px，环境小字如果和长标题排同一行会被挤出可视区裁掉，
+     所以单独占一行，既不抢标题宽度、也永远完整可见。 */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+}
+.catnav-subline {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
 }
 .catnav-subname {
   display: block;
@@ -553,6 +569,17 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 云环境小字：正式环境 / 测试环境 / 跟随设备环境 */
+.catnav-env {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 9px/1.4 var(--mono);
+  letter-spacing: .02em;
   white-space: nowrap;
 }
 

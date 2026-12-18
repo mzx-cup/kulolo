@@ -136,7 +136,7 @@ def record_run(serial, run, scenarios):
     # 实际路径优先，不能因说明写了“不回退直投”就把短信运行统计成 Mock。
     if result.get("path") == "mock" or result.get("mode") == "mock":
         method = "Mock 直投"
-    elif result.get("path") == "sms" or sid in ("flight_reminder", "flight_delay", "baggage_carousel"):
+    elif result.get("path") == "sms" or sid in ("flight_reminder", "baggage_carousel"):
         method = "短信感知"
     started = run["started_at"]
     finished = run.get("finished_at") or started

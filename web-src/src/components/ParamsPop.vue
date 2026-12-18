@@ -71,7 +71,7 @@ export default defineComponent({
     const autoTrainQuota = computed(() => usesTrainQuota(sel.value?.id, state.params.mode));
     const tripSettings = computed(() => {
       const id = sel.value?.id ?? "";
-      return id.startsWith("train_") || ["flight_reminder", "flight_delay", "transfer_ride",
+      return id.startsWith("train_") || ["flight_reminder", "transfer_ride",
         "airport_security", "baggage_carousel"].includes(id);
     });
     /* 触发语言 / 第几次触发已经搬到卡片上（收藏按钮上下），浮层里不再重复一遍。 */
@@ -103,7 +103,7 @@ export default defineComponent({
       { id: "run", title: "运行方式", keys: ["mode", "method", "trigger_app", "drop_other", "sms_writer"] },
       { id: "wait", title: "等待与频控", keys: ["wait_sec", "off_sec", "accum_min", "gap_min", "gap",
         "lead_min", "settle_sec", "wait_min", "scan_sec", "warmup_min", "alarm_wait", "play_sec",
-        "auto_retry", "reset_freq", "retry_on_miss"] },
+        "auto_retry", "reset_freq"] },
     ];
     /** 归组后的渲染顺序：known 组按 GROUPS 顺序、丢空组；剩下的进「其它」，保持后端顺序 */
     const groups = computed(() => {

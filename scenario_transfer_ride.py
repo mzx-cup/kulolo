@@ -58,7 +58,7 @@ from phone_ctl import Device, UiError
 from scenario_birthday import (Runner, device_date, ensure_home_before_confirm,
                                 set_system_datetime)
 from sms_mock import insert_sms, require_root
-from trip_environment import ensure_fans_pipeline, require_device_network
+from trip_environment import ensure_fans_pipeline, ensure_prod_cloud, require_device_network
 
 INTENT_ID = "transsion.intent.aitips.AITIPS_Transfer_Ride"
 SERVICE_ID = "40503"
@@ -259,8 +259,9 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
             raise UiError("手动填写航班信息时必须填航班号（例如 MU5137）；"
                           "只有「自动查询真实航班」才能留空由候选池挑选")
         require_root(dev)
-        require_device_network(dev, r)
+        require_device_network(dev, r, test_cloud=False)
         ensure_fans_pipeline(dev, r)
+        ensure_prod_cloud(dev, r)
         day = device_date(dev)
         if travel_date and dt.date.fromisoformat(travel_date) != day:
             raise UiError("不自动换日，请使用手机当前测试日期")

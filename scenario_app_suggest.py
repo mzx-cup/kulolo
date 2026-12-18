@@ -23,6 +23,7 @@ import zipfile
 import card_inject
 import card_probe
 from phone_ctl import KEY_HOME, Device, UiError
+from scenario_life_card import ensure_mock_country
 
 from scenario_birthday import (
     Runner,
@@ -35,6 +36,25 @@ from scenario_birthday import (
 
 TAXI_PACKAGE = "com.yandex.yango"
 FOOD_PACKAGE = "com.global.foodpanda.android"
+
+# 这张卡要求的 mock 国家码（brain 的 DeviceInfoHelper.getCountry() 优先读它）。
+# 一键打车：TAXI 规则 10011 不靠 ability 29，但 ability 9（AppSuggestAbility）的
+# extra.limit 给 com.yandex.yango 写死了 country=["PK"]、没有 allow_all_country，
+# 真机 OOBE 国家 NG 时包白名单过了也会被这一步直接 match=false 拒掉。
+# 一键点餐：TAKEOUT 规则 10010 的 ability 9 里 foodpanda 没有 country 条目，
+# 不受国家限制，所以不需要改 mock 国家码。
+APP_COUNTRY = {TAXI_PACKAGE: "PK"}
+
+# 规则总开关在 Settings.Global 里的 key：被关成 0 时 brain 的 RuleSetting 会
+# 直接把整条规则 isRuleSkip 跳过 —— 日志只有一行
+# `TAB.RuleSetting: isRuleSkip:ruleId=10011 key=atomic_switch_item_one_click_taxi value=0`，
+# 事件进了 BrainEventManager 也不会做能力判定、更不会打 not match，表现就是
+# 「发多少次都不出卡、也找不到卡在哪个能力」。发事件前先确保它是 1。
+APP_SWITCH = {
+    TAXI_PACKAGE: "atomic_switch_item_one_click_taxi",
+    FOOD_PACKAGE: "atomic_switch_item_one_click_order",
+    "com.transsion.magicshow": "atomic_switch_item_aitips_visha_music",
+}
 
 # 网络共享路径，直接从服务器拉取 APK
 TAXI_APK = r"\\10.205.4.20\Odc_Temp_File\archermind\zixin.mei\apk\yango_full.apk"
@@ -284,6 +304,31 @@ def _service_component(dev: Device) -> str | None:
     return card_inject._query_component(dev, card_inject.CORE_DISPATCH_ACTION)
 
 
+def ensure_rule_switch(dev: Device, r, app_package: str) -> bool:
+    """确保这张卡对应的规则总开关开着（Settings.Global 的 atomic_switch_item_*）。
+
+    被用户/测试关掉（value=0）时，brain 的 RuleSetting 会直接 isRuleSkip 整条
+    规则：日志里只有一行 `isRuleSkip:ruleId=10011 ... value=0`，**连能力判定
+    都不做**，所以无论发多少次 AppSuggestEvent 都不会出卡，也查不到 blocked 能力。
+    这里读一次全局开关，不是 1 就写回 1 并复核。返回 True 表示确认开着。
+    """
+    key = APP_SWITCH.get(app_package)
+    if not key:
+        return True
+    out = dev.shell(f"settings get global {key}").strip()
+    if out == "1":
+        return True
+    r.log(f"规则开关 {key} 当前是 {out or '空'}（关着）——这张卡的规则会被直接跳过，"
+          f"先把它设回 1")
+    dev.shell(f"settings put global {key} 1")
+    now = dev.shell(f"settings get global {key}").strip()
+    if now != "1":
+        r.log(f"警告：规则开关 {key} 写不进去（当前 {now or '空'}），出卡可能仍被跳过")
+        return False
+    r.log(f"规则开关 {key} 已设回 1")
+    return True
+
+
 def dispatch_app_suggest(dev: Device, app_package: str) -> str:
     """发送 AppSuggestEvent，让系统展示该包名的生活服务卡片。
 
@@ -365,6 +410,21 @@ def _fire_and_watch(dev: Device, r, app_package: str,
     err = ("Error" in out or "Exception" in out
            or "Not found" in out or "no service started" in out)
     if err:
+        # 偶发：DemoHost 进程还在、但被系统 Hiber 冻结成 Frozen 状态时，
+        # `am start-service` 会先回 "Starting service: Intent ..." 再跟一句
+        # "Error: Not found; no service started."（进程没死，query-services 也查得到）。
+        # 强制重启一次 DemoHost 把它拉回前台（warm_demo_host force=True），再发一次。
+        r.log("AppSuggestEvent 首次投递失败，先强制重启 DemoHost 拉回前台再重发一次…")
+        try:
+            card_inject.warm_demo_host(dev, r, force=True)
+        except Exception as exc:      # 预热失败也别吞掉原始错误
+            r.log(f"重发前预热 DemoHost 失败：{type(exc).__name__}: {exc}")
+        out2 = dispatch_app_suggest(dev, app_package)
+        err = ("Error" in out2 or "Exception" in out2
+               or "Not found" in out2 or "no service started" in out2)
+        if not err:
+            out = out2
+    if err:
         # 这条 DISPATCH_EVENT 只是额外的一条投递路径：没装 com.example.tpk.client
         # 的机器上 query-services 返回 "No services found"，回退隐式启动必然报
         # "Not found; no service started."。卡片实际由已安装的 App 自身触发，
@@ -420,6 +480,13 @@ def run(dev: Device | None = None, emit=None, *, app_package: str,
 
     r.step("回桌面并保持亮屏")
     _prepare(dev, r)
+    # 国家码前置：不满足的话发事件后规则直接 match=false，等多久都不会出卡。
+    # 放在 _prepare 之后：写 mock 要走厂商调试页，得先亮屏解锁。
+    country = APP_COUNTRY.get(app_package)
+    if country:
+        result["mock_country"] = ensure_mock_country(dev, r, country)
+    else:
+        result["mock_country"] = False
     dev.key(KEY_HOME)
     time.sleep(0.6)
     dev.stayon(True)
@@ -439,6 +506,10 @@ def run(dev: Device | None = None, emit=None, *, app_package: str,
                 dev.key(KEY_HOME)
                 time.sleep(0.6)
                 dev.stayon(True)
+
+            # 规则总开关被关掉时规则会被 isRuleSkip 直接跳过，事件发进去也不做判定。
+            # 每轮发事件前都看一眼（pm clear 不会重置它，但用户/别的场景可能改过）。
+            result["rule_switch"] = ensure_rule_switch(dev, r, app_package)
 
             tag = f"（第 {rnd}/{rounds} 轮）" if rounds > 1 else ""
             r.step(f"发送 AppSuggestEvent：{app_package}{tag}")

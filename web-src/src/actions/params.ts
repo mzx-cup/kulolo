@@ -39,7 +39,7 @@ export function isInlineParam(p: { key: string; inline?: boolean } | string): bo
 export const MANUAL_FLIGHT_KEYS = ["depart_hour", "depart_minute", "arrive_hour", "arrive_minute",
   "from_city", "from_code", "from_terminal", "to_city", "to_code", "to_terminal",
   "checkin_table", "baggage_no"];
-const FLIGHT_TRIPS = ["flight_reminder", "flight_delay", "transfer_ride", "airport_security", "baggage_carousel"];
+const FLIGHT_TRIPS = ["flight_reminder", "transfer_ride", "airport_security", "baggage_carousel"];
 const TRIP_LOOKUP_KEYS = ["dep_city", "arr_city", "travel_date", "flight_source", "flight_no",
   "train_no", "train_station", "changed_train_no", ...MANUAL_FLIGHT_KEYS];
 

@@ -5,6 +5,7 @@ import type { ScenarioView } from "@/types/api";
 import { trySelect, isFavorite, toggleFavorite, isBusy } from "@/actions/catalog";
 import { iconBody } from "@/lib/icons";
 import { previewUrl } from "@/actions/cards";
+import { envLabel } from "@/lib/env";
 
 /**
  * 底部最近使用 / 快捷访问横向条。
@@ -81,7 +82,7 @@ export default defineComponent({
     watch(items, () => void nextTick(updateEdges));
     watch(busy, () => void nextTick(updateEdges));
 
-    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, track, edges, updateEdges, page };
+    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, envLabel, track, edges, updateEdges, page };
   },
 });
 </script>
@@ -131,6 +132,7 @@ export default defineComponent({
             <!-- 「未完成」：功能本身没做出来（视频省存储卡），和「此机型不支持」分开；
                  最近使用条也能点到它，所以这里也要标，否则用户以为能跑。 -->
             <span v-if="s.wip_note" class="recentbar-wip">未完成</span>
+            <span v-if="envLabel(s.env)" class="recentbar-env" :class="'env-' + s.env">{{ envLabel(s.env) }}</span>
           </span>
         </span>
         <button

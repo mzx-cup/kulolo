@@ -14,7 +14,8 @@ from phone_ctl import UiError
 from runtime_paths import find_adb
 from scenario_birthday import Runner, device_date, set_system_datetime
 from scenario_train_gate_api import (
-    GATE_SMS_LEAD_MINUTES, dispatch, pause, post, published_gate, select_gate_trip, select_train, trip_delay,
+    CloudTrainUnavailable, GATE_SMS_LEAD_MINUTES, dispatch, pause, post, published_gate,
+    select_gate_trip, select_train, trip_delay,
 )
 from scenario_train_sms import WRITE_LEAD_MINUTES
 from trip_environment import uses_test_cloud
@@ -77,7 +78,7 @@ def _next_trip(scenario_id, params, day, r, *, production=False):
     destination = str(params.get("arr_city") or "").strip()
     if scenario_id == "train_gate_change":
         trip = select_gate_trip(day, r, number=number, station=station, origin=origin,
-                               destination=destination, new_gate=str(params.get("new_gate") or "").strip())
+                               destination=destination, new_gate="", production=production)
         return trip.query["trainNumber"], trip.query["trainStation"], trip.depart
     if not (origin or destination) and (number or station):
         if not (number and station):
@@ -103,6 +104,8 @@ def _next_trip(scenario_id, params, day, r, *, production=False):
                 result = (post("/api/train/status", query, production=True) if production
                           else post("/api/train/status", query))
                 item, depart = select_train(result, number, day.isoformat())
+            except CloudTrainUnavailable:
+                raise
             except UiError as exc:
                 last_error = str(exc)
                 continue
@@ -156,7 +159,7 @@ def prepare_run(dev, scenario_id, params, log, control):
     tomorrow = today + dt.timedelta(days=1)
     log(f"当天额度不够（已用 {used}，需要 {slots}），正在查询 {tomorrow} 的合格班次")
     try:
-        production = scenario_id != "train_gate_change" and not uses_test_cloud(dev)
+        production = not uses_test_cloud(dev)
         number, station, depart = _next_trip(scenario_id, params, tomorrow, r, production=production)
     except UiError as exc:
         raise UiError(

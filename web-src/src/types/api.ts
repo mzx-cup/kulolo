@@ -66,6 +66,9 @@ export interface Scenario {
   /** 频控周期（后端 freq_control.SCENARIO_FREQ 下发）。有值才说明这张卡会
    *  自动顺延时间重试；label 形如「1 个月」「2 小时」，直接拼进文案。 */
   freq?: { unit: string; step: number; max: number; label: string };
+  /** 卡片运行所在的云环境（后端 _scenario_env）：prod 正式 / test 测试 /
+   *  follow 跟随设备当前云环境。只用于目录/舞台上打小字标注。 */
+  env?: "prod" | "test";
 }
 
 /** 前端渲染时给场景补上的派生字段 */

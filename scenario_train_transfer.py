@@ -111,6 +111,7 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
         trigger_app: str = "", drop_other: str = "1",
         train_no: str = "", train_station: str = "", travel_date: str = "",
         dep_city: str = "", arr_city: str = "",
+        offline_fallback: str = "1",
         control: dict | None = None, confirm_fn=None, ask_fn=None) -> dict:
     """直投一张火车版接驳卡并等它露出来。
 
@@ -125,6 +126,7 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WAT
             train_no=train_no, train_station=train_station, travel_date=travel_date,
             dep_city=dep_city, arr_city=arr_city,
             wait_sec=wait_sec, trigger_app=trigger_app, drop_other=drop_other,
+            offline_fallback=offline_fallback,
             control=control, confirm_fn=confirm_fn, ask_fn=ask_fn)
         result["mode"] = "real"
         return result

@@ -16,6 +16,7 @@ import { openCardZoom, previewUrl } from "@/actions/cards";
 import { oobeBlockReason } from "@/actions/oobe";
 import { capsOf } from "@/actions/multi";
 import { iconBody } from "@/lib/icons";
+import { envLabel } from "@/lib/env";
 
 /**
  * 左侧场景中心。
@@ -121,6 +122,7 @@ export default defineComponent({
       onSelectItem,
       onThumb,
       iconBody,
+      envLabel,
     };
   },
 });
@@ -292,10 +294,15 @@ export default defineComponent({
                 :title="it.sc.wip_note ? `${it.sc.title} · ${it.sc.wip_note}` : it.sc.title"
                 @click="onSelectItem(it.sc.id)"
               >
-                <span class="catnav-subname">{{ it.sc.title }}</span>
-                <!-- 「未完成」：功能本身还没做出来（视频省存储卡）。和 is-blocked
-                     （这台机器跑不了）区分开，所以用中性灰虚线小标。 -->
-                <span v-if="it.sc.wip_note" class="catnav-wip">未完成</span>
+                <span class="catnav-subline">
+                  <span class="catnav-subname">{{ it.sc.title }}</span>
+                  <!-- 「未完成」：功能本身还没做出来（视频省存储卡）。和 is-blocked
+                       （这台机器跑不了）区分开，所以用中性灰虚线小标。 -->
+                  <span v-if="it.sc.wip_note" class="catnav-wip">未完成</span>
+                </span>
+                <!-- 环境小字放标题下方单独一行：导航列只有 220~300px，和长标题挤一行时
+                     会被裁掉，换行后标题不吃它宽度、小字也永远完整可见。 -->
+                <small v-if="envLabel(it.sc.env)" class="catnav-env" :class="'env-' + it.sc.env">{{ envLabel(it.sc.env) }}</small>
               </button>
             </div>
           </div>

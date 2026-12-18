@@ -8,6 +8,7 @@ import { pad2 } from "@/lib/format";
 import { previewUrl } from "@/actions/cards";
 import { isInlineParam, setParam, specValue as specVal } from "@/actions/params";
 import { oobeBlockReason, oobeBlockLabel } from "@/actions/oobe";
+import { envLabel } from "@/lib/env";
 import { capsOf, labelOf, primarySerial } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
 import { toast } from "@/actions/toast";
@@ -945,6 +946,7 @@ export default defineComponent({
       descIsLong,
       stageGrow,
       iconBody,
+      envLabel,
       specVal,
       pad2,
     };
@@ -1032,6 +1034,7 @@ export default defineComponent({
               <span class="crumb-group">{{ it.card._group }}</span>
               <span class="crumb-dot" aria-hidden="true" />
               <span class="crumb-no">SCENARIO {{ pad2(it.card._no) }}</span>
+              <span v-if="envLabel(it.card.env)" class="crumb-env" :class="'env-' + it.card.env">{{ envLabel(it.card.env) }}</span>
             </div>
             <h3 class="stage-card-title">{{ it.card.title }}</h3>
             <p

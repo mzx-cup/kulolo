@@ -483,22 +483,6 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "ar", label: "العربية", src: "./cards/train_gate_ar.png", alt: "بطاقة بوابة التذكرة (العربية)：D7923「09:30 تشونغتشينغ الغربية / B15 بوابة التذكرة」（无「变更」黄块）", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
   ],
 
-  /* 航班延误卡片（flight_delay · 出行&快递服务组）。
-   *  同样不是新卡：TPK 65376（flightreminder）的另一个 page
-   *  `index_depart_delay.json`。与 `index.json` 的差别是
-   *    delayVisibility=visible / delay_bg_color=#33FF5F0F /
-   *    delay_text_color=#FF5F0F / delay_22_image=delay_22.png，
-   *  并且 checkInVisibility 与 separatorVisibility 都变成 gone
-   *  （延误了就不再给「办理值机」入口）。
-   *  黄方块控件是 tvStatus，layout_constraintStart_toEndOf=@id/tvDepartsTime，
-   *  所以「延误」两个字正好贴在起飞时间右边。
-   *  延误分支的真实链路同样被 IS_FANS_ROM 挡着，只有直投一条路。 */
-  flight_delay: [
-    { lang: "zh", label: "中文", src: "./cards/flight_delay_zh.png", alt: "航班延误卡片（中文）：MU9191「上海虹桥T2 15:00 延误 / 北京首都T2」" },
-    { lang: "en", label: "English", src: "./cards/flight_delay_en.png", alt: "航班延误卡片（英文）：MU9191「Shanghai Hongqiao T2 15:00 Delayed / Beijing Capital T2」" },
-    { lang: "ar", label: "العربية", src: "./cards/flight_delay_ar.png", alt: "بطاقة تأخير الرحلة (العربية)：MU9191「مطار شانغهاي هونغتشياو T2 15:00 مؤجل / مطار بكين العاصمة T2」", note: "mock 直投采图 · TPK 没有阿语文案，真实链路会回退英文" },
-  ],
-
   /* 时间管理三张卡（起床闹钟延迟 / 提前打开 / 提前关闭提示）：文案同样跟着
    *  系统语言变 ——
    *

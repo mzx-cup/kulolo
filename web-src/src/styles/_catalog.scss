@@ -506,6 +506,24 @@
 }
 .card.on .card-version { color: var(--g-tone); opacity: .8; }
 
+/* 云环境小字：卡片标题后面的「正式环境 / 测试环境 / 跟随设备环境」。
+   纯文字后缀，和 card-version 一样不吃点击热区、不换行。
+   颜色按环境区分：正式=青绿、测试=琥珀、跟随=蓝。 */
+.card-env {
+  flex: none;
+  font: 9px/1.5 var(--mono);
+  letter-spacing: .02em;
+  white-space: nowrap;
+  color: var(--ink-4);
+  transition: color .18s;
+}
+
+/* 共享的环境色（目录卡 / 舞台卡 / 最近使用 / 收藏 都用同一组） */
+.env-prod { color: var(--jade); }
+.env-test { color: var(--amber); }
+.env-follow { color: var(--blue); }
+.card.on .card-env { opacity: .85; }
+
 /* 机型不支持（如 NOTE 系列不支持纪念日策划案卡）：卡片变灰、打一枚小标 */
 .card.unsupported { opacity: .62; }
 .card.unsupported .card-glyph { filter: grayscale(.8); }
