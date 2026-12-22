@@ -100,7 +100,12 @@ AUDIOBOOK_KEYWORDS = ("最近订阅", "暂无已订阅的专辑", "发现专辑"
                       # “最近订阅”；这些词来自 X6765 上喜马拉雅“我的”页和
                       # 登录态卡片的可见文案。
                       "我的订阅", "订阅内容", "订阅专辑", "继续收听",
-                      "Recently subscribed", "Discover albums", "Subscriptions",
+                      "Recently subscribed", "Recent subscriptions", "My subscriptions",
+                      "Subscribed albums", "No album subscriptions", "No subscriptions yet",
+                      "You haven't subscribed to any albums", "Discover albums",
+                      "Explore albums", "Find albums", "Continue listening",
+                      "Resume listening", "Ximalaya Audiobook", "Himalaya Audiobook",
+                      "Subscriptions",
                       "الاشتراكات الأخيرة", "اكتشف الألبومات")
 
 # 卡片 key → 定义。main.py 的 hidden={"card": key} 就是从这里取。
@@ -1227,7 +1232,7 @@ def _accumulate(dev: Device, r: Runner, info: dict, usage_ms: int | None,
     time.sleep(1.5)
     r.ok("已回桌面（brain 在这时才结算前台会话）")
 
-    if info.get("trigger") == "headset":
+    if info.get("trigger") == "headset" or app == "com.tencent.qqmusic":
         return usage_ms or 0  # 由主循环重新校验耳机并投递，避免重复触发。
     probe = _fire_probe(dev, app, info["rule_id"])
     return probe["usage"] or 0
@@ -1378,8 +1383,9 @@ def _video_renderer_failure(dev: Device) -> UiError | None:
 
 
 def _commute_renderer_failure(dev: Device, card: str, info: dict) -> UiError | None:
-    """规则通过后，识别目标地图意图被卡片服务拒绝的情况。"""
-    intent = COMMUTE_INTENTS[card]
+    """规则通过后，识别目标卡片意图被卡片服务拒绝的情况。"""
+    intent = ("transsion.intent.aitips.AITIPS_Ximalaya_Audiobook_Widget"
+              if card == "audiobook" else COMMUTE_INTENTS[card])
     output = dev.shell_timeout(
         "logcat -d -v brief -s TACS-ServiceDispatchManager:I", timeout=5) or ""
     for line in reversed(output.splitlines()):
@@ -1387,8 +1393,8 @@ def _commute_renderer_failure(dev: Device, card: str, info: dict) -> UiError | N
             continue
         if "filter by intentDefinition" in line:
             return UiError(
-                f"{info['label']}规则 {info['rule_id']} 已通过，但原子卡片服务缺少 "
-                f"{intent} 的意图定义，已拒绝渲染。"
+                f"{info['label']}规则 {info['rule_id']} 已通过，但原子卡片服务缺少可用的意图定义 "
+                f"{intent} （filter by intentDefinition），已拒绝渲染。"
                 "保留设备时间、缓存和频控；请检查该设备的 TCS 意图定义配置。"
             )
     return None
@@ -1424,6 +1430,22 @@ def _card_visible(dev: Device, card: str, info: dict, r: Runner):
     return hit
 
 
+def _recover_qqmusic(dev, r, *, before_clock_change=False):
+    r.check()
+    r.step("保持手机时间，刷新桌面复查 QQ 音乐卡片")
+    dev.restart_launcher()
+    for _ in range(4):
+        r.check()
+        time.sleep(1)
+    seen = []
+    hit = card_probe.find_card_fast(dev, QQMUSIC_KEYWORDS, log=r.log,
+                                    flips=8, stop_on_repeat=False, last_texts=seen,
+                                    require_complete=before_clock_change)
+    if before_clock_change and not hit and not seen:
+        raise UiError("桌面复查未读到有效卡片内容，无法确认 QQ 音乐卡片是否存在，保留当前时间")
+    return hit
+
+
 def _watch_card(dev: Device, r: Runner, card: str, info: dict,
                 window_sec: int = CHECK_WINDOW_SEC):
     deadline = time.monotonic() + window_sec
@@ -1433,7 +1455,7 @@ def _watch_card(dev: Device, r: Runner, card: str, info: dict,
             failure = _video_renderer_failure(dev)
             if failure:
                 raise failure
-        if card in COMMUTE_CARDS:
+        if card in COMMUTE_CARDS or card == "audiobook":
             failure = _commute_renderer_failure(dev, card, info)
             if failure:
                 raise failure
@@ -1687,9 +1709,6 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             info = {**info, "rule_id": MUSIC_HEADSET_RULES[card], "trigger": "headset", "need_headset": True}
             r.log(f"检测到{'蓝牙' if kind == 2 else '有线'}耳机，使用耳机规则 {info['rule_id']}")
 
-    if card in PROD_CLOUD_CARDS:
-        prepare_prod_cloud(dev, r)
-
     result = {
         "card": card,
         "label": info["label"],
@@ -1699,6 +1718,22 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     }
     if card in RULE_CONTROLLED_CARDS:
         result["frequency"] = {"daily_limit": 2, "minimum_interval_seconds": 0 if card == "qqmusic" else 7200}
+
+    if card == "qqmusic":
+        _prepare(dev, r)
+        try:
+            r.step("先检查桌面已有的 QQ 音乐卡片")
+            hit = _card_visible(dev, card, info, r)
+            if hit:
+                r.pre_hit = hit
+                if not r.confirm():
+                    raise UiError("已有 QQ 音乐卡片未确认，保留当前时间")
+                return {**result, "ok": True, "existing_card": True,
+                        "summary": "已识别桌面 QQ 音乐卡片，未调时或重复投递"}
+        finally:
+            dev.stayon(False)
+    if card in PROD_CLOUD_CARDS:
+        prepare_prod_cloud(dev, r)
 
     if card == "audiobook":
         _prepare(dev, r)
@@ -1757,11 +1792,14 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
     found_before_rule_match = False
     try:
         # 一条规则可能有多个能力同时不过，补救完要重发事件再看。
-        # 实测最多碰到 2~3 个（22 + 26 最常见），给 4 轮足够。
-        probe = {"matched": False, "blocked": None, "usage": None,
-                 "country": None, "dispatch_ok": True, "logs": ""}
-        for rnd in range(1, 5):
-            if (card == "audiobook" or card in COMMUTE_CARDS) and rnd > 1:
+        # 满额日和听书冷却不消耗其它能力的补救次数。
+        last_interval_clock = None
+        rnd = remedies = 0
+        last_full_day = None
+        while True:
+            r.check()
+            rnd += 1
+            if (card in ("audiobook", "qqmusic") or card in COMMUTE_CARDS) and rnd > 1:
                 hit = _card_visible(dev, card, info, r)
                 if hit is not None:
                     probe["matched"] = True
@@ -1785,7 +1823,7 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                 break
 
             r.log(_brief_blocked(info, probe["blocked"], probe))
-            if card in COMMUTE_CARDS or card in MEDIA_CARDS:
+            if card in RULE_CONTROLLED_CARDS or probe["blocked"] == "22":
                 import datetime as dt
                 current = dt.datetime.strptime(fast_clock.read_clock_text(dev), "%Y-%m-%d %H:%M:%S")
                 day, hh, mm = current.date(), current.hour, current.minute
@@ -1794,25 +1832,34 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                                            day_counts=probe.get("day_counts", []))
                 # 出卡与规则日志异步：日志可能已经是下一轮的频控拒绝。
                 # 每次补救前重新看桌面，有卡立即结束，不再跳时或重发。
-                hit = _card_visible(dev, card, info, r) if card not in MEDIA_CARDS else None
+                hit = _card_visible(dev, card, info, r) if card not in MEDIA_CARDS or card == "qqmusic" else None
+                if card == "qqmusic" and not hit and probe["blocked"] in ("21", "22"):
+                    hit = _recover_qqmusic(dev, r, before_clock_change=True)
+                    # 无卡时仍须通过下方本轮计数或最小间隔校验，才允许调时。
                 if hit is not None:
                     probe["matched"] = True
                     found_before_rule_match = True
                     result["existing_card"] = True
                     break
-                if probe["blocked"] == "22" and not any(
-                        int(limit) > 0 and int(count) >= int(limit)
-                        for limit, count in probe.get("day_counts", [])):
-                    raise UiError("规则报告能力 22 拦截，但缺少本轮满额计数证据；保留时间，不盲目换日")
+            if probe["blocked"] == "22" and not any(
+                    int(limit) > 0 and int(count) >= int(limit)
+                    for limit, count in probe.get("day_counts", [])):
+                raise UiError("规则报告能力 22 拦截，但缺少本轮满额计数证据；保留时间，不盲目换日")
+            if probe["blocked"] == "22":
+                if last_full_day is not None and day <= last_full_day:
+                    raise UiError("设备日期未向前推进，停止重复投递")
+                last_full_day = day
+            elif card == "audiobook" and probe["blocked"] == "21":
+                if last_interval_clock is not None and current <= last_interval_clock:
+                    raise UiError("设备时间未向前推进，停止重复投递")
+                last_interval_clock = current
+            else:
+                if remedies >= 4:
+                    break
+                remedies += 1
             day, did = _handle_blocker(dev, r, info, probe, day, hh, mm, accum_min)
             if not did:
                 break
-        else:
-            r.step("补救后仍然没通过，重发一次做最后确认")
-            probe = _fire_probe(dev, app, info["rule_id"],
-                                trigger=info.get("trigger", "app"))
-            result["rule_matched"] = probe["matched"]
-            result["usage_ms"] = probe["usage"]
 
         # 能力 21 会把时钟拨到别的日子，hh/mm 这时已经不代表设备上的时间了。
         clock = fast_clock.read_clock_text(dev)
@@ -1834,6 +1881,8 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
                 result["time"] = fast_clock.read_clock_text(dev) or result["time"]
         else:
             hit = hit or _watch_card(dev, r, card, info, wait_sec)
+        if hit is None and card == "qqmusic":
+            hit = _recover_qqmusic(dev, r)
         if hit is None and card == "audiobook":
             raise UiError("听书规则已通过但暂未识别到卡面；保留时间、缓存和频控，不重启桌面或重复投递")
         if hit is None and card in COMMUTE_CARDS:
@@ -1856,18 +1905,6 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
             ok = r.confirm()
             dev.shell("cmd statusbar collapse")
             if not ok:
-                if card == "audiobook":
-                    tcs = dev.shell(
-                        "logcat -d -v brief | grep -E "
-                        "'AITIPS_Ximalaya_Audiobook_Widget|serviceInfo' | tail -80"
-                    )
-                    if "AITIPS_Ximalaya_Audiobook_Widget" not in tcs:
-                        raise UiError(
-                            "规则 10056 已通过，但 TCS 没有注册 "
-                            "AITIPS_Ximalaya_Audiobook_Widget，桌面没有可渲染的服务。"
-                            "这不是喜马拉雅登录态或识别关键词问题；需要在设备的 TPK/云端配置中"
-                            "恢复该服务后再运行。"
-                        )
                 raise UiError("规则已经通过，但桌面和通知栏都没确认到卡片。")
         ensure_home_before_confirm(dev, r)
 
@@ -1875,7 +1912,7 @@ def run(dev: Device | None = None, emit=None, *, card: str = "navi",
         # 先点卡会把手机带到 App 里、卡片也可能被消费掉，再截图就什么都拍不到。
         # 落点不对时照样抛错让整轮判失败，只是卡片图已经入库（卡片本身没问题，
         # 有问题的是它点开跳去的应用）。
-        if card in CLICK_TARGET_CARDS:
+        if card in CLICK_TARGET_CARDS and not (card == "qqmusic" and found_before_rule_match):
             result["click_target"] = _verify_click_target(dev, r, hit, info, card)
 
         result["ok"] = True

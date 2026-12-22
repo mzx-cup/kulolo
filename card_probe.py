@@ -530,6 +530,8 @@ def probe_lock(dev: Device, keywords, *, log=None) -> CardHit | None:
 
 def find_card_fast(dev: Device, keywords, *, log=None,
                    flips: int = FAST_FLIPS,
+                   stop_on_repeat: bool = True,
+                   require_complete: bool = False,
                    last_texts: list | None = None) -> CardHit | None:
     """最快的一条认卡路径：先看当前屏，没命中再翻 `flips` 张。
 
@@ -578,6 +580,8 @@ def find_card_fast(dev: Device, keywords, *, log=None,
     try:
         nodes = dev.dump()
     except UiError as exc:
+        if require_complete:
+            raise
         say(f"控件树读取失败，跳过本次识别：{exc}")
         return None
 
@@ -629,11 +633,15 @@ def find_card_fast(dev: Device, keywords, *, log=None,
         try:
             nodes = dev.dump()
         except UiError as exc:
+            if require_complete:
+                raise
             say(f"第 {i} 屏控件树读取失败：{exc}")
             return None
         if in_app_drawer(nodes):
             # 滑穿进了抽屉：立刻退出，回到桌面重新判一次（别把本轮判死）。
             fresh = _leave_drawer(dev, say)
+            if require_complete and (fresh is None or in_app_drawer(fresh)):
+                raise UiError("无法返回桌面复查卡片，保留当前时间")
             if fresh is None:
                 return None
             nodes = fresh
@@ -646,7 +654,10 @@ def find_card_fast(dev: Device, keywords, *, log=None,
             if before and tuple(sorted(card_area_texts(nodes, box))) == before:
                 say("小部件里只有这一张卡片，翻不动堆叠，不再滑动")
                 return None
-        box = find_widget(nodes) or box
+        current_box = find_widget(nodes)
+        if require_complete and not current_box:
+            raise UiError("桌面复查时未找到智慧建议小部件，保留当前时间")
+        box = current_box or box
         texts = card_area_texts(nodes, box)
         hit = match_any(texts, keywords)
         if hit:
@@ -673,7 +684,7 @@ def find_card_fast(dev: Device, keywords, *, log=None,
             # 只记录重复次数，翻满 flips 再收工。
             repeat += 1
             say(f"第 {i} 屏与之前某屏重复（第 {repeat} 次）")
-            if repeat >= 2:
+            if stop_on_repeat and repeat >= 2:
                 say("连续重复同一屏，轮播翻不动了，结束本次识别")
                 return None
         seen.add(fp)

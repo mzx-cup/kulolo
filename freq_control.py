@@ -195,7 +195,6 @@ def advance(dev: Device, unit: str, steps: int, log=None) -> bool:
 _ABILITY_HINTS: dict[str, tuple[str, str]] = {
     "21": ("freq_interval", "距上次出卡没满最小间隔（能力 21；音乐卡是 2 小时，\n其它规则可能是 N 天 —— 具体值看日志里的 type=HOUR/DAY）"),
     "22": ("freq_quota", "这个周期的次数已经用满（能力 22 每天有上限）"),
-    "35": ("freq_quota", "次数已用满（能力 35 是同类计数）"),
     "43": ("freq_cooldown", "还在冷却窗口里（能力 43 冷却未过）"),
     "52": ("freq_quota", "次数已用满（能力 52 是同类计数）"),
 }
@@ -222,7 +221,14 @@ def _target_label(keywords) -> str:
     return "目标卡"
 
 
-def _recent_rule_blockers(dev: Device, seconds: int = 150) -> list[str]:
+IMPORTANT_RULES = {
+    "anniversary": 10045, "anniversary_greeting": 10046,
+    "birthday": 10047, "greeting": 10048, "exam": 10049,
+    "exam_greeting": 10050, "show_day": 10051, "important_day": 10052,
+}
+
+
+def _recent_rule_blockers(dev: Device, seconds: int = 150, rule_id=None) -> list[str]:
     """最近 `seconds` 秒里，规则判定「不匹配」时卡住的能力号。
 
     只看 `TAB.RuleManager: isRuleMatch AND not match:sb=22,...` 这一种行；
@@ -230,7 +236,9 @@ def _recent_rule_blockers(dev: Device, seconds: int = 150) -> list[str]:
     锦上添花，不能因为它把整轮流程弄挂。
     """
     try:
-        out = dev.shell_timeout("logcat -d -t 600", timeout=20) or ""
+        cmd = ("logcat -d -s TAB.RuleManager:I" if rule_id in IMPORTANT_RULES.values()
+               else "logcat -d -t 600")
+        out = dev.shell_timeout(cmd, timeout=20) or ""
     except Exception:  # noqa: BLE001
         return []
     try:
@@ -239,30 +247,37 @@ def _recent_rule_blockers(dev: Device, seconds: int = 150) -> list[str]:
     except Exception:  # noqa: BLE001
         now = None
     found: list[str] = []
-    for line in (out or "").splitlines():
+    for line in reversed((out or "").splitlines()):
+        if rule_id is not None:
+            if not re.search(rf"\bruleId={re.escape(str(rule_id))}\b", line):
+                continue
+            if "sendIntent" in line:
+                break
         if "not match:sb=" not in line:
             continue
         if now is not None:
-            m = re.match(r"\d\d-(\d\d-\d\d \d\d:\d\d:\d\d)", line)
+            m = re.match(r"(?:\d{4}-)?(\d\d-\d\d \d\d:\d\d:\d\d)", line)
             if m:
                 try:
                     when = dt.datetime.strptime(m.group(1), "%m-%d %H:%M:%S")
-                    if (now - when).total_seconds() > seconds:
+                    if not 0 <= (now - when).total_seconds() <= seconds:
                         continue
                 except Exception:  # noqa: BLE001
                     pass
         m = re.search(r"not match:sb=([0-9,]+)", line)
         if not m:
             continue
-        for part in m.group(1).split(","):
-            part = part.strip()
-            if part and part not in found:
-                found.append(part)
+        # 前面的能力已通过，只有最后一项是阻塞原因。
+        part = m.group(1).rstrip(",").split(",")[-1]
+        if part and part not in found:
+            found.append(part)
+        if rule_id is not None:
+            break
     return found
 
 
 def classify_failure(dev: Device, keywords, lock_texts=None,
-                     morning_texts=None) -> tuple[str, str]:
+                     morning_texts=None, rule_id=None, blockers=None) -> tuple[str, str]:
     """判定「为什么没出卡」，返回 (代码, 人话)。
 
     判定顺序按「这个结论能不能驱动补救动作」排：
@@ -279,8 +294,15 @@ def classify_failure(dev: Device, keywords, lock_texts=None,
     # 串到了别的场景。交给调用方的 card_keywords 说话。
     label = _target_label(keywords)
 
-    blockers = _recent_rule_blockers(dev)
+    if blockers is None:
+        blockers = _recent_rule_blockers(dev, rule_id=rule_id)
+    if rule_id in IMPORTANT_RULES.values() and blockers == ["35"]:
+        return "important_mismatch", f"重要日规则 {rule_id} 未匹配（能力 35），需核对事件类型、日期及云端卡片配置"
+    if rule_id is not None and blockers == ["22"]:
+        return "daily_quota", f"规则 {rule_id} 已被当日次数上限拦截"
     for b in blockers:
+        if b == "22":
+            continue  # 未关联到目标规则，不能据此改日期
         hit = _ABILITY_HINTS.get(b)
         if hit:
             return hit

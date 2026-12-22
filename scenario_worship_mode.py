@@ -56,6 +56,7 @@ import re
 import time
 
 import card_probe
+from phone_ctl import DailyQuotaFull
 from phone_ctl import (
     KEY_BACK,
     KEY_HOME,
@@ -1405,6 +1406,8 @@ def run(dev: Device | None = None, emit=None, *,
                     "ClockDataProvider 用 MMKV worship_mode_time 去重——同一天、同一场礼拜、"
                     "同一个闹钟 _id 算出的毫秒与上次完全相同时会静默不发事件。"
                     "把前端的「第几次触发」改成下一个序号（或 0=自动）再点一键运行。")
+            if blocked == "22":
+                raise DailyQuotaFull(f"规则 {RULE_ID} 当日额度已满")
             if blocked == "15":
                 raise UiError(
                     f"{hh:02d}:{mm:02d} 没等到「启用礼拜模式」卡片——规则 {RULE_ID} "

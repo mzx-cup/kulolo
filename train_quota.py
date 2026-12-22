@@ -10,7 +10,7 @@ from pathlib import Path
 
 import fast_clock
 import train_routes
-from phone_ctl import UiError
+from phone_ctl import DailyQuotaFull, UiError
 from runtime_paths import find_adb
 from scenario_birthday import Runner, device_date, set_system_datetime
 from scenario_train_gate_api import (
@@ -153,6 +153,13 @@ def prepare_run(dev, scenario_id, params, log, control):
             raise UiError("手机上的火车提醒额度日期异常。") from exc
     used = count if count_day == today else 0
     slots = needed_slots(scenario_id)
+    if scenario_id == "train_first_show":
+        # 有些 ROM 正常下发多次后仍无计数行，不能把空表解释成已用 0/2。
+        if not row:
+            log(f"{today} 未查到火车提醒日限记录，按手机实际下发结果判断")
+            return {}
+        if used >= DAILY_LIMIT:
+            raise DailyQuotaFull(f"{today} 火车提醒共享额度已用 {used}/{DAILY_LIMIT}")
     log(f"{today} 火车提醒共享额度已用 {used}/{DAILY_LIMIT}，本次需要 {slots} 次")
     if used + slots <= DAILY_LIMIT:
         return {}

@@ -112,6 +112,7 @@ const ART: Record<string, CardArt> = {
      「我喜欢」→「喜欢」（不是 UI 稿上的「已播歌曲」，那个标题由云端 TCS
      下发，本地改不了）。机型分辨率变成 1208x2644 之后卡片位置也变了，
      这张图是按新分辨率重新采的。 */
+  transsion_work: { src: "./cards/transsion_work_zh.png", alt: "传神工作卡片（未登录）：登录以查看更多" },
   navi_amap_widget: { src: "./cards/one_tap_navigation_zh.png", alt: "导航卡片：高德地图「查路线 / 回家 / 去公司」" },
   /* 腾讯 / 百度通勤卡：同一条地图通勤规则族（10062 / 10059），只是把
      宿主 App 从高德换成腾讯地图、百度地图。两张素材都是真机跑对应场景

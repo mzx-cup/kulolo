@@ -18,6 +18,7 @@ import card_inject
 import card_probe
 import fast_clock
 import locale_switch
+from phone_ctl import DailyQuotaFull
 from phone_ctl import KEY_HOME, Device, UiError
 from scenario_app_suggest import dispatch_app_suggest, ensure_rule_switch
 from scenario_birthday import Runner, _prepare
@@ -29,7 +30,7 @@ MUSIC_PROVIDER = "content://com.transsion.magicshow.smartcard"
 CARD_KEYWORDS = ("音乐与视频", "尽享精彩时刻")
 
 
-class VishaQuotaError(UiError):
+class VishaQuotaError(DailyQuotaFull):
     """本轮 Visha 规则明确达到日上限；供入口决定是否顺延。"""
 
 

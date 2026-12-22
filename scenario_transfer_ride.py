@@ -130,6 +130,27 @@ def _manual(*, from_city: str, from_code: str, from_terminal: str, to_city: str,
                 checkin_table=checkin_table)
 
 
+def _find_arrival_card(dev, r, number, deadline):
+    """同航班转盘可证明抵达流程已执行，继续翻找接驳卡以便优先入库。"""
+    keywords = (*PROBE_KEYWORDS, number)
+    while time.monotonic() < deadline:
+        r.check()
+        hit = card_probe.find_card_fast(dev, keywords, log=r.log)
+        if hit:
+            if card_probe.match_any(hit.texts, PROBE_KEYWORDS):
+                return hit, None
+            # 航班号也会出现在其他出行卡上，且子串可能命中更长的航班号。
+            if (number in [t.strip().upper() for t in hit.texts]
+                    and card_probe.match_any(hit.texts, ("行李转盘", "Baggage", "الأمتعة"))):
+                r.log(f"已识别 {number} 行李转盘，继续查找接驳卡")
+                r.check()
+                transfer = card_probe.find_card_fast(dev, PROBE_KEYWORDS, log=r.log)
+                return transfer, hit
+            keywords = PROBE_KEYWORDS
+        time.sleep(1)
+    return None, None
+
+
 def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: str,
               flight_source: str, manual: dict, sms_writer: str,
               dep_city: str = "", arr_city: str = "") -> dict:
@@ -196,25 +217,25 @@ def _run_real(dev: Device, r: Runner, *, page: str, wait_sec: int, flight_no: st
         ensure_home_before_confirm(dev, r)
         r.step("等待原生抵达规则生成接驳建议卡")
         deadline = time.monotonic() + max(60, int(wait_sec))
-        while time.monotonic() < deadline:
-            r.check()
-            hit = card_probe.find_card_fast(dev, PROBE_KEYWORDS, log=r.log)
-            if hit:
-                break
-            time.sleep(1)
-        if hit is None:
+        hit, baggage = _find_arrival_card(dev, r, number, deadline)
+        if hit is None and baggage is None:
             logs = dev.shell("logcat -d | grep -E 'TAB.Flight|AITIPS_Transfer|TransferRide|filter by'"
                              " | grep -v adbd | tail -40")
             raise UiError("未识别本航班的抵达接驳卡，保留频控，不回退直投。\n" + logs[-3000:])
-        r.pre_hit = hit
-        r.shot(CARD_TITLE)
-        if not r.confirm():
-            raise UiError("接驳建议卡入库确认失败")
+        if hit:
+            r.pre_hit = hit
+            r.shot(CARD_TITLE)
+            if not r.confirm():
+                raise UiError("接驳建议卡入库确认失败")
+            summary = f"{number} 抵达后由原生规则发出接驳建议卡；保留设备频控"
+        else:
+            summary = f"{number} 抵达流程已完成，已看到行李转盘，未识别到接驳卡"
+            r.ok(summary)
     return dict(ok=True, mode="real", path="sms", page_used=page, flight_no=number,
                 flight_source=flight_source, depart_at=depart.strftime("%Y-%m-%d %H:%M"),
                 arrive_at=arrive.strftime("%Y-%m-%d %H:%M"), business_simulation=plan["business_simulation"],
-                server_restored=plan["server_restored"], card_text=" / ".join(hit.texts),
-                summary=f"{number} 抵达后由原生规则发出接驳建议卡；保留设备频控")
+                server_restored=plan["server_restored"], card_text=" / ".join((hit or baggage).texts),
+                detected_card="transfer_ride" if hit else "baggage_carousel", summary=summary)
 
 
 def run(dev: Device | None = None, emit=None, *, wait_sec: int = common.MOCK_WATCH_SEC,

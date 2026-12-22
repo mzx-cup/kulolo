@@ -1,14 +1,16 @@
 """火车：SmsMock 写入、感知器入库、调时出卡；改签保留两趟行程。"""
 import datetime as dt
+import re
 import time
 
+import card_inject
 import card_probe
 import train_routes
 import transfer_apps
-from phone_ctl import Device, KEY_HOME, UiError
+from phone_ctl import DailyQuotaFull, Device, KEY_HOME, UiError
 from scenario_birthday import Runner, _prepare, set_system_datetime, device_date
 from scenario_train_gate_api import (
-    CloudTrainUnavailable, post, select_train, dispatch, pause, trip_delay, published_gate,
+    TRAIN_INTENT_ID, CloudTrainUnavailable, post, select_train, dispatch, pause, trip_delay, published_gate,
 )
 from sms_mock import insert_sms, require_root
 from trip_environment import ensure_fans_pipeline, is_fans_rom, uses_test_cloud
@@ -189,16 +191,42 @@ def write_and_parse(dev, r, number, station, depart):
         "adb shell logcat -d | grep 'checkTrain: TRAIN_SET size=' 看残留条数。")
 
 
-def watch(dev, r, number, wait_sec, transfer=False):
+def _check_dispatch(dev, r, number, depart):
+    """只认本轮短信写入后，目标火车提醒的 TACS 日限或前序车次占位。"""
+    rejection = card_inject._daily_rejection(dev, TRAIN_INTENT_ID)
+    if rejection and rejection != r.train_limit_baseline:
+        raise DailyQuotaFull("手机已拦截火车提醒：达到当日下发上限")
+    if not depart:
+        return False
+    # 前一趟车还没发车时，感知器只处理最早的行程。保留已写入的短信，
+    # 在当前车次发车前最后一分钟再派发一次，不计作跨日重试。
+    logs = dev.shell_timeout("logcat -d -s TAB.TrainChinaUtils:I | tail -100", timeout=5) or ""
+    suffix = r" trainNo=" + re.escape(number) + r"\b"
+    if (re.search("checkTrain:skip later fans trip" + suffix, logs)
+            and not re.search("checkTrain:replayMain sent" + suffix, logs)):
+        target = depart - dt.timedelta(minutes=1)
+        r.log(f"前一趟车仍在展示，切到 {target:%H:%M} 再检查 {number}")
+        set_clock(dev, r, target)
+        dispatch(dev, r, "TIME_TICK")
+        return True
+    return False
+
+
+def watch(dev, r, number, wait_sec, transfer=False, *, depart=None):
     keywords = ("火车将发车", "The train will depart", "سيغادر القطار") if transfer else (number,)
     dev.key(KEY_HOME)
     end = time.monotonic() + max(60, int(wait_sec))
+    retry_at = depart
     while time.monotonic() < end:
         r.check()
+        if depart and _check_dispatch(dev, r, number, retry_at):
+            retry_at = None
         hit = card_probe.find_card_fast(dev, keywords, log=r.log)
         if hit:
             return hit
         time.sleep(1)
+    if depart:
+        _check_dispatch(dev, r, number, None)
     raise UiError(f"短信已写入并调时，未在智慧建议中识别到 {number} {'接驳' if transfer else '出行'}卡")
 
 
@@ -301,6 +329,8 @@ def run(dev=None, emit=None, *, kind="first", train_no="", changed_train_no="",
     r.log("保留展示记录和频控；同车次的陈旧行程会在写短信前自愈清理")
     set_clock(dev, r, depart - dt.timedelta(minutes=WRITE_LEAD_MINUTES))
     dev.shell("logcat -c")
+    if kind == "first":
+        r.train_limit_baseline = card_inject._daily_rejection(dev, TRAIN_INTENT_ID)
     r.step(f"使用 SmsMock 方法写入 {number} 购票短信")
     write_and_parse(dev, r, number, train_station, depart)
     set_clock(dev, r, depart - dt.timedelta(minutes=180))
@@ -312,7 +342,7 @@ def run(dev=None, emit=None, *, kind="first", train_no="", changed_train_no="",
         hit = watch(dev, r, number, wait_sec, transfer=True)
     else:
         r.step(f"确认第一趟 {number} 出行卡")
-        hit = watch(dev, r, number, wait_sec)
+        hit = watch(dev, r, number, wait_sec, depart=depart if kind == "first" else None)
     if kind == "change":
         r.step(f"保留第一趟，使用 SmsMock 方法写入 {other} 改签短信")
         insert_sms(dev, r, sender=_sender(dev), body=booking_body(other, train_station, new_depart, True))

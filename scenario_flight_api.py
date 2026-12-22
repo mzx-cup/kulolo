@@ -335,6 +335,11 @@ def prepare(day, number, source, lead_hours, manual, window_day=None, phase="che
     candidates = (iter([(number, "", "")]) if source == "manual"
                   else _candidate_flights(number, dep_key, arr_key, phase, lead_hours, runner,
                                           delay_day=day if phase == "delay" else None))
+    if production and phase == "transfer" and not number:
+        # 手机已采纳过实际抵达时间的行程即使尚未关闭，也可能不再发布 ARRIVED。
+        used = closed_trips | {t.get("id") for t in (records or ())
+                               if (t.get("facts") or {}).get("actArr")}
+        candidates = (item for item in candidates if f"{item[0]}_{day.isoformat()}" not in used)
     if production and phase == "checkin" and not (number or dep_key or arr_key):
         candidates = _with_public_schedules(candidates, runner)
     details = (_query_details(candidates, day, runner, production=production, phase=phase) if source == "query"

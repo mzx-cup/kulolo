@@ -143,12 +143,6 @@ internal sealed class PreviewWindow : Window
                     MessageBox.Show(this, "正在准备更新，请稍候。", Title);
                     return;
                 }
-                if (backend is not null && !backend.HasExited && backendUrl is not null &&
-                    await HasRunningScenarios(backendUrl))
-                {
-                    MessageBox.Show(this, "请先结束正在运行的手机场景，再关闭窗口。", Title);
-                    return;
-                }
                 readyToClose = true;
                 Close();
             }
@@ -828,20 +822,6 @@ internal sealed class PreviewWindow : Window
             await Task.Delay(250, lifetime.Token);
         }
         throw new TimeoutException($"等待 {page} 启动超时。");
-    }
-
-    private static async Task<bool> HasRunningScenarios(Uri url)
-    {
-        try
-        {
-            using var reply = await Http.GetAsync(new Uri(url, "/api/health"));
-            using var data = JsonDocument.Parse(await reply.Content.ReadAsStringAsync());
-            return data.RootElement.TryGetProperty("running", out var running) && running.GetArrayLength() > 0;
-        }
-        catch (Exception error) when (error is HttpRequestException or JsonException or TaskCanceledException)
-        {
-            return false;
-        }
     }
 
     private async Task<string?> UpdateStateAsync()

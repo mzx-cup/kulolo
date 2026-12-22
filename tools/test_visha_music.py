@@ -447,7 +447,7 @@ class OneClickQuotaTests(unittest.TestCase):
         session.dev = dev
         quota_error = "未识别到 Visha 音乐卡：本轮规则 10104 的 DayCountAbility 已达当日上限"
 
-        failures = iter([quota_error, quota_error])
+        failures = iter([quota_error] * 6)
 
         def scenario_run(*args, **kwargs):
             error = next(failures, None)
@@ -473,12 +473,12 @@ class OneClickQuotaTests(unittest.TestCase):
             main._run_scenario("unit-visha", sid, {})
 
         self.assertIsNone(session.run["error"])
-        self.assertEqual(run.call_count, 3)
-        self.assertEqual([call.args[1:] for call in advance.call_args_list], [("day", 1)] * 2)
+        self.assertEqual(run.call_count, 7)
+        self.assertEqual([call.args[1:] for call in advance.call_args_list], [("day", 1)] * 6)
         self.assertTrue(all(call.args[1] == "none" for call in clear.call_args_list))
         restore.assert_not_called()
         self.assertTrue(session.run["result"]["confirmed_ok"])
-        self.assertEqual(session.run["result"]["shifted"], 2)
+        self.assertEqual(session.run["result"]["shifted"], 6)
 
 
 if __name__ == "__main__":

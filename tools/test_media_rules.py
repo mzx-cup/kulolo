@@ -13,6 +13,49 @@ import scenario_life_card as life
 
 
 class MediaRuleTests(unittest.TestCase):
+    def test_qqmusic_existing_card_skips_dispatch_and_clock(self):
+        dev = Mock()
+        hit = Mock()
+        with patch.object(life, "_prepare"), patch.object(life, "_card_visible", return_value=hit), \
+                patch.object(life, "_fire_probe") as fire, patch.object(life, "set_system_datetime") as clock:
+            result = life.run(dev, card="qqmusic", confirm_fn=lambda r: r.pre_hit is hit)
+        self.assertTrue(result["existing_card"])
+        fire.assert_not_called()
+        clock.assert_not_called()
+
+    def test_qqmusic_requires_missing_card_and_full_count(self):
+        from contextlib import ExitStack
+        for hit, count, jump in ((Mock(), 2, False), (None, 1, False), (None, 2, True)):
+            with self.subTest(count=count, jump=jump), ExitStack() as stack:
+                def stub(name, **kw):
+                    return stack.enter_context(patch.object(life, name, **kw))
+                for name in ("_prepare", "prepare_prod_cloud"):
+                    stub(name)
+                stack.enter_context(patch.object(life.time, "sleep"))
+                stack.enter_context(patch.object(life.fast_clock, "read_clock_text",
+                                                 return_value="2026-12-22 14:26:00"))
+                stub("_ensure_installed", return_value="com.tencent.qqmusic")
+                stub("_card_visible", return_value=None)
+                probe = dict(country="CN", usage=1801000, matched=False, blocked="22",
+                             day_counts=[("2", str(count))])
+                stub("_fire_probe", return_value=probe)
+                check = stub("_recover_qqmusic", return_value=hit)
+                setter = stub("set_system_datetime", side_effect=life.UiError("test jump"))
+                if hit:
+                    dev = Mock()
+                    dev.screenshot_png.return_value = b"png"
+                    self.assertTrue(life.run(dev, card="qqmusic")["existing_card"])
+                else:
+                    with self.assertRaisesRegex(life.UiError, "test jump" if jump else "满额计数"):
+                        life.run(Mock(), card="qqmusic")
+                check.assert_called_once()
+                self.assertEqual(setter.called, jump)
+
+    def test_empty_carousel_does_not_authorize_clock_change(self):
+        with patch.object(life.time, "sleep"), patch.object(life.card_probe, "find_card_fast", return_value=None):
+            with self.assertRaisesRegex(life.UiError, "保留当前时间"):
+                life._recover_qqmusic(Mock(), Mock(), before_clock_change=True)
+
     def test_video_template_failure_clears_both_services_once_and_retries(self):
         dev, runner, hit = Mock(), Mock(), object()
         info = {**life.CARDS["video"], "app": "com.ss.android.ugc.aweme"}

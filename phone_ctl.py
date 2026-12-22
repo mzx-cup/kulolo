@@ -19,6 +19,7 @@ import re
 import stat
 import tempfile
 import threading
+import sys
 import time
 from dataclasses import dataclass
 
@@ -163,8 +164,16 @@ def parse_wheel_value(rid: str, desc: str) -> int:
     raise UiError(f"滚轮 {rid} 的 content-desc 无数字：{desc!r}")
 
 
+class ScenarioStopped(BaseException):
+    """场景取消必须穿过设备重试和识别流程里的 except Exception。"""
+
+
 class UiError(RuntimeError):
     pass
+
+
+class DailyQuotaFull(UiError):
+    """目标卡片本轮已被设备的自然日限额拦截。"""
 
 
 @dataclass
@@ -280,6 +289,14 @@ class Device:
         self._call(lambda: self.d.shell("echo ok"))
 
     # ---------- 基础 ----------
+    def _scenario_control(self):
+        ctl = self.control
+        # 状态探测共享 Device，不参与场景的暂停和取消。允许 finally 恢复设备。
+        if (not ctl or ctl.get("owner", threading.get_ident()) != threading.get_ident()
+                or isinstance(sys.exception(), ScenarioStopped)):
+            return None
+        return ctl
+
     def _ctl_gate(self) -> float:
         """场景级「暂停 / 结束」的落地点：等待循环每轮、每个动作前都过一次。
 
@@ -287,21 +304,23 @@ class Device:
         探测和场景共用同一个 Device 句柄，在 _call 拦会把状态轮询一起堵死。
         等待循环和动作（tap/key/swipe）只有场景流程会走，拦在这里刚刚好。
 
-        stop  → 抛 UiError("用户结束场景")，和 Runner.check() 同一条退出路径；
+        stop  → 抛 ScenarioStopped("用户结束场景")，和 Runner.check() 同一条退出路径；
         paused → 在这里堵住（0.3s 一查），恢复后返回这次堵住的秒数，调用方
         加回自己的 deadline —— 否则暂停一分钟，等待窗口就白白超时了。
         """
-        ctl = self.control
+        ctl = self._scenario_control()
         if not ctl:
             return 0.0
         if ctl.get("stop"):
-            raise UiError("用户结束场景")
+            raise ScenarioStopped("用户结束场景")
         paused = 0.0
         while ctl.get("paused"):
             if ctl.get("stop"):
-                raise UiError("用户结束场景")
+                raise ScenarioStopped("用户结束场景")
             time.sleep(0.3)
             paused += 0.3
+        if ctl.get("stop"):
+            raise ScenarioStopped("用户结束场景")
         return paused
 
     def _ctl_sleep(self, sec: float) -> float:
@@ -363,7 +382,13 @@ class Device:
         raise UiError(f"adb 与设备 {self.serial} 通信失败（重试 3 次）：{last}")
 
     def shell(self, cmd: str) -> str:
-        return self._call(lambda: self.d.shell(cmd))
+        # adbutils 默认会无限等待设备端退出。每次重试前检查本轮取消。
+        def execute():
+            ctl = self._scenario_control()
+            if ctl and ctl.get("stop"):
+                raise ScenarioStopped("用户结束场景")
+            return self.d.shell(cmd, timeout=15.0) if ctl else self.d.shell(cmd)
+        return self._call(execute)
 
     def _call_bounded(self, fn, timeout: float, what: str):
         """在守护线程里跑一次 adb 操作，最多等 timeout 秒。

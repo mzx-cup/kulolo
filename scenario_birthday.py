@@ -26,6 +26,7 @@ import fast_clock
 import fixtures
 import locale_kit as lk
 from phone_ctl import (
+    ScenarioStopped,
     KEY_BACK,
     KEY_ESC,
     KEY_HOME,
@@ -355,6 +356,49 @@ def restart_brain(dev: Device, r: Runner | None = None, *, step_title=None) -> N
 ELLA_PACKAGE = "com.transsion.aivoiceassistant"
 
 
+def refresh_important_config(dev: Device, r, timeout=420):
+    """能力 35 未匹配后，在真实时间等待新进程加载重要日卡表，保留已有数据。"""
+    r.step("恢复网络校时并等待重要日卡片配置")
+    dev.shell("settings put global auto_time 1")
+    for _ in range(15):
+        r.check()
+        stamp = dev.shell("date +%s").strip()
+        if stamp.isdigit() and abs(int(stamp) - time.time()) < 120:
+            break
+        time.sleep(1)
+    else:
+        raise UiError("设备未恢复真实时间，请检查网络和自动校时")
+
+    package = "com.transsion.atomicbrain"
+    old_pid = dev.shell(f"pidof {package}").strip()
+    dev.shell(f"am force-stop {package}")
+    deadline = time.monotonic() + timeout
+    next_report = 0
+    while time.monotonic() < deadline:
+        r.check()
+        pid = dev.shell(f"pidof {package}").strip()
+        if pid.isdigit() and pid != old_pid:
+            logs = dev.shell_timeout(
+                f"logcat -d --pid={pid} -s TAB.CardDataManager:I", timeout=5) or ""
+            for line in reversed(logs.splitlines()):
+                if "getImportantCardConfig" not in line:
+                    continue
+                count = re.search(r"onSuccess .*cardsCount=(\d+)", line)
+                if count and int(count[1]):
+                    r.ok(f"重要日配置已加载，共 {count[1]} 条")
+                    return
+                if "next request time=" in line:
+                    r.ok("尚未到云端刷新时间，使用已有配置重试")
+                    return
+                if count or "onError" in line or "onFailure" in line:
+                    raise UiError("重要日配置为空或下载失败，请检查网络和正式环境配置")
+        if time.monotonic() >= next_report:
+            r.log("等待 AtomicBrain 延迟请求重要日配置，保留已有卡片数据")
+            next_report = time.monotonic() + 30
+        time.sleep(2)
+    raise UiError("未收到重要日云端配置，已停止跨月重试，请检查网络和 AtomicBrain 状态")
+
+
 def ensure_ella_enabled(dev: Device, r: Runner | None = None) -> bool:
     """确保 Ella（com.transsion.aivoiceassistant）处于启用状态。
 
@@ -457,13 +501,15 @@ class Runner:
     def check(self) -> None:
         """步骤间/等待循环里检查暂停与结束。暂停则发事件挂起直到继续；结束则抛错终止。"""
         if self.control.get("stop"):
-            raise UiError("用户结束场景")
+            raise ScenarioStopped("用户结束场景")
         if self.control.get("paused"):
             self.emit({"t": "pause", "no": self._no})
             while self.control.get("paused"):
                 if self.control.get("stop"):
-                    raise UiError("用户结束场景")
+                    raise ScenarioStopped("用户结束场景")
                 time.sleep(0.3)
+            if self.control.get("stop"):
+                raise ScenarioStopped("用户结束场景")
             self.emit({"t": "resume", "no": self._no})
 
     def confirm(self) -> bool:
@@ -1780,7 +1826,7 @@ def screen_off_wait_unlock(dev: Device, r: Runner, wait_sec: int,
     dev.stayon(True)
     # 亮屏后要等够 LOCK_RENDER_SEC 秒让锁屏卡片渲染完（AOD→锁屏动画慢），
     # 早截一秒就会拍到还没出卡的空锁屏
-    time.sleep(LOCK_RENDER_SEC)
+    dev._ctl_sleep(LOCK_RENDER_SEC)
     now_hms = dev.shell("date '+%H:%M:%S'").strip()
     # 同样：先拍锁屏，再自动解锁到桌面，最后确认
     r.shot("锁屏卡片")

@@ -51,6 +51,7 @@ from datetime import timedelta
 import card_inject
 import fast_clock
 import runtime_paths
+from phone_ctl import DailyQuotaFull
 from phone_ctl import KEY_HOME, Device, UiError
 
 from scenario_birthday import (
@@ -218,8 +219,7 @@ def _device_epoch(dev: Device) -> int:
 def _freq_guard(dev: Device, r: Runner, gap: str) -> dict:
     """按频率控制校验一次触发是否允许。
 
-    只有「不改时间」这一档才可能被拦：其它两档会把系统时间往前拨，
-    冷却和每日额度都被时间跳跃满足了，这正是它们存在的意义。
+    满额时由调度器切至次日，已选择隔天的场景自行调时。
     """
     st = _freq_load(dev)
     today = device_date(dev).isoformat()
@@ -234,11 +234,9 @@ def _freq_guard(dev: Device, r: Runner, gap: str) -> dict:
     r.log(f"频率控制：今天已触发 {count}/{DAILY_LIMIT} 次，"
           f"距上次 {elapsed // 60} 分钟（冷却 {COOLDOWN_SEC // 60} 分钟）")
 
+    if count >= DAILY_LIMIT and gap != "next_day":
+        raise DailyQuotaFull(f"Boomplay 当天已触发 {count}/{DAILY_LIMIT} 次")
     if gap == "skip":
-        if count >= DAILY_LIMIT:
-            raise UiError(
-                f"今天已经触发 {count} 次，达到「每天最多 {DAILY_LIMIT} 次」的"
-                f"频率控制上限。把间隔改成「两小时后」或「隔天」就能继续。")
         if elapsed < COOLDOWN_SEC:
             raise UiError(
                 f"距上次触发才 {elapsed // 60} 分钟，不到 "
@@ -542,6 +540,7 @@ def run(dev: Device | None = None, emit=None, *, gap: str = "2h",
     dev.stayon(True)
 
     r.step("mock 触发最近播放音乐卡片（AppSuggestEvent）")
+    since = dev.shell("date '+%m-%d %H:%M:%S.%3N'").strip()
     out = dispatch_boomplay(dev, app_package)
     if _dispatch_ok(out):
         r.ok(out.strip()[:200])
@@ -583,6 +582,10 @@ def run(dev: Device | None = None, emit=None, *, gap: str = "2h",
         dev.shell("cmd statusbar collapse")
         time.sleep(0.4)
         if not ok:
+            logs = dev.shell(f"logcat -d -T '{since}' -v brief -s TAB.RuleManager:I | grep 'ruleId=10022' | tail -30")
+            decisions = [line for line in logs.splitlines() if "isRuleMatch" in line or "sendIntent" in line]
+            if decisions and re.search(r"not match:sb=(?:[0-9]+,)*22,? +ruleId=10022\b", decisions[-1]):
+                raise DailyQuotaFull("Boomplay 规则 10022 当日额度已满")
             raise UiError("桌面和通知栏都没有确认到最近音乐卡片")
     ensure_home_before_confirm(dev, r)
     r.ok("已确认最近音乐卡片")

@@ -383,6 +383,45 @@ class FlightApiTest(unittest.TestCase):
         post.assert_not_called()
         self.assertTrue(result["ok"])
 
+    def test_transfer_auto_skips_arrived_and_closed_before_query(self):
+        records = [{"id": "MU136_2026-11-26", "facts": {"actArr": 123}},
+                   {"id": "MU168_2026-11-26", "closed": True}]
+        flights = [(no, "", "") for no in ("MU136", "MU168", "FM9101")]
+        data = original()
+        data["data"]["flights"][0].update(FlightState="到达", FlightArrtimeDate="2026-11-26 20:29:00")
+        with patch.object(api, "_candidate_flights", return_value=iter(flights)), \
+             patch.object(api, "post", return_value=data) as post:
+            plan = api.prepare(**dict(self.args(), number=""), production=True,
+                               phase="transfer", records=records)
+        self.assertEqual(plan["query"]["flightNo"], "FM9101")
+        post.assert_called_once()
+
+    def test_transfer_baggage_only_finishes_without_recording_transfer(self):
+        day = dt.date(2026, 11, 26)
+        plan = dict(query={"flightNo": "FM9101"}, depart=dt.datetime(2026, 11, 26, 6),
+                    arrive=dt.datetime(2026, 11, 26, 8, 20), row={},
+                    business_simulation=False, server_restored=False)
+        runner = Mock()
+        baggage = Mock(texts=["FM9101", "8", "Baggage carousel"])
+        with patch.object(transfer, "device_date", return_value=day), \
+             patch.object(api, "prepared_data", return_value=nullcontext(plan)), \
+             patch.object(transfer, "set_system_datetime"), patch.object(transfer, "insert_sms"), \
+             patch.object(transfer, "ensure_home_before_confirm"), \
+             patch.object(transfer.card_probe, "find_card_fast", side_effect=[baggage, None]):
+            result = transfer._run_real(Mock(), runner, page="index.json", wait_sec=60,
+                                        flight_no="", flight_source="query", manual={}, sms_writer="auto")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["detected_card"], "baggage_carousel")
+        runner.confirm.assert_not_called()
+        runner.shot.assert_not_called()
+
+    def test_transfer_prefers_transfer_after_baggage(self):
+        baggage = Mock(texts=["FM9101", "8", "行李转盘"])
+        target = Mock(texts=["航班已抵达"])
+        with patch.object(transfer.card_probe, "find_card_fast", side_effect=[baggage, target]):
+            hit, _ = transfer._find_arrival_card(Mock(), Mock(), "FM9101", float("inf"))
+        self.assertIs(hit, target)
+
     def test_production_transfer_rejects_explicit_closed_trip_before_query(self):
         records = [{"id": "FM9101_2026-11-26", "closed": True}]
         with patch.object(api, "post") as post:

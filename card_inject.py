@@ -55,6 +55,7 @@ import tempfile
 import time
 
 from card_probe import card_box, find_widget, match_any
+from phone_ctl import DailyQuotaFull
 from phone_ctl import KEY_HOME, Device, UiError, is_transport_down
 from scenario_birthday import Runner
 
@@ -310,6 +311,20 @@ def build_payload(intent_id: str, data: dict, ts: int | None = None,
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+def _daily_rejection(dev, intent_id):
+    """只匹配目标意图明确的按日限额，忽略过期和配置过滤。"""
+    try:
+        lines = dev.shell_timeout(
+            "logcat -d -v time -s TACS-ServiceDispatchManager:I | grep 'filter by limit' | tail -30",
+            timeout=5)
+    except Exception:
+        return None
+    if not isinstance(lines, str):
+        return None
+    pattern = rf"filter by limit, intentId={re.escape(intent_id)}(?=[, ]).*\bin day\b"
+    return next((line for line in reversed(lines.splitlines()) if re.search(pattern, line)), "")
+
+
 def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
            tag: str = "card", ts: int | None = None,
            page_id: str | None = None,
@@ -351,6 +366,7 @@ def inject(dev: Device, r: Runner, intent_id: str, data: dict, *,
     if ts is None:
         ts = device_epoch_ms(dev)
     component, action = resolve_channel(dev, r)
+    r.quota_baseline = (intent_id, _daily_rejection(dev, intent_id))
     raw = build_payload(intent_id, data, ts, page_id, actions).encode("utf-8")
     b64 = base64.b64encode(raw).decode("ascii")
     rid = f"{tag}{int(time.time() * 1000) % 10 ** 7}"
@@ -841,6 +857,11 @@ def wait_card(dev: Device, r: Runner, intent_id: str, keywords, *,
         if not _is_launcher(dev):
             r.log("读卡过程中焦点跑掉了，拉回桌面再看")
             _pull_to_launcher(dev)
+    baseline = getattr(r, "quota_baseline", None)
+    if baseline and baseline[0] == intent_id and baseline[1] is not None:
+        rejection = _daily_rejection(dev, intent_id)
+        if rejection and rejection != baseline[1]:
+            raise DailyQuotaFull(f"{intent_id} 已达当日上限")
     # 兜底：桌面没看到就用日志证明卡确实下发了
     tail = tacs_tail(dev, intent_id)
     if tail:

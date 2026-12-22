@@ -28,6 +28,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import card_art_worker
+
+# 打包后用同一个 exe 启动裁切进程，避免初始化服务、设备和更新逻辑。
+if __name__ == "__main__" and sys.argv[1:2] == ["--card-art-worker"]:
+    card_art_worker.run()
+    raise SystemExit(0)
+
 import adbutils
 import app_version
 _START_VERSION = app_version.VERSION
@@ -48,6 +55,7 @@ import scenario_airport_security
 import scenario_alarm_close
 import scenario_alarm_prompt
 import scenario_app_suggest
+import scenario_transsion_work
 import scenario_baggage_carousel
 import scenario_birthday
 import scenario_boomplay_music
@@ -84,7 +92,8 @@ import scenario_battery
 import scenario_transfer_ride
 import scenario_train_transfer
 import scenario_train_gate
-from phone_ctl import Device, UiError
+from phone_ctl import DailyQuotaFull
+from phone_ctl import Device, UiError, ScenarioStopped
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -737,6 +746,30 @@ SCENARIOS = [
         ],
     },
     {
+        "id": "transsion_work",
+        "title": "传神工作卡片",
+        "tag": "life · Transsioner · work",
+        "group": "生活服务卡片",
+        "icon": "briefcase",
+        "module": scenario_transsion_work,
+        "retryable": False,
+        "no_cache_clear": True,
+        "card_keywords": scenario_transsion_work.KEYWORDS,
+        "desc": "缺少传神时从共享盘安装。切换正式环境和中国地区，检查传神前台使用时长，满 5 分钟跳过挂机，不足只补差额，"
+                "再将手机调至下一个选定的周一至周五时点，发送 AppSuggestEvent 并识别桌面工作卡。"
+                "已下发但没找到卡时，先刷新桌面复查。仍未显示、额度已满或遇到节假日时，自动顺延到下一个工作日的同一时段，跳过周末，重试次数不限。可随时结束。",
+        "params": [
+            {"key": "slot", "type": "select", "label": "工作时段", "value": "09:50",
+             "options": [{"v": "09:50", "t": "上午 09:50"}, {"v": "13:30", "t": "下午 13:30"}]},
+            {**LOCALE_PARAM, "value": "zh-Hans-CN", "options": [{"v": "zh-Hans-CN", "t": "简体中文"}]},
+        ],
+        "specs": [
+            {"k": "应用", "v": "传神 Transsioner"},
+            {"k": "前台时长", "v": "近 7 天满 5 分钟即跳过挂机"},
+            {"k": "工作日", "v": "周一至周五，每天最多 2 张"},
+        ],
+    },
+    {
         "id": "courier_parcel",
         "title": "快递服务卡片",
         "tag": "courier · parcel · sms",
@@ -1129,7 +1162,7 @@ SCENARIOS = [
         desc="桌面智慧建议里的喜马拉雅听书卡：展示最近订阅的听书内容，"
                 "没有订阅时兜底显示「暂无已订阅的专辑 / 发现专辑」。"
                 "触发条件：喜马拉雅已装 + 前台累计满 30 分钟（最近 7 天）+ "
-                "country=CN + 中文。会自动从网络共享路径装包，发 "
+                "country=CN + 中文。两次间隔至少 2 小时，每天最多 2 次，需 TCS 放行听书意图。会自动从网络共享路径装包，发 "
                 "AppSuggestEvent（app_list=com.ximalaya.ting.android）；"
                 "时长不够时保持前台攒够（结尾按 HOME 让 brain 结算会话）。",
         icon="headphones",
@@ -2073,7 +2106,7 @@ SCENARIOS = [
         "tag": "privacy · app lock · 应用锁",
         "desc": "手机联网后启动白名单银行应用 com.wave.personal，验证未开启应用锁时的提醒。"
                 "第 1 次在基准日期后 3 天、第 2/3 次分别在上一次提醒后 7/30 天触发。默认走真实规则链路，"
-                "不回退、不兜底：当日没放行就自动把时间挪到下一天再试（最多连续 3 天），"
+                "不回退、不兜底：当日满额逐日顺延，其它未放行最多试 3 天，"
                 "仍不出卡就报错并说明卡在哪；设备端三次提醒额度用完后直接提示重置手机。"
                 "只想把卡片渲染出来看效果，可把「触发方式」切到「直投渲染」。"
                 "场景只启动应用，不会输入账户信息；每次运行后恢复自动校时。",
@@ -2098,7 +2131,7 @@ SCENARIOS = [
             {"k": "触发", "v": "联网后启动白名单应用 com.wave.personal"},
             {"k": "节点", "v": "第 1 次 基准日后 3 天；第 2·3 次 上次提醒后 7·30 天"},
             {"k": "额度", "v": "总共 3 次 · 用完提示重置手机"},
-            {"k": "重试", "v": "当日未放行自动换下一天，最多连续 3 天"},
+            {"k": "重试", "v": "当日满额逐日顺延，其它未放行最多试 3 天"},
         ],
     },
     {
@@ -2107,7 +2140,7 @@ SCENARIOS = [
         "tag": "privacy · dual system · xhide · vault · 双系统",
         "desc": "手机联网后打开 X6766 的 XHide/Vault 功能，验证未开启双系统时的提醒。"
                 "第 1 次在基准日期后 3 天、第 2/3 次分别在上一次提醒后 7/30 天触发。默认走真实规则链路，"
-                "不回退、不兜底：当日没放行就自动把时间挪到下一天再试（最多连续 3 天），"
+                "不回退、不兜底：当日满额逐日顺延，其它未放行最多试 3 天，"
                 "仍不出卡就报错并说明卡在哪；设备端三次提醒额度用完后直接提示重置手机。"
                 "只想把卡片渲染出来看效果，可把「触发方式」切到「直投渲染」。"
                 "若 Vault 首次使用要求设置密码，请先在手机上完成初始化；场景不会代设密码。"
@@ -2133,7 +2166,7 @@ SCENARIOS = [
             {"k": "触发", "v": "联网后打开 XHide/Vault"},
             {"k": "节点", "v": "第 1 次 基准日后 3 天；第 2·3 次 上次提醒后 7·30 天"},
             {"k": "额度", "v": "总共 3 次 · 用完提示重置手机"},
-            {"k": "重试", "v": "当日未放行自动换下一天，最多连续 3 天"},
+            {"k": "重试", "v": "当日满额逐日顺延，其它未放行最多试 3 天"},
         ],
     },
     {
@@ -2502,7 +2535,7 @@ for _media_sce in SCENARIOS:
     _media_sce["params"] = [p for p in _media_sce["params"]
                             if p.get("key") not in ("trigger_no", "auto_retry")]
     _media_sce["specs"].append({"k": "自动频控", "v":
-        "每天 2 次；满额切下一天，无 2 小时间隔" if _media_sce["id"] == "qqmusic_played_widget"
+        "每天 2 次；复查确认无卡且当天满额后才顺延到次日" if _media_sce["id"] == "qqmusic_played_widget"
         else "每天 2 次、间隔 2 小时；仅 10:00–22:00，满额切下一天 10:00"})
 # 火车短信入口统一使用 SmsMock 的 UTF-8 脚本写入方式。
 for _train_sce in SCENARIOS:
@@ -2531,8 +2564,8 @@ for _train_sce in SCENARIOS:
         _train_sce["desc"] = "自动查询同站的两趟车次。先写入原车次购票短信并确认出卡，再写入另一车次的改签短信；保留两趟行程，在原车次发车后一分钟检查改签卡。"
         _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "改签", "v": "新增第二趟行程"}, {"k": "设备", "v": "root"}]
     elif _train_sce["id"] == "train_first_show":
-        _train_sce["desc"] = "查询车次后，按 SmsMock 方法写入12306购票短信，调到发车前3小时，通过手机感知规则触发出行卡。"
-        _train_sce["specs"] = [{"k": "短信", "v": "SmsMock UTF-8 写入"}, {"k": "触发", "v": "发车前3小时"}, {"k": "设备", "v": "root"}]
+        _train_sce["desc"] = "每台手机每天最多下发 2 次。写入 12306 购票短信，调到发车前 3 小时触发。满额后自动顺延到次日重试。"
+        _train_sce["specs"] = [{"k": "频控", "v": "每天最多 2 次"}, {"k": "触发", "v": "发车前 3 小时"}, {"k": "设备", "v": "root"}]
     elif _train_sce["id"] == "train_transfer_ride":
         _train_sce["desc"] = ("按 SmsMock 方法写入购票短信并确认出行卡，再调到发车前90分钟触发接驳卡。"
                               "接驳卡还要过一道 App 门：滴滴/支付宝都没装时 "
@@ -3488,6 +3521,10 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
     """
     sid = scenario_id
     sce = SCENARIOS_BY_ID.get(sid) or {}
+    # 先保存本次解锁的目标规则结果，翻完轮播后 logcat 可能已被覆盖。
+    important_rule = freq_control.IMPORTANT_RULES.get(sid)
+    important_blockers = (freq_control._recent_rule_blockers(dev, rule_id=important_rule)
+                          if important_rule else None)
     keywords = sce.get("card_keywords") or ()
     # 有的卡片标题里带随机名字，要等场景跑到一半才知道 —— 允许写成回调
     if callable(keywords):
@@ -3576,7 +3613,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
 
     while hit is None and time.time() - started < DEADLINE_SEC:
         if ctrl["stop"]:
-            raise UiError("用户结束场景")
+            raise ScenarioStopped("用户结束场景")
         if ctrl["paused"]:
             return True      # 暂停中不折腾设备，交给用户继续时再跑
         round_no += 1
@@ -3597,6 +3634,9 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
                                                 last_texts=seen_texts)
         if hit:
             break
+        if important_blockers == ["35"]:
+            log("目标重要日规则未匹配，已查完桌面轮播，跳过重启桌面")
+            break
 
         # 没找到，分三种情况：
         #   * **安静期**（只有节日卡有）：只歇一会儿再看，**不清任何数据**；
@@ -3610,14 +3650,14 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
             log(f"安静期：卡片还没出来，{wait}s 后再看一眼（不清数据）")
             for _ in range(wait):
                 if ctrl["stop"]:
-                    raise UiError("用户结束场景")
+                    raise ScenarioStopped("用户结束场景")
                 time.sleep(1)
             continue
         if no_cache_clear:
             log("总结类卡片：不清缓存，8s 后再看一眼（清 launcher 会让小部件消失）")
             for _ in range(8):
                 if ctrl["stop"]:
-                    raise UiError("用户结束场景")
+                    raise ScenarioStopped("用户结束场景")
                 time.sleep(1)
             continue
         # ⚠ 这里原来跑的是 clear_atomic_services()（三条 pm clear，含 atomiccore）。
@@ -3639,7 +3679,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
             log("本轮没找到，桌面已经刷新过，再等一轮（不再反复重启桌面）")
         for _ in range(ROUND_GAP // 3):
             if ctrl["stop"]:
-                raise UiError("用户结束场景")
+                raise ScenarioStopped("用户结束场景")
             time.sleep(3)
 
     if not hit:
@@ -3690,10 +3730,14 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
             _reason, _reason_text = freq_control.classify_failure(
                 dev, keywords,
                 lock_texts=getattr(r, "lock_texts", None),
-                morning_texts=_widget_texts)
+                morning_texts=_widget_texts,
+                blockers=important_blockers,
+                rule_id=important_rule or sce.get("rule_id") or getattr(sce.get("module"), "RULE_ID", None))
             log(f"没出卡的原因：{_reason_text}")
         except Exception as _exc:  # noqa: BLE001 —— 原因判定是锦上添花
             log(f"原因判定失败（不影响重试）：{_exc}")
+        if _reason == "daily_quota" and not ctrl["stop"]:
+            raise DailyQuotaFull(_reason_text)
         # 节日卡失败后**绝不清 atomicbrain / atomiccore，也不再 pm clear launcher3**：
         #
         # 节日卡的配置和素材是 atomicbrain 联网下载的（logcat 里
@@ -3714,7 +3758,7 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
                 log(f"重启桌面进程失败（不影响翻下一张）：{exc}")
             for _ in range(max(1, ROUND_GAP // 3)):
                 if ctrl["stop"]:
-                    raise UiError("用户结束场景")
+                    raise ScenarioStopped("用户结束场景")
                 time.sleep(3)
         emit({"t": "card", "no": r._no, "ok": False, "scenario": sid,
               "reason": _reason, "reason_text": _reason_text})
@@ -3775,40 +3819,14 @@ def _save_hit_card_art(dev, sid: str, sce: dict, hit, log) -> None:
     # 2026-11 那 5 张坏素材就是这么来的：整屏图被当成卡片素材拷进了
     # web-src/public/cards/，前端 512 的坑里塞进一张全屏图，缩到 36px 什么也看不清。
     # 宁可这一轮不入库（前端显示「还没采集」），也不能塞一张错的进去。
-    cropped = False
     if png and hit.box:
         try:
-            from tools import make_card_art
-            if sid == "visha_music_suggest":
-                png = scenario_visha_music.cutout_card(png, hit.box)
-            else:
-                png = make_card_art.cutout_png(png, box=hit.box)
-            cropped = True
-        except Exception as exc:  # noqa: BLE001 —— 抠图失败不能让识别白跑
-            log(f"抠图失败，改用原始裁切：{exc}")
-            try:
-                from io import BytesIO as _BIO2
-                from PIL import Image
-                from tools import make_card_art as _art
-                im = Image.open(_BIO2(png))
-                x1, y1, x2, y2 = hit.box
-                im = im.crop((max(0, x1), max(0, y1),
-                              min(im.width, x2), min(im.height, y2)))
-                # 裁完仍然要画圆角 alpha：裸裁会把桌面的黑色底和圆角残留
-                # 一起带进来，贴到深色 UI 上就是一块方角黑边。
-                import numpy as _np
-                rgb = _np.asarray(im.convert("RGB")).astype(_np.float32)
-                h, w, _ = rgb.shape
-                art = _art._render_boxed(
-                    rgb, (0, 0, w, h), min(w, h) * 0.14, 0, _art.OUT_SIZE)
-                buf = _BIO2()
-                art.save(buf, format="PNG", optimize=True)
-                png = buf.getvalue()
-                cropped = True
-            except Exception:  # noqa: BLE001
-                pass
-    if png and not cropped:
-        log("没量到卡片框或抠图失败，本轮不入库（避免把整屏截图存成卡片素材）")
+            png = card_art_worker.crop(png, hit.box, sid)
+        except Exception as exc:
+            log(f"卡片裁切失败，本轮不入库：{exc}")
+            png = b""
+    elif png:
+        log("没量到卡片框，本轮不入库（避免把整屏截图存成卡片素材）")
         png = b""
     entry = {}
     if png:
@@ -3887,7 +3905,7 @@ def _ask_impl(serial: str, r, prompt: str, emit, ctrl) -> bool:
     deadline = time.time() + 120
     while time.time() < deadline:
         if ctrl["stop"]:
-            raise UiError("用户结束场景")
+            raise ScenarioStopped("用户结束场景")
         if sess.ask_evt.wait(0.3):
             with _lock:
                 ok = sess.ask_state["ok"]
@@ -4045,7 +4063,7 @@ def _pause_sec(ctrl: dict, seconds: float) -> None:
     left = float(seconds or 0)
     while left > 0:
         if ctrl.get("stop"):
-            raise UiError("用户结束场景")
+            raise ScenarioStopped("用户结束场景")
         step = min(0.2, left)
         time.sleep(step)
         left -= step
@@ -4083,7 +4101,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     emit = sess.emit
     ctrl = sess.ctrl
     with _lock:
-        ctrl.update(paused=False, stop=False)
+        ctrl["owner"] = threading.get_ident()
         sess.confirm_state.update(pending=False, ok=None)
         # 自动识别回调要靠它查「这个场景该认哪几个文案」
         sess.run["scenario"] = scenario_id
@@ -4112,8 +4130,17 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     _wd_timer.daemon = True
     _wd_timer.start()
 
+    def _reset_watchdog():
+        nonlocal _wd_timer
+        _wd_timer.cancel()
+        _wd_timer = threading.Timer(SCENARIO_MAX_SEC, _watchdog)
+        _wd_timer.daemon = True
+        _wd_timer.start()
+
     _preserve_trip = False
     try:
+        if ctrl["stop"]:
+            raise ScenarioStopped("用户结束场景")
         if sce is None:
             raise ValueError(f"未知场景 {scenario_id!r}")
         kwargs = dict(params)
@@ -4125,6 +4152,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         _preserve_trip = trip_environment.preserves_sms_frequency(scenario_id, kwargs)
         import train_quota
         _check_train_quota = train_quota.applies(scenario_id, kwargs)
+        train_departure = _check_train_quota and scenario_id == "train_first_show"
         if _preserve_trip and scenario_id == "flight_reminder":
             kwargs["mode"] = "sms"  # 旧前端残留 auto 也不能回退直投。
         # retry 是「重新触发」开关，只在这里消费，不往下传给场景 run()。
@@ -4187,12 +4215,11 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # freq 为 None 的卡片（节日卡）没有可顺延的周期：既不支持「第 N 次」，
         # 也不自动重试 —— 它们的日期是联网拉来的节日窗口，推走就彻底不匹配了。
         max_attempts = 1 if (freq is None or not auto_retry) else max(1, int(freq[2]))
-        if scenario_id == "visha_music_suggest" and auto_retry:
-            # 每日 2 次是设备额度，与最多检查几个日期无关。
-            max_attempts = 4  # 当前日期 + 最多三个下一日
         if scenario_id == "visha_music_suggest":
             kwargs["retry_interval"] = auto_retry
         kwargs["control"] = ctrl
+        if scenario_id == "transsion_work":
+            kwargs["reset_watchdog"] = _reset_watchdog
         # 闭包把「这台设备」焊死：场景侧签名一个字都不用改
         kwargs["confirm_fn"] = (
             lambda r, _d=serial, _s=scenario_id: _confirm_impl(
@@ -4245,7 +4272,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 if float(_stash.get("at") or 0) >= _loc_at - 0.001:
                     _session(serial).locale_stash = None
         quota_params = {}
-        if _check_train_quota and scenario_id != "train_gate_change":
+        if _check_train_quota and scenario_id == "train_gate":
             quota_params = train_quota.prepare_run(
                 dev, scenario_id, kwargs, lambda msg: emit({"t": "log", "no": 0, "msg": msg}), ctrl)
             if quota_params:
@@ -4304,7 +4331,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         # launcher3 会让智慧建议小部件退化成 2x2 图标格。两者都只能重启手机
         # 恢复（实测见 freq_control 模块注释）。「刷新桌面」只重启进程。
         attempt = 0
-        shifted = 0
+        shifted = daily_shifts = 0
+        important_refreshed = False
         last_reason = ""
         last_reason_text = ""
         while True:
@@ -4312,16 +4340,21 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             if attempt > 1:
                 # 看门狗按「一轮」计时，不是按「整个重试链」：否则第二轮刚开跑
                 # 就被上一轮残留的 40 分钟计时器杀掉。每轮重挂一次。
-                _wd_timer.cancel()
-                _wd_timer = threading.Timer(SCENARIO_MAX_SEC, _watchdog)
-                _wd_timer.daemon = True
-                _wd_timer.start()
+                _reset_watchdog()
                 # 按上一次的原因挑档位：已经判明是频控就跳掉「原地重来」那一档
                 # （原因没变，原地再来一次结果也不会变），直接顺延时间。
-                rung = freq_control.rung_for(attempt - 2, last_reason)
-                if scenario_id == "visha_music_suggest":
+                rung = freq_control.rung_for(attempt - daily_shifts - 2, last_reason)
+                daily = last_reason == "daily_quota"
+                if last_reason == "important_mismatch" and not important_refreshed:
+                    runner = scenario_birthday.Runner(dev, emit, control=ctrl)
+                    runner.check()
+                    scenario_birthday.refresh_important_config(dev, runner)
+                    important_refreshed = True
+                    rung = {"shift": False, "clear": "none", "settle": 1,
+                            "why": "按校时后的日期重新触发重要日卡片"}
+                if daily:
                     rung = {"shift": True, "clear": "none", "settle": 1,
-                            "why": "Visha 当前测试日额度已满，自动切到下一天重试"}
+                            "why": "当日额度已满，保留缓存并切到下一天重试"}
                 if (scenario_id in ("storage_saving_img", "storage_saving_video")
                         and last_reason == "freq_quota"):
                     rung = {"shift": True, "clear": "none", "settle": 1,
@@ -4330,7 +4363,7 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                     # pm clear，看似成功实际清掉了被测的频控状态。
                     kwargs["reset_freq"] = 0
                 emit({"t": "log", "no": 0,
-                      "msg": f"第 {attempt}/{max_attempts} 次尝试：{rung['why']}"
+                      "msg": f"第 {attempt} 次尝试：{rung['why']}"
                              + (f"（上次没出卡的原因：{last_reason_text}）"
                                 if last_reason_text else "")})
                 # 小部件被别的卡占着（早安卡 / 使用引导 / 新闻晨报）时，只顺延
@@ -4364,49 +4397,52 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                               "msg": f"上次小部件被别的卡占着，但目标时辰已经是 "
                                      f"{_old}（下午），不再挪时辰，直接换日期/重触发"})
                 if ctrl["stop"]:
-                    raise UiError("用户结束场景")
+                    raise ScenarioStopped("用户结束场景")
                 freq_control.apply_clear(
                     dev, str(rung.get("clear") or "none"),
                     log=lambda m: emit({"t": "log", "no": 0, "msg": m}))
-                if rung.get("shift") and freq is not None:
-                    advanced = freq_control.advance(
-                            dev, freq[0], freq[1],
-                            log=lambda m: emit({"t": "log", "no": 0, "msg": m}))
-                    if advanced:
+                if daily:
+                    if train_departure:
+                        before = scenario_birthday.device_date(dev)
+                    if not freq_control.advance(dev, "day", 1,
+                            log=lambda m: emit({"t": "log", "no": 0, "msg": m})):
+                        raise UiError("无法将设备时间切到下一天，已停止重试")
+                    daily_shifts += 1
+                    if train_departure:
+                        after = scenario_birthday.device_date(dev)
+                        if (after - before).days != 1:
+                            raise UiError(f"手机日期未按预期顺延一天（{before} → {after}）")
+                        day = after.isoformat()
+                        emit({"t": "log", "no": 0, "msg": f"已切到 {day}，重新查询火车班次",
+                              "train_rollover_date": day,
+                              "requested_travel_date": kwargs.get("travel_date", "")})
+                        kwargs["travel_date"] = day
+                    if scenario_id == "boomplay_recent_music":
+                        kwargs["gap"] = "skip"  # 已顺延一天，不再叠加场景的跳时
+                elif rung.get("shift") and freq is not None:
+                    if freq_control.advance(dev, freq[0], freq[1],
+                            log=lambda m: emit({"t": "log", "no": 0, "msg": m})):
                         shifted += freq[1]
-                    elif scenario_id == "visha_music_suggest":
-                        raise UiError("Visha 当日额度已满，但设备时间未能切到下一天；保留频控，停止重试")
                 _pause_sec(ctrl, float(rung.get("settle") or 0))
             with _lock:
                 # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
                 sess.confirm_state.update(ok=None, reason="", reason_text="")
             try:
+                # 火车出发提醒每轮都核对额度。预检满额与下发时被拦截共用逐日重试。
+                if train_departure:
+                    train_quota.prepare_run(dev, scenario_id, kwargs,
+                        lambda msg: emit({"t": "log", "no": 0, "msg": msg}), ctrl)
                 result = sce["module"].run(dev, emit=emit, **kwargs)
             except UiError as exc:
-                # Visha 的识别失败本身是“没有出卡”而不是场景崩溃；转成
-                # confirm_state=False 后，自动模式才能按频控顺延到下一天。
-                # 其它场景保持原有异常语义，避免吞掉真正的设备/参数错误。
                 if isinstance(exc, scenario_storage_saving.StorageFreqLimited):
-                    with _lock:
-                        sess.confirm_state.update(ok=False, reason="freq_quota",
-                                                  reason_text=str(exc))
-                    result = {"ok": False, "summary": str(exc),
-                              "freq_blocked": str(exc)}
+                    reason = "freq_quota"
+                elif isinstance(exc, DailyQuotaFull):
+                    reason = "daily_quota"
                 else:
-                    if (scenario_id != "visha_music_suggest"
-                            or "未识别到 Visha 音乐卡" not in str(exc)):
-                        raise
-                    _quota_full = isinstance(exc, scenario_visha_music.VishaQuotaError)
-                    _reason, _reason_text = "", ""
-                    if _quota_full:
-                        _reason = "freq_quota"
-                        _reason_text = "Visha 规则 10104 当天额度已满（DayCountAbility value=2 count=2）"
-                    if _reason != "freq_quota":
-                        raise
-                    with _lock:
-                        sess.confirm_state.update(ok=False, reason=_reason,
-                                                  reason_text=_reason_text)
-                    result = {"ok": False, "summary": str(exc)}
+                    raise
+                with _lock:
+                    sess.confirm_state.update(ok=False, reason=reason, reason_text=str(exc))
+                result = {"ok": False, "summary": str(exc), "freq_blocked": str(exc)}
             with _lock:
                 _ok = sess.confirm_state["ok"]
                 last_reason = str(sess.confirm_state.get("reason") or "")
@@ -4415,15 +4451,19 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             # 这种情况重试也没意义 —— 按成功结算，保持老行为。
             if _ok is not False:
                 break
-            if scenario_id == "visha_music_suggest" and last_reason != "freq_quota":
+            if ctrl["stop"]:
+                raise ScenarioStopped("用户结束场景")
+            if last_reason == "daily_quota":
+                continue
+            if scenario_id == "visha_music_suggest":
                 break
-            if attempt >= max_attempts:
+            if attempt - daily_shifts >= max_attempts:
                 emit({"t": "log", "no": 0,
                       "msg": f"已经试了 {attempt} 次都没出卡，不再重试。"
                              f"原因：{last_reason_text or '未知'}"})
                 break
-            if ctrl["stop"]:
-                raise UiError("用户结束场景")
+        if ctrl["stop"]:
+            raise ScenarioStopped("用户结束场景")
         _wd_timer.cancel()
         _watchdog_fired.set()
         # 到这里说明场景本身跑通了（下不下卡另说，看 confirmed_ok）。
@@ -4436,23 +4476,20 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             if shifted:
                 result["shifted"] = shifted
                 result["shift_unit"] = freq[0] if freq else "day"
+            elif daily_shifts:
+                result.update(shifted=daily_shifts, shift_unit="day")
             elif quota_params:
                 result["shifted"] = 1
                 result["shift_unit"] = "day"
             if result["confirmed_ok"] is False:
                 result["reason"] = last_reason
                 result["reason_text"] = last_reason_text
-                if scenario_id == "visha_music_suggest" and last_reason == "freq_quota":
-                    result["summary"] = (
-                        f"Visha 已检查 {attempt} 个测试日，每天的 2 次额度均已用满。"
-                        if auto_retry else "Visha 当天的 2 次额度已用满，本次仅测试当天。")
-                else:
-                    _tip = freq_control.unit_label(
-                        freq[0] if freq else "day", freq[1] if freq else 1)
-                    result["summary"] = (
-                        f"试了 {attempt} 次都没出卡（{last_reason_text or '原因未知'}）。"
-                        + ("这张卡没有自动重试。" if max_attempts <= 1
-                           else f"可以把「第几次触发」调到下一次，或隔 {_tip}再试。"))
+                _tip = freq_control.unit_label(
+                    freq[0] if freq else "day", freq[1] if freq else 1)
+                result["summary"] = (
+                    f"试了 {attempt} 次都没出卡（{last_reason_text or '原因未知'}）。"
+                    + ("这张卡没有自动重试。" if max_attempts <= 1
+                       else f"可以把「第几次触发」调到下一次，或隔 {_tip}再试。"))
             sess.prev_run.update(id=scenario_id,
                                  ok=(result["confirmed_ok"] is not False))
             sess.run.update(running=False, result=result, error=None,
@@ -4468,6 +4505,13 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             except Exception:  # noqa: BLE001
                 result["kept_clock"] = ""
         emit({"t": "done", "result": result})
+    except ScenarioStopped as exc:
+        _wd_timer.cancel()
+        _watchdog_fired.set()
+        with _lock:
+            sess.prev_run.update(id=scenario_id, ok=False)
+            sess.run.update(running=False, error=str(exc), finished_at=time.time())
+        emit({"t": "error", "msg": str(exc)})
     except Exception as exc:
         _wd_timer.cancel()
         _watchdog_fired.set()
@@ -5023,7 +5067,7 @@ class Handler(BaseHTTPRequestHandler):
             elif action == "resume":
                 sess.ctrl["paused"] = False
             elif action == "stop":
-                sess.ctrl["stop"] = True
+                sess.ctrl.update(stop=True, paused=False)
             paused = bool(sess.ctrl["paused"])
         # emit 内部还要拿 _lock，必须在锁外面发（_lock 不是可重入锁）
         sess.emit({"t": action, "no": 0})
@@ -5199,6 +5243,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "正在安装更新，请完成后再运行场景"}, 409)
             if sess.run["running"]:
                 return self._json({"error": "已有任务在运行"}, 409)
+            sess.ctrl.update(paused=False, stop=False)
             sess.run.update(running=True, result=None, error=None,
                             started_at=time.time(), finished_at=None)
         try:

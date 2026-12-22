@@ -395,6 +395,7 @@ def run_stages(dev: Device, r: Runner, *, scenario_id: str, trigger_no: int,
             blocked = ""
             tried = []
             for candidate in candidates:
+                r.check()
                 tried.append(candidate)
                 progress["pending"] = {"stage": stage, "day": candidate.isoformat()}
                 _save(path, progress)
@@ -406,6 +407,9 @@ def run_stages(dev: Device, r: Runner, *, scenario_id: str, trigger_no: int,
                     day = candidate
                     break
                 r.log(f"{candidate} 未派发（规则最后阻塞项 ability={blocked or '未知'}）")
+                if blocked == "22":
+                    # 满额不占普通未放行的重试次数。
+                    candidates.append(candidates[-1] + timedelta(days=1))
                 if blocked == "15":
                     # ability 15 = max trigger count，设备端三次额度已经用完。
                     progress["quota_exhausted"] = True

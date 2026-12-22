@@ -350,7 +350,8 @@ export default defineComponent({
             <p v-if="g.hint && !isCollapsed(g)" class="pgroup-hint">{{ g.hint }}</p>
             <p v-if="g.id === 'trip' && autoTrainQuota && !isCollapsed(g)" class="pgroup-hint">
               <template v-if="sel?.id === 'train_gate_change'">车次和出发站留空，自动从全国铁路枢纽选车。</template>
-              每天共享 2 次。额度用满后会自动查找下一天的合格班次。
+              <template v-if="sel?.id === 'train_first_show'">火车出发提醒、检票口提醒和检票口变更共用额度，每台手机每天最多下发 2 次。按手机日期计数，满额后自动逐日重试，次数不限，可手动停止。</template>
+              <template v-else>部分系统每天共享 2 次。额度用满后会自动查找下一天的合格班次。</template>
             </p>
             <div v-if="!isCollapsed(g)" class="params" :class="{ 'manual-grid': tripSettings && g.id === 'manual' }">
             <label v-for="(p, i) in g.items" :key="p.key" class="field" :class="{ grow: isWide(g, p) }" :style="{ '--i': String(i) }">
