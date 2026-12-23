@@ -9,8 +9,18 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 20px 20px 18px;
+  padding: 18px 18px 16px;
+  .time-ctrl .ghost-btn { width: 100%; justify-content: center; height: 34px; font: 12px/1 var(--sans); }
+  .time-ctrl .ghost-btn:disabled { opacity: .68; }
+  .shot-ctrl { justify-content: space-between; font: 11px/1.4 var(--sans); }
+  .shot-ctrl .k { letter-spacing: 0; }
+  .time-ctrl .time-state, .dev-meta, .device-tip, .shottag { font-size: 11px; }
 }
+.device-panel .panel-head { padding: 14px 16px; }
+.device-panel .panel-title { align-items: center; }
+.device-panel .panel-title h3::before { content: none; }
+.device-body:not(:has(.has-shot)) .shot-ctrl { margin-top: 8px; }
+.device-body:has(.has-shot) .device-screen { max-width: clamp(145px, calc((100dvh - 450px) / 2.16), 240px); }
 .device {
   display: flex;
   justify-content: center;
@@ -20,7 +30,7 @@
 .device-screen {
   position: relative;
   width: 100%;
-  max-width: 240px;
+  max-width: clamp(152px, calc((100dvh - 365px) / 2.16), 240px);
   aspect-ratio: 9 / 19.4;
   border: 1px solid var(--line-strong);
   border-radius: 36px;
@@ -34,7 +44,8 @@
     0 0 46px -26px var(--phone-glow);
   transition: transform .35s var(--ease-out), box-shadow .35s var(--ease-out);
 }
-.device-screen:hover {
+.device-screen:not(.has-shot) { cursor: default; }
+.device-screen.has-shot:hover {
   transform: translateY(-2px);
   box-shadow:
     0 0 0 7px var(--device-frame),
@@ -141,15 +152,41 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  color: var(--ink-4);
-  font: 10px/1 var(--mono);
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, .04), transparent 62%);
+  gap: 6px;
+  color: #b6b3cc;
+  font: 11px/1.5 var(--sans);
+  letter-spacing: .02em;
+  text-align: center;
+  background:
+    radial-gradient(ellipse at 50% 44%, color-mix(in srgb, var(--tone-violet) 14%, transparent), transparent 62%),
+    linear-gradient(153deg, #141423, #0c0c16);
   transition: opacity .3s var(--ease-out), visibility .3s;
+  b { color: #f0edff; font-size: 14px; font-weight: 550; }
+  &::before, &::after {
+    content: "";
+    position: absolute;
+    top: 10px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #090912;
+    box-shadow: 0 0 0 1px #ffffff10;
+  }
+  &::after { width: 32%; height: 3px; border-radius: 8px; inset-block: auto 10px; background: #ffffff45; }
 }
-.screen-hint svg { width: 28px; height: 28px; opacity: .42; }
+.screen-emblem {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 18px;
+  border: 1px solid #ffffff30;
+  border-radius: 50%;
+  color: #e1d8ff;
+  background: linear-gradient(145deg, #ffffff12, #ffffff04);
+  box-shadow: 0 0 0 9px #ffffff06, 0 0 0 10px #ffffff09, 0 0 0 20px #ffffff03, 0 0 0 21px #ffffff06;
+  svg { width: 28px; height: 28px; }
+}
 .device-screen.has-shot .screen-hint { opacity: 0; visibility: hidden; }
 .expand-btn {
   position: absolute;
@@ -170,6 +207,31 @@
   opacity: 0;
   transform: translateY(3px);
   transition: opacity .24s var(--ease-out), transform .24s var(--ease-out), background .24s;
+}
+
+@media (max-width: 1080px) {
+  .device-body {
+    display: grid;
+    grid-template-columns: minmax(142px, 43%) minmax(0, 1fr);
+    align-content: center;
+    grid-auto-rows: min-content;
+    column-gap: 22px;
+    padding: 16px;
+  }
+  .device-body .device {
+    grid-column: 1;
+    grid-row: 1 / span 10;
+    padding: 6px 0;
+  }
+  .device-body > :not(.device) { grid-column: 2; }
+  .device-body .device .device-screen { max-width: 176px; border-radius: 26px; }
+  .device-body .shot-ctrl { flex-wrap: wrap; justify-content: center; }
+}
+@media (max-width: 460px) {
+  .device-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; padding: 14px 12px; }
+  .device-body .shot-ctrl { border: 0; padding-top: 0; }
+  .screen-hint { padding-inline: 6px; text-wrap: balance; }
+  .device-body .time-ctrl .ghost-btn { padding-inline: 4px; }
 }
 .expand-btn svg { width: 14px; height: 14px; }
 .device-screen:hover .expand-btn,

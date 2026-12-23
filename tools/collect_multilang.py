@@ -142,8 +142,8 @@ def _shift_device_date(days: int) -> bool:
         if _root not in _sys.path:
             _sys.path.insert(0, _root)
 
-        import fast_clock
-        from phone_ctl import Device, KEY_HOME
+        import app.devices.fast_clock as fast_clock
+        from app.devices.phone_ctl import Device, KEY_HOME
 
         serial = str(_get("/api/status").get("serial") or "").strip()
         if not serial:

@@ -16,8 +16,8 @@ import sys
 sys.path.insert(0, r"D:\代码\phone-remote")
 sys.stdout.reconfigure(encoding="utf-8")
 
-import fixtures  # noqa: E402
-from phone_ctl import Device  # noqa: E402
+import app.domain.fixtures as fixtures  # noqa: E402
+from app.devices.phone_ctl import Device  # noqa: E402
 
 dev = Device()
 print(f"设备 {dev.serial}")

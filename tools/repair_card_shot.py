@@ -37,7 +37,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import make_card_art as mca            # noqa: E402  复用 _nearest_fill / _render_boxed
-import runtime_paths                   # noqa: E402
+import app.infra.runtime_paths as runtime_paths                   # noqa: E402
 
 
 def cards_dir() -> Path:

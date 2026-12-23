@@ -12,6 +12,23 @@ async function read(url) {
 }
 
 // 开发宿主会按版本号复用源码服务。版本不变时还需核对 Python 文件修改时间。
+// 后端已拆分到 app/ 包：递归检查 app/**/*.py 与根入口 main.py。
+function newestPythonMtime(dir) {
+  let newest = 0;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return newest;
+  }
+  for (const entry of entries) {
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) newest = Math.max(newest, newestPythonMtime(full));
+    else if (entry.name.endsWith(".py")) newest = Math.max(newest, statSync(full).mtimeMs);
+  }
+  return newest;
+}
+
 export function previewBackend() {
   let child;
   let original;
@@ -26,8 +43,11 @@ export function previewBackend() {
       ]).catch(() => []);
       if (!info || info.frozen || resolve(info.install_root) !== root || health.running?.length !== 0) return;
       const started = Date.now() - health.uptime * 1000;
-      const stale = readdirSync(root).some(name =>
-        name.endsWith(".py") && statSync(resolve(root, name)).mtimeMs > started + 1000);
+      const newest = Math.max(
+        statSync(resolve(root, "main.py")).mtimeMs,
+        newestPythonMtime(resolve(root, "app")),
+      );
+      const stale = newest > started + 1000;
       if (!stale) return;
 
       const python = resolve(root, ".venv", "Scripts", "python.exe");

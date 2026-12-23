@@ -2,7 +2,7 @@
 import { computed, defineComponent, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart } from "echarts/charts";
-import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
+import { DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import { state } from "@/stores/core";
 import type { RunHistoryItem } from "@/stores/core";
@@ -18,7 +18,7 @@ import SelectMenu from "@/components/SelectMenu.vue";
  *  SelectMenu 自绘，选项列表走 _select.scss 的 .sel-menu / .sel-opt。 */
 const RESULT_OPTIONS = [{ v: "全部结果" }, { v: "仅成功" }, { v: "仅失败" }];
 
-echarts.use([BarChart, LineChart, PieChart, DataZoomComponent, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([BarChart, LineChart, PieChart, DataZoomComponent, GraphicComponent, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 type RangeDays = 7 | 30;
 
 export default defineComponent({
@@ -260,21 +260,21 @@ function dayLabel(ts: number): string {
 
 <template>
   <div class="cards-page" role="tabpanel" aria-label="卡片触发数据">
-    <header class="cards-head"><div><span class="cards-kicker">CARD INSIGHTS</span><h2>卡片触发数据</h2><p>查看真实运行记录、触发成功率与使用节奏。</p></div><div class="cards-filters"><div class="range-switch" aria-label="统计周期"><button v-for="d in ([7, 30] as const)" :key="d" type="button" :class="{ on: range === d }" @click="range = d">{{ d }} 天</button></div><label class="group-filter"><span>分类</span><SelectMenu v-model="group" :options="groupOptions" label="按分类筛选" /></label></div></header>
-    <div class="insights-toolbar"><span class="save-indicator"><i />运行历史已接入本地存储</span></div>
+    <header class="cards-head"><div><span class="cards-kicker">CARD INSIGHTS</span><h2>卡片触发数据</h2><p>按时间和分类查看运行次数、成功率与耗时。</p></div><div class="cards-filters"><div class="range-switch" aria-label="统计周期"><button v-for="d in ([7, 30] as const)" :key="d" type="button" :class="{ on: range === d }" @click="range = d">{{ d }} 天</button></div><label class="group-filter"><span>分类</span><SelectMenu v-model="group" :options="groupOptions" label="按分类筛选" /></label></div></header>
+    <div class="insights-toolbar"><span class="save-indicator"><i />运行记录保存在本机</span></div>
     <section class="metric-grid" aria-label="关键指标">
       <article class="metric-card is-primary"><span>触发成功率</span><strong>{{ successRate }}<small>%</small></strong><em>{{ successes }} / {{ total }} 次成功</em><i :style="{ '--metric': successRate + '%' }" /></article>
       <article class="metric-card"><span>总触发次数 <small>↗</small></span><strong>{{ total }}<small>次</small></strong><em>最近 {{ range }} 天累计</em></article>
-      <article class="metric-card"><span>活跃天数 <small>◷</small></span><strong>{{ activeDays }}<small>天</small></strong><em>记录每一天的使用节奏</em></article>
-      <article class="metric-card"><span>最常使用 <small>♡</small></span><strong class="is-text" :title="favorite">{{ favorite }}</strong><em>你的高频卡片</em></article>
+      <article class="metric-card"><span>活跃天数 <small>◷</small></span><strong>{{ activeDays }}<small>天</small></strong><em>所选时段内运行过卡片的天数</em></article>
+      <article class="metric-card"><span>最常使用 <small>♡</small></span><strong class="is-text" :title="favorite">{{ favorite }}</strong><em>所选时段内触发次数最多</em></article>
     </section>
-    <div v-if="!total" class="analytics-empty panel"><div class="empty-orb" aria-hidden="true"><span /></div><h3>还没有可统计的运行记录</h3><p>从“触发”页运行卡片后，这里会自动沉淀真实成功率、触发方式和每日频率。</p><button class="vbtn" type="button" @click="setDockPage('trigger')">去触发一张卡片</button></div>
+    <div v-if="!total" class="analytics-empty panel"><div class="empty-orb" aria-hidden="true"><span /></div><h3>当前范围内暂无运行记录</h3><p>可以调整统计周期和分类，或到「触发」页运行一张卡片。</p><button class="vbtn" type="button" @click="setDockPage('trigger')">前往触发页</button></div>
     <div v-show="total" class="analytics-content">
       <section class="chart-grid">
-        <article class="chart-card panel chart-wide"><header><div><span>01 / ACTIVITY</span><h3>使用趋势</h3><p>每次触发，都在这里留下轨迹</p></div><div class="range-switch"><button v-for="mode in ['次数', '成功率']" :key="mode" type="button" :aria-pressed="trendMode === mode" :class="{ on: trendMode === mode }" @click="trendMode = mode">{{ mode }}</button></div></header><div ref="usageEl" class="chart-canvas" role="img" aria-label="每日卡片使用频率折线图" />
+        <article class="chart-card panel chart-wide"><header><div><span>01 / ACTIVITY</span><h3>使用趋势</h3><p>按天查看触发次数和成功率</p></div><div class="range-switch"><button v-for="mode in ['次数', '成功率']" :key="mode" type="button" :aria-pressed="trendMode === mode" :class="{ on: trendMode === mode }" @click="trendMode = mode">{{ mode }}</button></div></header><div ref="usageEl" class="chart-canvas" role="img" aria-label="每日卡片使用频率折线图" />
           <div class="trend-controls"><div class="trend-dates"><label>开始<input v-model="trendStart" type="date" :min="dateInput(trendDays[0])" :max="trendEnd" @change="applyDates" /></label><span>—</span><label>结束<input v-model="trendEnd" type="date" :min="trendStart" :max="dateInput(trendDays[range - 1])" @change="applyDates" /></label></div><div class="trend-presets"><button type="button" @click="zoomRecent(3)">最近 3 天</button><button type="button" @click="zoomRecent(7)">最近 7 天</button><button type="button" @click="zoomRecent(range)">全部日期 ↗</button></div></div><footer>拖动两端手柄缩放，或拖动选区平移；也可直接选择日期</footer></article>
         <article class="chart-card panel chart-ranking"><header><div><span>03 / PERFORMANCE</span><h3>卡片表现</h3><p>按触发次数排序 · 悬停查看样本量</p></div><b>TOP 8</b></header><div ref="successEl" class="chart-canvas" role="img" aria-label="各卡片触发成功率条形图" /></article>
-        <article class="chart-card panel chart-method"><header><div><span>02 / COMPOSITION</span><h3>触发方式</h3><p>探索卡片是如何被唤醒的</p></div></header><div ref="methodEl" class="chart-canvas" role="img" aria-label="卡片触发方式分布环形图" /><footer>点击扇区，筛选下方运行记录</footer></article>
+        <article class="chart-card panel chart-method"><header><div><span>02 / COMPOSITION</span><h3>触发方式</h3><p>按触发方式统计运行次数</p></div></header><div ref="methodEl" class="chart-canvas" role="img" aria-label="卡片触发方式分布环形图" /><footer>点击扇区，筛选下方运行记录</footer></article>
         <article class="chart-card panel chart-detail"><header><div><span>04 / DURATION</span><h3>运行耗时</h3><p>各卡片平均耗时 · 含成功与失败运行</p></div><b>均值 {{ averageDuration }}s</b></header><div ref="durationEl" class="chart-canvas" role="img" aria-label="各卡片平均运行耗时条形图" /></article>
         <article class="chart-card panel chart-detail"><header><div><span>05 / ATTENTION</span><h3>待关注卡片</h3><p>失败次数最多的卡片，优先定位问题</p></div><b>{{ total - successes }} 次失败</b></header><div ref="failureEl" class="chart-canvas" role="img" aria-label="各卡片失败次数条形图" /></article>
         <article class="chart-card panel chart-hours"><header><div><span>06 / RHYTHM</span><h3>时段活跃度</h3><p>按电脑记录的运行完成时间统计 · 成功与失败对比</p></div></header><div ref="hourEl" class="chart-canvas" role="img" aria-label="24小时运行成功与失败次数柱状图" /></article>

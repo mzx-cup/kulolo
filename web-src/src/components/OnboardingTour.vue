@@ -11,7 +11,7 @@ interface Rect {
 }
 
 const PAD = 8;
-const BW = 344;
+const BW = 384;
 
 /** 新手引导浮层。
  *
@@ -274,13 +274,20 @@ export default defineComponent({
     <div
       ref="cardEl"
       class="tour-card"
-      :class="{ centered: !hole }"
+      :class="{ centered: !hole, welcome: state.tourStep === 0 }"
       :style="{ left: card.left + 'px', top: card.top + 'px' }"
     >
       <div class="tour-head">
         <span class="tour-tag">{{ step.tag || '引导' }}</span>
         <span class="tour-idx">{{ state.tourStep + 1 }} / {{ total }}</span>
         <button class="tour-x" type="button" title="关闭（Esc）" @click="closeTour()">×</button>
+      </div>
+      <div v-if="state.tourStep === 0" class="tour-illustration" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><path d="M10 18h4"/></svg>
+        <i />
+        <svg viewBox="0 0 24 24"><path d="M2 7.5 12 3l10 4.5L12 12zM2 12l10 4.5L22 12M2 16.5 12 21l10-4.5"/></svg>
+        <i />
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6-8.5M8 11.5l4 4 9-10"/></svg>
       </div>
       <h3 class="tour-title">{{ step.title }}</h3>
       <p class="tour-body">{{ step.body }}</p>
@@ -301,13 +308,13 @@ export default defineComponent({
         <button
           class="tour-btn"
           type="button"
-          :disabled="state.tourStep === 0"
+          v-if="state.tourStep > 0"
           @click="tourPrev()"
         >
           上一步
         </button>
         <button class="tour-btn primary" type="button" @click="tourNext()">
-          {{ tourIsLast() ? '开始使用' : '下一步' }}
+          {{ tourIsLast() ? '开始使用' : state.tourStep === 0 ? '开始引导' : '下一步' }}
         </button>
       </div>
     </div>

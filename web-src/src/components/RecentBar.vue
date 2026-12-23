@@ -5,7 +5,7 @@ import type { ScenarioView } from "@/types/api";
 import { trySelect, isFavorite, toggleFavorite, isBusy } from "@/actions/catalog";
 import { iconBody } from "@/lib/icons";
 import { previewUrl } from "@/actions/cards";
-import { envLabel } from "@/lib/env";
+import { cardLabel } from "@/lib/env";
 
 /**
  * 底部最近使用 / 快捷访问横向条。
@@ -82,7 +82,7 @@ export default defineComponent({
     watch(items, () => void nextTick(updateEdges));
     watch(busy, () => void nextTick(updateEdges));
 
-    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, envLabel, track, edges, updateEdges, page };
+    return { state, items, glyphs, busy, isFavorite, onSelect, onFav, iconBody, cardLabel, track, edges, updateEdges, page };
   },
 });
 </script>
@@ -91,6 +91,7 @@ export default defineComponent({
   <section v-if="items.length" class="recentbar reveal" :class="{ folded: busy }" style="--i: 3" aria-label="最近使用">
     <div class="recentbar-head">
       <div class="panel-title">
+        <svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5v5h5M3.5 10A9 9 0 1 1 5 18M12 7.5V12l3 2"/></svg>
         <h3>最近使用</h3>
         <span class="recent-total">{{ items.length }}</span>
       </div>
@@ -127,12 +128,12 @@ export default defineComponent({
         </span>
         <span class="recentbar-main">
           <span class="recentbar-title">{{ s.title }}</span>
-          <span class="recentbar-sub">
-            <span class="recentbar-group">{{ s._group }}</span>
+          <span class="recentbar-sub" :title="s._group">
+            <span v-if="!cardLabel(s)" class="recentbar-group">{{ s._group }}</span>
             <!-- 「未完成」：功能本身没做出来（视频省存储卡），和「此机型不支持」分开；
                  最近使用条也能点到它，所以这里也要标，否则用户以为能跑。 -->
             <span v-if="s.wip_note" class="recentbar-wip">未完成</span>
-            <span v-if="envLabel(s.env)" class="recentbar-env" :class="'env-' + s.env">{{ envLabel(s.env) }}</span>
+            <span v-if="cardLabel(s)" class="recentbar-env" :class="'env-' + s.env">{{ cardLabel(s) }}</span>
           </span>
         </span>
         <button

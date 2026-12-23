@@ -18,9 +18,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import phone_ctl  # noqa: E402
-import scenario_birthday as sb  # noqa: E402
-from phone_ctl import KEY_POWER, KEY_WAKEUP  # noqa: E402
+import app.devices.phone_ctl as phone_ctl  # noqa: E402
+import app.scenarios.scenario_birthday as sb  # noqa: E402
+from app.devices.phone_ctl import KEY_POWER, KEY_WAKEUP  # noqa: E402
 
 ANCHOR = dt.datetime(2026, 10, 1, 12, 31, 5)   # 关掉开关的时刻（= logcat checkTime）
 PAT = re.compile(r"diffDays=(\d+)\s+match=(\w+)")

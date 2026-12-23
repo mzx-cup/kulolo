@@ -13,9 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import phone_ctl  # noqa: E402
-import scenario_birthday as sb  # noqa: E402
-from phone_ctl import KEY_HOME, KEY_POWER, KEY_WAKEUP  # noqa: E402
+import app.devices.phone_ctl as phone_ctl  # noqa: E402
+import app.scenarios.scenario_birthday as sb  # noqa: E402
+from app.devices.phone_ctl import KEY_HOME, KEY_POWER, KEY_WAKEUP  # noqa: E402
 
 ANCHOR = dt.date(2026, 10, 1)
 

@@ -20,14 +20,17 @@
 .tour-dim {
   position: fixed;
   inset: 0;
-  background: rgba(6, 3, 12, .68);
+  background: rgba(6, 3, 12, .57);
+  backdrop-filter: blur(3px);
 }
 
 .tour-card {
   position: fixed;
-  width: 344px;
+  width: 384px;
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
   max-width: calc(100vw - 24px);
-  padding: 16px 18px 14px;
+  padding: 20px 22px 18px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background: var(--modal-bg);
@@ -65,13 +68,13 @@
 }
 .tour-x:hover { color: var(--ink); border-color: var(--line-strong); }
 
-.tour-title { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.45; }
-.tour-body { margin: 0 0 8px; font-size: 12.5px; line-height: 1.72; color: var(--ink-2); }
+.tour-title { margin: 0 0 8px; font-size: 18px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+.tour-body { margin: 0 0 8px; font-size: 13.5px; line-height: 1.72; color: var(--ink-2); }
 .tour-tip {
   margin: 0;
   padding-left: 10px;
   border-left: 2px solid var(--line-strong);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.66;
   color: var(--ink-4);
 }
@@ -100,8 +103,8 @@
 }
 .tour-skip:hover { color: var(--ink-2); }
 .tour-btn {
-  height: 30px;
-  padding: 0 14px;
+  height: 35px;
+  padding: 0 16px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--bg-elev);
@@ -121,6 +124,33 @@
 }
 .tour-btn.primary:hover { filter: brightness(1.06); color: var(--on-accent); }
 
+.tour-card.welcome {
+  background: radial-gradient(ellipse at 50% 0, var(--amber-soft), transparent 60%), var(--modal-bg);
+  .tour-title { font-size: 21px; }
+}
+.tour-illustration {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 0 22px;
+  color: var(--amber);
+  svg {
+    width: 44px;
+    height: 44px;
+    padding: 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.65;
+  }
+  svg:nth-of-type(2) { color: var(--tone-violet); }
+  svg:last-child { color: var(--jade); }
+  i { width: 34px; border-bottom: 2px dotted var(--line-strong); margin: 0 6px; }
+}
 @media (max-width: 620px) {
   .tour-card { width: calc(100vw - 24px); left: 12px !important; right: 12px; }
   .tour-body { font-size: 12px; }

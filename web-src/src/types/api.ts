@@ -333,6 +333,7 @@ export interface ModelInfo {
   /** Transsion 系统版本，例 hios17.1.0 */
   tranos_version?: string;
   is_17_1?: boolean;
+  has_sim?: boolean;
   /** `ro.product.model`（实测这台是占位名 "XYZ"，不可靠，仅展示） */
   model: string;
   /** 更可信的型号串，形如 "X6766-OP" */
@@ -346,6 +347,7 @@ export interface ModelInfo {
 }
 
 export interface StatusResponse {
+  snWarning?: string;
   connected: boolean;
   /** 找到的 scrcpy.exe 路径；空表示没找到，前端据此禁用按钮 */
   scrcpy?: string;

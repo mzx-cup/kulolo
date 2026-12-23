@@ -21,11 +21,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-import fast_clock
-import scenario_train_card as T
-from phone_ctl import Device
-from scenario_birthday import set_system_datetime
-from scenario_courier import ensure_write_sms, insert_sms
+import app.devices.fast_clock as fast_clock
+import app.scenarios.scenario_train_card as T
+from app.devices.phone_ctl import Device
+from app.scenarios.scenario_birthday import set_system_datetime
+from app.scenarios.scenario_courier import ensure_write_sms, insert_sms
 
 
 class _PrintRunner:

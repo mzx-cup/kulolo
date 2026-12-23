@@ -17,10 +17,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import card_gallery
-from phone_ctl import Device
-from scenario_abnormal_weather import run
-from tools.make_card_art import cutout_png
+import app.cards.card_gallery as card_gallery
+import app.cards.card_art_worker as card_art_worker
+import app.cards.card_probe as card_probe
+from app.devices.phone_ctl import Device
+from app.scenarios.scenario_abnormal_weather import run
 
 
 VARIANTS = {
@@ -44,8 +45,10 @@ def collect(code: int, serial: str, longitude: str = "106.673", latitude: str = 
     subdir, template, gallery_suffix = VARIANTS[variant]
     directory = ROOT / "screenshots" / subdir
     directory.mkdir(exist_ok=True)
-    screenshot = dev.screenshot_png()
-    art = cutout_png(screenshot, box=tuple(result["box"]))
+    sid = f"abnormal_weather_{code}{gallery_suffix}"
+    hit = card_probe.CardHit("home", result["text"], result["text"])
+    screenshot, result["box"] = card_art_worker.capture_card(dev, hit)
+    art = card_art_worker.crop(screenshot, result["box"], sid)
     (directory / f"{code}_verified.png").write_bytes(screenshot)
     public = ROOT / "web-src" / "public" / "cards"
     public.mkdir(exist_ok=True)
@@ -59,7 +62,7 @@ def collect(code: int, serial: str, longitude: str = "106.673", latitude: str = 
     result["serial"] = serial
     (directory / f"{code}_verified.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
-    card_gallery.record(f"abnormal_weather_{code}{gallery_suffix}",
+    card_gallery.record(sid,
                         title=f"异常天气 · {result['weather_name']}（{code}）·{'白天' if variant == 'day' else '夜空'}",
                         png=art, text=result["text"], keyword=result["weather_name"],
                         where="home", serial=serial)

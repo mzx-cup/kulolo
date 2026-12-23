@@ -25,7 +25,7 @@
 /* ── 不支持 backdrop-filter 的降级 ─────────────────────────────── */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .panel, .catnav, .catalog, .theme-menu, .modal-card, .params-pop,
-  .sel-menu, .toast, .stage-card, .recentbar-card {
+  .sel-menu, .toast, .recentbar-card {
     background-color: var(--panel-solid);
   }
 }
@@ -64,7 +64,6 @@
 .device-panel,
 .catnav,
 .catalog,
-.stage-card,
 .recentbar-card,
 .dock-btn,
 .dismiss-obs-btn,
@@ -88,7 +87,6 @@
 .device-panel::after,
 .catnav::after,
 .catalog::after,
-.stage-card::after,
 .recentbar-card::after,
 .dock-btn::after,
 .dismiss-obs-btn::after,
@@ -111,7 +109,6 @@
 .device-panel:hover::after,
 .catnav:hover::after,
 .catalog:hover::after,
-.stage-card:hover::after,
 .recentbar-card:hover::after,
 .dock-btn:hover::after,
 .dismiss-obs-btn:hover::after,
@@ -141,7 +138,6 @@
 .vbtn:disabled::after { opacity: 0; }
 
 /* 强度分级：圆形，整体偏暗（柔和微光，非手电筒） */
-.stage-card.is-center { --glow-strength: .18; --glow-r: 96px; }
 .device-panel { --glow-strength: .14; --glow-r: 84px; }
 .panel,
 .catnav { --glow-strength: .13; --glow-r: 92px; }
@@ -424,103 +420,8 @@
     inset 0 -1px 0 rgba(255, 255, 255, .09);
 }
 
-/* ═══ 场景卡片（coverflow 由 _stage.scss 的 is-deck 驱动） ═══════ */
-
-.stage-card {
-  border: 1px solid var(--glass-edge);
-  background-image:
-    var(--glass-corner),
-    var(--glass-reflect),
-    var(--glass-sheen);
-  -webkit-backdrop-filter: var(--glass-blur-md);
-  backdrop-filter: var(--glass-blur-md);
-  box-shadow: var(--shadow-panel), var(--glass-inner);
-}
-.stage-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: var(--glass-rim);
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  z-index: 2;
-  opacity: .9;
-  transition: opacity .32s var(--ease-out);
-}
-.stage-card:hover::before { opacity: 1; }
-
-.stage-card-glyph {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, .12),
-    0 6px 16px -10px rgba(0, 0, 0, .6);
-}
-
-/* 拖拽/落位动画期间关掉 backdrop-filter（每帧重采样是卡顿元凶）。
-   ⚠ 必须连 settling 一起关：松手后卡片还要滑 .42s、长高 .54s，
-   这期间若把毛玻璃重新打开，三张卡每帧重采样一次 —— 表现就是
-   「松手/点击后动画一顿一顿的」。等落位结束再恢复。 */
-.stage-viewport.dragging .stage-card.is-deck,
-.stage-viewport.settling .stage-card.is-deck {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background-color: color-mix(in srgb, var(--panel-solid) 92%, transparent);
-}
-
-/* 侧卡材质：玻璃但稍收敛 */
-.stage-card.is-side {
-  background-image:
-    var(--glass-corner),
-    var(--glass-reflect),
-    var(--glass-sheen),
-    linear-gradient(160deg, rgba(255, 255, 255, .05), transparent 46%);
-  -webkit-backdrop-filter: var(--glass-blur-md);
-  backdrop-filter: var(--glass-blur-md);
-}
-.stage-card.is-side:hover {
-  border-color: var(--glass-edge-strong);
-}
-
-/* ── 最近使用卡片 ─────────────────────────────────────────────── */
-.recentbar-card {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--glass-edge);
-  background-image:
-    var(--glass-corner),
-    var(--glass-sheen),
-    linear-gradient(160deg, rgba(255, 255, 255, .05), transparent 42%);
-  -webkit-backdrop-filter: var(--glass-blur-sm);
-  backdrop-filter: var(--glass-blur-sm);
-  box-shadow: var(--glass-inner);
-  transition:
-    transform .24s var(--ease-spring),
-    box-shadow .24s var(--ease-out),
-    border-color .2s var(--ease-out);
-}
-.recentbar-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--glass-sweep);
-  transform: translateX(-130%);
-  transition: transform .55s var(--ease-out);
-  pointer-events: none;
-  z-index: 1;
-}
-.recentbar-card:hover::before { transform: translateX(130%); }
-.recentbar-card:hover {
-  transform: translateY(-4px) scale(1.012);
-  border-color: var(--glass-edge-strong);
-  box-shadow:
-    var(--shadow-lift),
-    inset 0 1px 0 var(--glass-hi-top-strong);
-}
-.recentbar-card:active { transform: translateY(-1px) scale(.985); }
+.recentbar-card { overflow: hidden; }
+.recentbar-card:active { transform: scale(.985); }
 
 /* ═══ 7. 收藏按钮：形态与状态变化 ══════════════════════════════════ */
 

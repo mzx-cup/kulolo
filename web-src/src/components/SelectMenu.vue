@@ -103,7 +103,10 @@ export default defineComponent({
       const wanted = props.searchPlaceholder ? MAX_H : Math.min(MAX_H, Math.max(props.options.length * 34 + 12, 60));
       const openUp = roomBelow < wanted && roomAbove > roomBelow;
 
-      const width = props.searchPlaceholder ? r.width : Math.min(Math.max(r.width, 120, longestOptionWidth()), 320);
+      // 页码触发器很窄，下拉列表仍需容纳搜索框和完整场景名。
+      const width = Math.min(window.innerWidth - 16, props.searchPlaceholder
+        ? Math.max(260, r.width)
+        : Math.min(Math.max(r.width, 120, longestOptionWidth()), 320));
       const next: CSSProperties = {
         minWidth: `${Math.round(r.width)}px`,
         width: `${Math.round(width)}px`,
@@ -216,7 +219,7 @@ export default defineComponent({
       :aria-label="label"
       @click="toggle"
     >
-      <span class="sel-val">{{ current || placeholder }}</span>
+      <span class="sel-val"><slot name="value">{{ current || placeholder }}</slot></span>
       <svg class="sel-caret" viewBox="0 0 12 12" aria-hidden="true">
         <path
           d="M2.6 4.4 6 7.8l3.4-3.4"

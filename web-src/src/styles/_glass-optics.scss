@@ -4,8 +4,8 @@
 }
 
 :root {
-  --lens-wash: rgba(255, 255, 255, .11);
-  --lens-edge-light: rgba(255, 255, 255, .54);
+  --lens-wash: rgba(255, 255, 255, .06);
+  --lens-edge-light: rgba(255, 255, 255, .16);
   --lens-edge-color: color-mix(in srgb, var(--blue) 34%, transparent);
   --lens-press: cubic-bezier(.2, 1.45, .5, 1);
 }
@@ -15,34 +15,23 @@
   --lens-edge-light: rgba(255, 255, 255, .92);
 }
 
-.ambient::before {
-  background:
-    radial-gradient(ellipse at 26% 29%, color-mix(in srgb, var(--amber) 26%, transparent), transparent 36%),
-    radial-gradient(ellipse at 76% 68%, color-mix(in srgb, var(--tone-cyan) 21%, transparent), transparent 39%),
-    linear-gradient(132deg, transparent 35%, var(--lens-wash) 48%, transparent 57%);
-}
-
-.panel, .catnav, .catalog, .stage-card, .dockbar-shell,
-.modal-card, .theme-menu, .sel-menu, .params-pop, .toast, .rt-card, .metric-card {
+.dockbar-shell,
+.modal-card, .theme-menu, .sel-menu, .params-pop, .toast, .rt-card {
   --glass-inner: inset 0 1px 1px var(--lens-edge-light),
     inset 1px 0 2px rgba(255, 255, 255, .1),
     inset 0 -1px 2px var(--lens-edge-color),
     inset 0 -13px 24px -23px rgba(0, 0, 0, .55);
 }
 
-.stage-card.is-center, .dockbar-shell, .metric-card {
+.dockbar-shell {
   background-image:
     radial-gradient(ellipse at 18% 0, var(--lens-wash), transparent 57%),
     radial-gradient(ellipse at 96% 104%, var(--lens-edge-color), transparent 52%),
     linear-gradient(145deg, rgba(255, 255, 255, .07), transparent 52%);
 }
 
-// Two visible focal surfaces use optical displacement. Lists and other panels share
-// the glass finish without requiring a separate SVG backdrop pass for each item.
+// 只在悬浮底栏上保留折射效果。
 @media (min-width: 761px) and (pointer: fine) and (forced-colors: none) {
-  #app:has(#pr-glass-card) .stage-viewport:not(.dragging, .settling) .stage-card.is-center {
-    backdrop-filter: url("#pr-glass-card") blur(6px) saturate(1.55);
-  }
   #app:has(#pr-glass-dock) .dockbar-shell {
     backdrop-filter: url("#pr-glass-dock") blur(5px) saturate(1.6);
   }

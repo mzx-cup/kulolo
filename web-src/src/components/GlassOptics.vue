@@ -41,9 +41,8 @@ function bevelMap(width: number, height: number, radius: number, bevel: number):
 onMounted(() => {
   // Some engines accept the CSS syntax yet cannot render SVG backdrop filters.
   if (!/\b(?:Chrome|Chromium)\//.test(navigator.userAgent) || /\bAndroid\b/.test(navigator.userAgent)) return;
-  if (!CSS.supports("backdrop-filter", "url(#pr-glass-card)")) return;
+  if (!CSS.supports("backdrop-filter", "url(#pr-glass-dock)")) return;
   lenses.value = [
-    { id: "pr-glass-card", map: bevelMap(192, 176, 16, 13), scale: .085 },
     { id: "pr-glass-dock", map: bevelMap(236, 54, 27, 12), scale: .09 },
   ].filter(lens => lens.map);
 });

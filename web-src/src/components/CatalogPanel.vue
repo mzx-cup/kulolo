@@ -10,22 +10,14 @@ import { refs } from "@/lib/refs";
 import { resetRunUi } from "@/actions/session";
 import { loadScenarios } from "@/actions/boot";
 import { artFor, openCardZoom } from "@/actions/cards";
-import { oobeBlockLabel, oobeBlockReason } from "@/actions/oobe";
+import { oobeBlockLabel, oobeBlockReason, requires171 } from "@/actions/oobe";
 import { envLabel } from "@/lib/env";
 
 export default defineComponent({
   name: "CatalogPanel",
   setup() {
-    /** 目录卡片置灰：目前只对 17.1 停电预警专卡按机型判断。
-     *
-     *  为什么只挑这一张：其它场景的 oobeBlockReason（需要 root、要中国 OOBE、
-     *  非 NOTE 系列……）本来就是「一键运行」按钮上的门禁，目录里从来没灰过；
-     *  在这里一律套用会把一大堆航班/火车/节日卡整片变灰，超出这次改动的范围。
-     *  17.1 专卡是用户明确要求「不是 17.1 就置灰」的，只针对它。 */
-    const is171 = (s: ScenarioView) =>
-      s.id.startsWith("power_outage_warning_171") ||
-      ["traffic_warning_171", "traffic_restore_171", "power_outage_restore_171",
-        "water_outage_warning_171", "water_outage_restore_171"].includes(s.id);
+    // 目录只对 17.1 专卡应用设备限制，其余场景仍在运行按钮处判断。
+    const is171 = (s: ScenarioView) => requires171(s.id);
     const blocked = (s: ScenarioView) => is171(s) ? oobeBlockReason(s) : null;
     const visible = computed(() => currentVisible());
 

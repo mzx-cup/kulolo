@@ -137,6 +137,7 @@ export const state = reactive({
   fans: null as FansInfo | null,
   /** 型号检测：null=还没读到；is_note=true 时纪念日策划案卡置灰 */
   modelInfo: null as ModelInfo | null,
+  snWarning: "",
   devLabel: "检测设备中…",
   devTone: "loading" as "loading" | "on" | "off",
   devTitle: "设备状态",

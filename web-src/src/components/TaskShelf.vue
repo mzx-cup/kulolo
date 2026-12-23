@@ -6,7 +6,7 @@ import { consoleState } from "@/lib/consoleState";
 import { isBusy, toggleFavorite, trySelect } from "@/actions/catalog";
 import { previewUrl } from "@/actions/cards";
 import { iconBody } from "@/lib/icons";
-import { envLabel } from "@/lib/env";
+import { cardLabel } from "@/lib/env";
 import { labelOf, selectAllDevices, followCurrent, toggleMultiSelect } from "@/actions/multi";
 import { addStep, batch, cancelPending, cancelSequence, moveStep, shelfTab, startSequence, steps, targets, startBlock } from "@/actions/sequence";
 
@@ -14,7 +14,7 @@ const docked = computed(() => consoleState.mode === "inline");
 const cards = computed(() => new Map(state.scenarios.map(s => [s.id, s])));
 const options = computed(() => state.scenarios.map(card => ({
   v: card.id, t: card.title, disabled: !!(card.wip_note || card.unsupported_note),
-  hint: card.wip_note || card.unsupported_note || envLabel(card.env) || undefined,
+  hint: card.wip_note || card.unsupported_note || cardLabel(card) || undefined,
 })));
 const favorites = computed(() => state.favorites.flatMap(id => cards.value.get(id) ?? []));
 const rows = ref<HTMLElement>();
@@ -87,7 +87,7 @@ watch(() => steps.value.length, async (n, prev) => {
                 <img v-if="previewUrl(card.id, 96)" :src="previewUrl(card.id, 96)" alt="" loading="lazy" />
                 <svg v-else viewBox="0 0 24 24" v-html="iconBody(card)" />
                 <span>{{ card.title }}</span>
-                <small v-if="envLabel(card.env)" class="shelf-env" :class="'env-' + card.env">{{ envLabel(card.env) }}</small>
+                <small v-if="cardLabel(card)" class="shelf-env" :class="'env-' + card.env">{{ cardLabel(card) }}</small>
               </button>
               <button class="shelf-heart" :title="'取消收藏 ' + card.title" @click="toggleFavorite(card.id)">♥</button>
               <button :disabled="batch.active" :title="'加入组合任务 · ' + card.title" @click="addStep(card.id)">＋</button>

@@ -4,20 +4,62 @@
 左侧是场景目录（可搜索 / 筛选 / 折叠），中间调参数并运行，右侧看手机实时画面；
 新增场景沿用同一套逻辑，加到 30+ 种也仍有条理。
 
+## 代码结构（2026-12 重构后）
+
+后端按层分包在 `app/` 下；根目录 `main.py` 只保留兼容入口（`python main.py ...` 的行为与旧版一致，实际转给 `app.server.cli()`）。`web/` 仍是构建产物，改前端只改 `web-src/`。
+
+| 路径 | 职责 |
+|---|---|
+| `main.py` | 薄入口：兼容命令行参数，并把 `--card-art-worker` 转给 `app/cards/card_art_worker.py` |
+| `app/server.py` | HTTP 服务（只绑 `127.0.0.1`）、路由、静态资源、启动/自动开浏览器 |
+| `app/runtime/registry.py` | 场景注册表 `SCENARIOS`、参数定义与场景工厂 |
+| `app/runtime/context.py` | 会话/事件状态、设备发现与型号缓存（原 state + devices） |
+| `app/runtime/confirm.py` | 确认入库与抠图派发（`_confirm_impl` 等） |
+| `app/runtime/runner.py` | 场景执行调度、取消/重试、事件留档（`_run_scenario` 等） |
+| `app/devices/` | `phone_ctl`、`fast_clock`、`locale_switch`、`sms_mock`、`apk_share`、`brain_packages`、`brain_mmkv`、`transfer_apps` |
+| `app/cards/` | `card_inject`、`card_probe`、`card_gallery`、`card_thumbs`、`card_art_worker`、`freq_control` |
+| `app/domain/` | `train_routes`、`train_quota`、`flight_routes`、`flight_state`、`kplc_api`、`kplc_site`、`tce_county`、`trip_environment`、`fixtures`、`run_history`、`locale_kit` |
+| `app/infra/` | `runtime_paths`、`app_log`、`app_version`、`ffmpeg_tool`、`updater`、`github_update` |
+| `app/scenarios/` | 52 个场景模块（保留 `scenario_*.py` 命名，每个暴露 `run(...)`） |
+| `tests/` | 离线单元测试（`test_event_persist.py` 是连真机脚本，不在离线套件里） |
+| `tools/` | 诊断/采集/素材工具；`tools/build/` 放 `build_exe.py` 与 `release.py` |
+
+标准护栏命令（在仓库根执行）：
+
+```bash
+python tools/check.py                  # 推荐的一键门禁：后端离线单测+入口冒烟+前端类型检查/单测
+python tools/check.py --backend        # 只跑后端门禁
+python tools/check.py --web            # 只跑前端门禁（需已执行 cd web-src && npm ci）
+python tests/run_offline.py            # 单跑全部离线单测（跳过真机脚本，含架构护栏）
+cd web-src && npm run check            # 单跑前端类型检查 + node --test 单测
+python main.py --version               # 单跑入口冒烟
+python main.py --no-open --port 8799   # 启动冒烟：另开终端 curl http://127.0.0.1:8799/api/version
+cd web-src && npm run build            # 前端改动后重建 web/
+```
+
+以上只是本地可读测试，不连接手机、不重启已运行实例、不修改 `web/`。GitHub Actions 的 `checks` 工作流（`.github/workflows/ci.yml`）在 Windows 上用同一入口做推送/PR 检查。
+
+模块间依赖方向：`registry → context → confirm → runner → server`，`app/scenarios/*` 只依赖设备/卡片/领域/基础层，不反向导入运行时或入口。
+
+**模块边界由测试守住**：`tests/test_architecture.py` 用 AST 检查 `app/` 的导入——叶子包不得导入 `app.runtime`/`app.server`，runtime 各层只能向下依赖，所有包的 `__init__.py` 不写 import。修改代码时若触发失败，优先调整归属而不是放宽检查。
+
+**给 AI 代理改代码**：项目约定见 `AGENTS.md`；改完至少跑 `python tools/check.py` 对应一侧。与视图无关的规则（例如舞台滚轮策略）抽到 `web-src/src/lib/` 的纯函数里，并用 `web-src/tests/*.test.ts` 的 `node --test` 用例覆盖，便于定位回归。
+
+
 **卡片自动识别 + 自动归位**
 
-场景跑完不再弹「卡片出来了吗」让人点确认，改由后端自动判定（`card_probe.py`）：
+场景跑完不再弹「卡片出来了吗」让人点确认，改由后端自动判定（`app/cards/card_probe.py`）：
 
 1. 先看锁屏上的系统 UI 原子卡片（`com.android.systemui:id/atomic_title`）；
 2. 回桌面首页，在「智慧建议」小部件里**竖滑轮播**一屏一屏翻（横滑会翻桌面分页，
    所以只能竖滑；实测一轮 4 张，翻满一圈自动收工），拿场景登记的
    `card_keywords` 去比控件树文案；
 3. 命中就截图，裁成卡片本身（不是整屏），按场景 id 存进卡片库
-   （`card_gallery.py`，落在 `%APPDATA%\phone-remote\cards`）；
+   （`app/cards/card_gallery.py`，落在 `%APPDATA%\phone-remote\cards`）；
 4. 前端左侧目录卡片显示缩略图、「卡片实拍」面板显示大图，`/api/cards` 提供索引，
    `/api/cards/<场景id>.png` 提供图片。实拍图优先于设计稿，都没有就退回 SVG 图标。
 
-识别关键词写在 `main.py` 的 `SCENARIOS[*]["card_keywords"]`。带随机名字的卡片
+识别关键词写在 `app/runtime/registry.py` 的 `SCENARIOS[*]["card_keywords"]`。带随机名字的卡片
 （如考试祝福「今天是Bday110871」）可以写成回调 `lambda r: (...)`，场景跑到一半把
 名字塞进 `r.card_hint` 即可。没写关键词的场景跳过识别、按「已触发」放行。
 
@@ -88,7 +130,7 @@ python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 
 - 火车出发提醒 / 火车改签也从 `ART` 迁到了 `LANG_ART`：`train_first_show` 有中 / 英两张
   （英文版是真机跑英语那次自动入库的实拍，站名仍是中文——短信里本来就是中文站名）；
   `train_change` 目前只有中文一条（没跑过英文版就不硬编假图）。
-- 入库记录现在带 `lang` 字段：`main.py` 的 `_confirm_impl` 用
+- 入库记录现在带 `lang` 字段：`app/runtime/confirm.py` 的 `_confirm_impl` 用
   `locale_kit.locale_family(locale_switch.read_locale(dev))` 读当前系统语言传给
   `card_gallery.record(..., lang=...)`，`/api/cards` 里能看到 `lang: "zh" | "en" | "ar"`；
   老记录没有这个字段（空串不写）。
@@ -101,7 +143,7 @@ python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 
 存进卡片库，前端目录缩略图与「卡片实拍」面板会自动出现。`--status` 只看现状。
 
 其中 **纪念日策划案卡片（anniversary）在 NOTE 系列机型上不支持**（实测轮播翻一圈
-都不出卡），`main.py` 里给它标了 `unsupported_note = "NOTE 系列手机不支持"`：
+都不出卡），`app/runtime/registry.py` 里给它标了 `unsupported_note = "NOTE 系列手机不支持"`：
 前端目录打标、运行按钮禁用，采集脚本也跳过它。
 
 和它相对的是 `wip_note`（「未完成」）：一个功能本身还没做出来时用这个字段，
@@ -112,7 +154,7 @@ python tools/make_card_art.py --src "C:\\path\\lock.png" --box 45,912,1162,1152 
 **纪念日类卡片等待时长**：`desktop_wait_sec > 0` 的二次触发流程（纪念日动效卡等）
 原本「回桌面等 60s + 亮屏等 8s」不够，卡片还没渲染完就截了图。现改为
 `DESKTOP_WAIT_SEC = 90` / `LOCK_RENDER_SEC = 30`（`scenario_birthday.py` 顶部常量），
-`main.py` 里两个纪念日场景的 `hidden.desktop_wait_sec` 也同步改成 90。
+`app/runtime/registry.py` 里两个纪念日场景的 `hidden.desktop_wait_sec` 也同步改成 90。
 **不要调小** —— 这台 X6766 上等不够就是不出卡。
 
 **输入法自动纠正兜底**：日历输入框常把 ASCII 名字纠成中文（实测
@@ -147,7 +189,7 @@ node node_modules\vite\bin\vite.js build
 **adb daemon 日志目录**：内置 adb 36.0.0 起 daemon 时必定写 `<TEMP>\adb.log`。
 某些机器上这个路径对 detached daemon 不可写，会报
 `cannot open adb.log: Permission denied` 然后所有 adb 命令都连不上、设备「凭空消失」。
-`main.py` 的 `_adb_devs()` 会在 `start-server` 真的失败时换到应用目录旁的
+`app/runtime/context.py` 的 `_adb_devs()` 会在 `start-server` 真的失败时换到应用目录旁的
 `_adb_tmp/`（见 `runtime_paths.adb_temp_dir()`）再试一次。注意不能用「Python 能不能
 写 adb.log」来判断，实测 Python 能写但 adb 仍失败，必须看 start-server 的返回码。
 
@@ -555,7 +597,7 @@ YouTube Music —— 只看规则日志（`AppUsagePeriod` 的 `usage_app`）挡
 10059 只认 `com.baidu.BaiduMap`。它们的 `apk` 也都写死到共享盘的 arm64 包，
 互不兜底。
 
-**出卡成功后一律不自动恢复系统时间**（`main.py` 的 `_keep_time_after_run`）。
+**出卡成功后一律不自动恢复系统时间**（`app/runtime/runner.py` 的 `_keep_time_after_run`）。
 这条规则对**所有卡**生效，不再是音乐卡 / 视频卡的特例：卡能看见的前提就是「设备时间
 还停在触发时刻」。后端收尾的默认动作是把 `auto_time` 置回 1，联网 NITZ 几秒内就把
 时钟拉回真实时间 —— 带存活期的卡（音乐卡 / 视频卡：置顶 15 分钟、存在 60 分钟）当场
@@ -836,7 +878,7 @@ sendTrainIntent`），**不需要 force-stop / 重启原子服务**。
 统一改成调用 `trip_environment.ensure_fans_pipeline(dev, r)`：已经是 `1` 直接过；
 为空但设备 root 就自动 `setprop` 并读回校验；既不为 1 又不是 root 才抛
 `UiError`，文案说明需要 root 而不是「需要 FANS ROM」这种用户改不了的事。
-`main.py` 里原来的 `unsupported_note` 分支保留（当前无调用点），文案同步改口径。
+`app/runtime/registry.py` 里原来的 `unsupported_note` 分支保留（当前无调用点），文案同步改口径。
 
 发件人也跟着这个属性走：`ensure_fans_pipeline` 把属性打开之后，
 `scenario_train_sms._sender()` 读到 `1` 就会用 `12306`（而不是
@@ -852,7 +894,7 @@ sendTrainIntent`），**不需要 force-stop / 重启原子服务**。
 `transfer_apps.ensure_real()` 就是干这个：`trigger_app` 为空且两个都没装时
 自动装滴滴（共享盘 `Didi_8.0.20_arm64.apk`，76MB 单 APK；支付宝是 388MB
 的 XAPK，装起来慢一个量级所以不做默认），装完按 `index_taxi_only.json` 出卡。
-`trigger_app` / `drop_other` 从 `main.py` 的 `train_transfer_ride` 参数
+`trigger_app` / `drop_other` 从 `app/runtime/registry.py` 的 `train_transfer_ride` 参数
 经 `scenario_train_transfer` → `scenario_train_card` → `scenario_train_sms`
 一路透传。同车次旧短信撞 `saveTrainData:has cache` 时，
 `scenario_train_sms.write_and_parse()` 会自动删旧短信 + 把时间推到发车 400 天后
@@ -1045,7 +1087,7 @@ intent 被 TACS 的 intentDefinition 白名单过滤（213 条白名单里没有
 > 投递后用 `_ensure_intent_defined` 按 method 查 `content://com.transsion.tcs.channel.provider/
 > atomicCheckIntentId/<intentId>`（任一候选 result=1 通过，全 result=0 直接 `UiError`
 > 说明是 TACS 定义表缺行/filter by intentDefinition，而不是干等超时只剩「桌面没有看到卡片」；
-> 查询无结果按未知跳过）。单测 `tools/test_cross_region.py`。
+> 查询无结果按未知跳过）。单测 `tests/test_cross_region.py`。
 
 也可以直接命令行跑（绕过后端）：`python scenario_cross_region.py --method mock_city_1148`，
 `--method` 仍认原来的四个值。
@@ -1258,7 +1300,7 @@ ci.inject(dev, r, ci.INTENT_OUTAGE,
 7. `finally`：恢复网络 → `am force-stop atomicbrain`（query 注入只活在进程里）→
    `dumpsys battery reset` → 还原时区/国家
 
-默认目标日 **2026-12-02**（`main.py` 注册表）；KPLC 只发布未来约 5 天的公告，
+默认目标日 **2026-12-02**（`app/runtime/registry.py` 注册表）；KPLC 只发布未来约 5 天的公告，
 换日前先 `kplc_api.fetch()` 确认当天有公告。**注意**：写进去的公告只是「让规则引擎有
 本地缓存可读」，规则的 ability 评估、`d.c()` 的 STRONG 判定、TPK 渲染仍然全是真的。
 
@@ -1584,7 +1626,7 @@ am start-service --user 0 -n com.transsion.atomicbrain/.debug.DebugService \
 > 能成功并落盘 `/data/property/persistent_properties`，`IS_FANS_ROM` 每次现读属性，
 > 不重启 atomicbrain 就生效。所以 `scenario_flight` 的真实链路入口现在先调
 > `trip_environment.ensure_fans_pipeline(dev, r)` 自动补齐，补不上（没 root）才报错。
-> `main.py` 的 `_device_fans()`（10 秒缓存）读到的仍是跑之前的原始状态，只用于前端展示。
+> `app/runtime/context.py` 的 `_device_fans()`（10 秒缓存）读到的仍是跑之前的原始状态，只用于前端展示。
 
 `mode=auto`（默认）先走真实链路，没出卡再自动降级直投；
 `mode=sms` 只走真实链路（先自动补 fans 属性；没 root 补不上就报错，不会静默降级）。
@@ -1780,7 +1822,7 @@ TPK 里 `onClickCard` 与 `onClickReserve` 是**同一个 action**：
 （不传 = 老的航班值机/延误行为），附属卡请务必传自己的 `CARD_KEYWORDS` 并把 `probe_words=()`。
 
 另外两条同样会导致「出了卡却报没出」：
-- **场景跑完必须给 `r.pre_hit` 并 `r.confirm()`。** `main.py:_confirm_impl` 只认这两样；
+- **场景跑完必须给 `r.pre_hit` 并 `r.confirm()`。** `app/runtime/confirm.py:_confirm_impl` 只认这两样；
   少了它就跑满 90 秒重扫（重扫会把轮播划走）。`scenario_aviation_common.run_card` 已统一补上。
 - **`card_inject.wait_card` 返回的 box 必须是卡片本体框**（`card_probe.card_box()`），
   用 `find_widget()` 的整体框抠图会把「智慧建议」标题一起裁进素材。
@@ -2193,7 +2235,7 @@ Wi-Fi 开关打开但未连接时，TrainChinaUtils 会立即返回 fetchTrainSt
 （`Z=false`），只有检票口真的变了才补一张「变更」（`Z=true`）。所以常态不是
 「另一张卡」，而是同一张卡先出现的那一版。
 
-跑法（`main.py` 里把 `change: False` 放进场景的 `hidden`，由
+跑法（`app/runtime/registry.py` 里把 `change: False` 放进场景的 `hidden`，由
 `_allowed_params` 自动带成默认值，前端不用多一个开关）：
 
 ```bash
@@ -2728,7 +2770,7 @@ TPK `serviceId=66071`）派发的一张**蓝色底图自绘卡片**。
   `TpkServiceCard onCardTrigger` 含 `Knowledge`（≥ 1）—— 轮播没转到蓝卡那帧时靠它兜底，
   与智能路况卡「判定走 logcat」同源。
 
-任一成立即算出卡。因此 `main.py` 里这个场景**故意不声明 `card_keywords`**，
+任一成立即算出卡。因此 `app/runtime/registry.py` 里这个场景**故意不声明 `card_keywords`**，
 自动识别会直接跳过（按已触发处理），由模块自己判定并 `emit` 一条 card 事件。
 静态 UI 图取自真机节点日截图的蓝卡本体（按蓝色像素紧框裁切），抠成 512×512
 透明圆角 `web-src/public/cards/personal_knowledge.png`，登记在 `cardArt.ts`。
@@ -2869,7 +2911,7 @@ I/SuggestionServiceCard: [...AITIPS_STORAGE...] onShow ... index:0
   避免新旧图字节相同被重复文件扫描器抢位）；只有残留自己撑破「图片总量 < 总容量 10%」
   这道闸门才 `rm -rf` 重来，且删完必须补一次 `scan_volume`——否则 MediaStore 里已删
   条目的 `_size` 还在，`_image_bytes()` 会虚高（实测删完仍报 0.09GB，补扫后才是 0.01GB）。
-- **认到卡不等于入库**：`_wait_card()` 命中后必须再调一次 `r.confirm()`。`main.py` 的
+- **认到卡不等于入库**：`_wait_card()` 命中后必须再调一次 `r.confirm()`。`app/runtime/confirm.py` 的
   `_confirm_impl` 才是「截图 → `make_card_art.cutout_png` → `card_gallery.record`」的执行者，
   它靠场景塞的 `r.pre_hit` 短路入库、不再重扫；只设 `pre_hit` 不调 `confirm()`，卡片库里
   永远没有实拍图（`/api/cards` 查不到这条），前端只能退回 `cardArt.ts` 的设计稿。
@@ -2965,7 +3007,7 @@ LK7k 上这批行全部可见，也因此直接读出了发卡判定规则。
 的参数，找不到才退回 `trigger_no`。图片省存储卡就是这么把「存储档位」顶上去的：
 它的频控在 PhoneMaster 自己的 sp 里（同档 3 天 / 换档 7 天 / noClickCount≥3 时 2 天），
 跟「测第几次 → 顺延设备日期」没关系，场景默认 `pm clear PhoneMaster` 已把频控复位，
-所以 `main.py` 在注入之后又把 `trigger_no` 从它的参数表里摘掉了
+所以 `app/runtime/registry.py` 在注入之后又把 `trigger_no` 从它的参数表里摘掉了
 （`_allowed_params` 仍放行这个键；`auto_retry` 保留 —— 这张卡跑得慢、卡位又常被天气卡
 挤掉，要不要自动重试值得让人自己勾）。
 
@@ -3035,7 +3077,7 @@ adb shell settings put system system_locales "ar-EG,zh-Hans-CN,en-GB,en-US"
 
 ## 新增场景
 
-在 `main.py` 的 `SCENARIOS` 里加一项即可，前端会自动出现在目录里，通常不用改
+在 `app/runtime/registry.py` 的 `SCENARIOS` 里加一项即可，前端会自动出现在目录里，通常不用改
 HTML / CSS / JS。除 `id / title / tag / desc / params / specs` 外，可按需加：
 
 | 字段 | 作用 |
@@ -3079,7 +3121,7 @@ HTML / CSS / JS。除 `id / title / tag / desc / params / specs` 外，可按需
 想一次把全部重要日类型都预置好（每种类型首轮仍会打开一次日历），可运行：
 
 ```bash
-python seed_important_days.py
+python tools/seed_important_days.py
 ```
 
 会依次处理生日、纪念日、考试日、观演日、重要日提醒；已有 fixture 的类型自动跳过。
@@ -3088,7 +3130,7 @@ python seed_important_days.py
 想重置某台设备的 fixture，删掉 `fixtures.json` 对应条目即可；
 
 ```bash
-python -c "import fixtures; fixtures.clear()"
+python -c "from app.domain import fixtures; fixtures.clear()"
 ```
 
 会清空所有设备的登记，下次运行重新走 UI 建 fixture。
@@ -3154,10 +3196,10 @@ desktop\run.ps1 -Dev                 # 开发路径：先起 Vite，窗口指 52
 | 命令 | 产物 | 说明 |
 |---|---|---|
 | `desktop\build.ps1` | `desktop\bin\Release\net10.0-windows\手机遥控台.exe` | 只编译 C# 宿主，约 330 KB |
-| `python build_exe.py` | `dist\手机遥控台\`（目录式，~264 MB） | 含 Python 后端与 ffmpeg/adb/scrcpy |
-| `python release.py` | `dist\release\phone-remote-setup-v<版本>.exe` | 把上面两者拼成安装包 |
+| `python tools/build/build_exe.py` | `dist\手机遥控台\`（目录式，~264 MB） | 含 Python 后端与 ffmpeg/adb/scrcpy |
+| `python tools/build/release.py` | `dist\release\phone-remote-setup-v<版本>.exe` | 把上面两者拼成安装包 |
 
-`build_exe.py` 会把 C# 宿主连同 `app.ico` 复制到 onedir 根目录，Python 后端进
+`tools/build/build_exe.py` 会把 C# 宿主连同 `app.ico` 复制到 onedir 根目录，Python 后端进
 `_internal/`，装完双击根目录那个 333 KB 的 exe 就是桌面窗口。
 
 宿主读图标按「exe 同目录 `app.ico` → 内嵌资源 → 系统默认」三级回退，
@@ -3184,7 +3226,7 @@ dotnet build desktop\PhoneRemote.Desktop.csproj -c Release
 powershell -NoProfile -ExecutionPolicy Bypass -File desktop\build.ps1   # 会顺带拷 app.ico
 ```
 
-改完用 `dev-preview.cmd` 开一次窗口确认能加载页面，再跑 `python release.py --skip-build`
+改完用 `dev-preview.cmd` 开一次窗口确认能加载页面，再跑 `python tools/build/release.py --skip-build`
 只重打安装包。**不要手改 `dist/` 里的产物**，它们下次构建就被覆盖了。
 
 ## 打包 / 发版 / 升级
@@ -3192,8 +3234,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File desktop\build.ps1   # 会顺
 ### 构建产物
 
 ```
-python build_exe.py            # 目录式：dist/手机遥控台/（推荐）
-python build_exe.py --onefile  # 单文件：dist/手机遥控台.exe（旧方式，~200 MB）
+python tools/build/build_exe.py            # 目录式：dist/手机遥控台/（推荐）
+python tools/build/build_exe.py --onefile  # 单文件：dist/手机遥控台.exe（旧方式，~200 MB）
 ```
 
 目录式的 `手机遥控台.exe` 只有 ~8 MB，其余都在 `_internal/`。**这是增量升级的前提**：
@@ -3206,7 +3248,7 @@ python build_exe.py --onefile  # 单文件：dist/手机遥控台.exe（旧方�
 ### 发版（一条命令）
 
 ```
-python release.py
+python tools/build/release.py
 ```
 
 按顺序做四件事：
@@ -3215,7 +3257,7 @@ python release.py
    （没有就拒绝发版，防止忘了写更新日志）；
 2. 如果 `web-src/` 的源码比 `web/` 的产物新，自动跑一次 `npm run build`
    （改完前端忘了构建，否则会带着旧界面发出去）；
-3. `python build_exe.py` 重新构建 onedir，并写出 `_manifest.json`（每个文件的 sha256）；
+3. `python tools/build/build_exe.py` 重新构建 onedir，并写出 `_manifest.json`（每个文件的 sha256）；
 4. 用 Inno Setup 编译 `installer/phone-remote.iss` → `dist/release/setup_v<版本>.exe`；
 5. 推到共享盘渠道 `phone-remote-release/`：
    ```
@@ -3232,11 +3274,11 @@ python release.py
 常用开关：
 
 ```
-python release.py --skip-build        # 已构建过，只重打安装包/重推清单（也不检查前端）
-python release.py --no-setup          # 只更新增量渠道，不重打安装包
-python release.py --dry-run           # 只打印这次会上传哪些 blob，不写文件
-python release.py --prune             # 清掉没有清单引用的旧 blob（保留最近 5 版）
-python release.py --to D:\tmp\rel     # 推到别的目录（本地测更新用）
+python tools/build/release.py --skip-build        # 已构建过，只重打安装包/重推清单（也不检查前端）
+python tools/build/release.py --no-setup          # 只更新增量渠道，不重打安装包
+python tools/build/release.py --dry-run           # 只打印这次会上传哪些 blob，不写文件
+python tools/build/release.py --prune             # 清掉没有清单引用的旧 blob（保留最近 5 版）
+python tools/build/release.py --to D:\tmp\rel     # 推到别的目录（本地测更新用）
 ```
 
 渠道默认是共享盘，可用环境变量 `PHONE_REMOTE_UPDATE_URL` 覆盖（http/https
@@ -3364,11 +3406,14 @@ npm run dev       # 可选：热更新调试，5273 端口，/api 自动代理�
 | `scenario_life_card.py` | 生活：导航（高德 / 腾讯 / 百度）/ 听歌 / 视频 / 音乐 / 听书七张卡。一套 `CARDS` 配置驱动：装包（含 ABI 预检）→ mock 国家码 CN 并重启 brain → 设系统时间 → 发 `AppSuggestEvent` → 读 `TAB.*` 日志定位失败的那个 ability → 按编号补救（21 时钟推过「上次出卡+间隔」/ 22 推日期 / 26 攒前台时长 + HOME 结算 / 18 投 HEADSET_PLUG / 57 暂停 / 29 mock 国家码）→ 回桌面盯小部件。QQ 音乐因只有 v7a 库，64 位机上会直接给出 ABI 不匹配的说明 |
 | `locale_kit.py` | 三语词表与解析：月份/星期/阿拉伯-印度数字归一化、日期格候选、UI 标签表、RTL 方向判定 |
 | `locale_switch.py` | 触发语言切换：`cmd locale set-device-locale` 即时生效（不重启），并还原语言列表；老系统退回重启路径 |
-| `seed_important_days.py` | 一次性预置生日/纪念日/考试/观演日/重要日五类 fixture |
-| `main.py` | 入口：零依赖 Web 后端（**只绑 127.0.0.1**）+ 场景注册表 + 自动开浏览器 |
+| `tools/seed_important_days.py` | 一次性预置生日/纪念日/考试/观演日/重要日五类 fixture |
+| `main.py` | 兼容入口（薄）：转发到 `app/server.py`；旧的 `python main.py ...` 命令照常可用 |
+| `app/server.py` / `app/runtime/*` | HTTP 服务（**只绑 127.0.0.1**）+ 场景注册表/设备上下文/确认入库/执行调度 |
+| `app/devices/` `app/cards/` `app/domain/` `app/infra/` | 设备控制、卡片链路、领域数据、基础设施（详见文首「代码结构」） |
+| `app/scenarios/` | 52 个场景模块（沿用 `scenario_*.py` 命名） |
 | `web/` | 前端**构建产物**（`index.html` + `assets/`）：场景目录 + 工作台 + 实时画面，深浅双主题 |
 | `web-src/` | 前端源码：Vue 3 + TypeScript + SCSS + Vite；改前端只改这里，再 `npm run build` |
-| `assets/app.ico` | 应用图标（9 个尺寸，16~256），`build_exe.py` 打包时自动带走 |
+| `assets/app.ico` | 应用图标（9 个尺寸，16~256），`tools/build/build_exe.py` 打包时自动带走 |
 | `assets/icon-source.jpg` | 图标源图：库洛米插画 |
 | `tools/make_icon.py` | 由源图重新生成 `app.ico` / `app.png`（`python tools/make_icon.py`） |
 | `tools/gms_guard.py` | **LK7k 防自动重置守护**：GMS 被重新启用就再次 `pm disable-user`，同时盯前台窗口，命中 ZTP `FactoryResetActivity` 就按 BACK。`--once` 单次排查，默认常驻；日志 `_gms_guard/guard.log` |

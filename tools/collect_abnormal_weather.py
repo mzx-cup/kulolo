@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from phone_ctl import Device
+from app.devices.phone_ctl import Device
 
 # Code, Chinese label, native Dev Tools entry, dropdown position.
 CASES = (

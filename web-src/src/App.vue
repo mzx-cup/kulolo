@@ -321,6 +321,8 @@ export default defineComponent({
      *  新页 enter 时它才真正挂载，此刻量 .device-panel 才量得到——
      *  不能用 watch+nextTick，那时旧页还在淡出、新页尚未插入。 */
     function onPageEnter(): void {
+      // 两页内容高度不同，沿用前一页的滚动位置会让新页标题落到顶栏下面。
+      window.scrollTo({ top: 0, behavior: "instant" });
       if (state.dockPage === "trigger") {
         void nextTick(() => syncSideHeight());
       } else {

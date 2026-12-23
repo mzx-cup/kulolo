@@ -73,8 +73,8 @@ export default defineComponent({
   <aside class="panel device-panel reveal" style="--i: 3">
     <div class="panel-head">
       <div class="panel-title">
+        <svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><path d="M10 18.5h4"/></svg>
         <h3>实时画面</h3>
-        <span class="head-note">device</span>
       </div>
       <!-- 手动刷新一张截图（之前这里误绑成了「查看大图」） -->
       <button
@@ -94,6 +94,7 @@ export default defineComponent({
       </button>
     </div>
 
+    <p v-if="state.snWarning" class="sn-warning" role="alert">{{ state.snWarning }}</p>
     <div class="device-body">
       <div class="device">
         <div id="device-screen" ref="screen" class="device-screen" :class="{ 'has-shot': state.hasShot, swap: state.shotSwap }" @click="onScreenClick">
@@ -102,10 +103,19 @@ export default defineComponent({
           <span class="scan" aria-hidden="true" />
           <span class="live-badge"><i />LIVE</span>
           <span class="screen-hint">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="7" y="2.8" width="10" height="18.4" rx="2.4" /><path d="M10.5 5.5h3" />
-            </svg>
-            <span>尚未截图</span>
+            <span class="screen-emblem" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <g v-if="state.connected">
+                  <rect x="9" y="4" width="18" height="28" rx="4"/>
+                  <path d="M16 28h4M14 16h8m-4-4v8"/>
+                </g>
+                <g v-else>
+                  <path d="M11 14h14v6a6 6 0 0 1-6 6h-2a6 6 0 0 1-6-6zM13 14V5h10v9M16 8v2m4-2v2M18 26v6"/>
+                </g>
+              </svg>
+            </span>
+            <b>{{ state.connected ? "等待截图" : "等待设备连接" }}</b>
+            <span>{{ state.connected ? "可点击右上角刷新" : "请用 USB 数据线连接手机" }}</span>
           </span>
           <button id="btn-expand" class="expand-btn" type="button" title="放大查看" aria-label="查看大图" :hidden="!state.hasShot" @click.stop="openLightbox">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -115,8 +125,8 @@ export default defineComponent({
         </div>
       </div>
 
-      <p id="shottag" class="shottag">{{ state.shotTag }}</p>
-      <p id="dev-meta" class="dev-meta">{{ state.devMeta }}</p>
+      <p v-if="state.hasShot" id="shottag" class="shottag">{{ state.shotTag }}</p>
+      <p v-if="state.connected || state.devMeta !== '等待设备接入…'" id="dev-meta" class="dev-meta">{{ state.devMeta }}</p>
 
       <!-- 设备指标：电量 + 系统版本（读不到就整条隐藏） -->
       <div v-if="hasBattery || hasAndroid" class="dev-stats">
@@ -194,7 +204,20 @@ export default defineComponent({
         <span v-if="state.restoreLocaleText" class="time-state" aria-live="polite">{{ state.restoreLocaleText }}</span>
       </div>
 
-      <p class="device-tip">点击画面可放大查看</p>
+      <p v-if="state.hasShot" class="device-tip">点击画面可放大查看</p>
     </div>
   </aside>
 </template>
+
+<style scoped>
+.sn-warning {
+  margin: 4px 12px 8px;
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  background: rgba(244, 133, 84, .12);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+</style>

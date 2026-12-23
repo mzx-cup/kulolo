@@ -4,13 +4,13 @@
 
 /* ── 响应式 ─────────────────────────────────────────────────────── */
 @media (max-width: 1440px) {
-  :root { --dock-w: clamp(240px, 20vw, 280px); --catnav-w: clamp(220px, 16vw, 260px); }
+  :root { --dock-w: clamp(240px, 20vw, 280px); --catnav-w: clamp(232px, 18vw, 260px); }
 }
 
 @media (max-width: 1280px) {
   /* 中窄屏：工作区内部设备舱收窄，保持右列 */
   .workspace {
-    grid-template-columns: minmax(0, 1fr) minmax(220px, 260px);
+    grid-template-columns: minmax(0, 1fr) clamp(220px, 20vw, 254px);
   }
 }
 
@@ -33,8 +33,8 @@
     position: static;
     max-width: none;
   }
-  .device-body { flex-direction: row; gap: 20px; align-items: flex-start; }
-  .device { flex: none; }
+  .workspace { grid-template-rows: auto; }
+  .catnav { height: calc(100dvh - var(--topbar-h) - 44px); }
 }
 
 @media (max-width: 900px) {
@@ -61,18 +61,13 @@
   .catnav-item { width: auto; flex: none; white-space: nowrap; }
   .catnav-sub { display: none !important; }
   .catnav-foot { display: none; }
-  .device-body { flex-direction: column; }
-  .stage { min-height: 380px; }
-  .stage-title { flex: 1; }
-  .stage-dots { display: none; }
-  /* 别把 min-height 压到卡片之下：长结果文案换行时卡片会长高，
-     视口至少留出 pad 的余量，且用 padding 给上下留呼吸，避免居中的长卡片
-     顶部被 stage-head 盖住、底部贴住下方面板（就是「文字被遮一半」）。 */
-  .stage-viewport {
-    min-height: calc(var(--stage-card-h) + var(--stage-viewport-pad));
-    padding-block: 12px;
-  }
-  .stage-card.is-side { display: none; } /* 窄屏只显示中央卡，省空间 */
+  .catnav-fold, .catnav-toggle-all, .catnav-scroll .catnav-empty { display: none; }
+  .catnav-group { flex: none; }
+  .catnav-item-inner { padding-inline: 10px; }
+  .catnav-scroll { scrollbar-gutter: auto; }
+  .catnav-head { padding: 12px 15px 8px; }
+  .catnav .search { margin-bottom: 4px; }
+
 }
 
 @media (max-width: 620px) {
@@ -89,39 +84,22 @@
   .hdr-actions { gap: 5px; }
   .hdr-actions .btn { min-height: 36px; padding-inline: 9px; }
   .hdr-actions .btn .txt { display: none; }
+  .catnav-head { display: none; }
+  .catnav .search { margin: 11px 12px 4px; }
   #btn-scrcpy { font-size: 0; }
   .topbar-mid { order: 3; flex: 1 0 100%; margin-left: 0; }
   .devstatus { max-width: 100%; }
   .shell { padding: 12px 12px 26px; gap: 12px; }
   .page-trigger { gap: 12px; }
   .workspace { gap: 12px; }
-  .stage-card.is-center { padding: 20px 17px 17px; }
-  .stage-card-title { font-size: 20px; }
-  .stage-actions { flex-wrap: wrap; }
-  .stage-run { min-width: 0; }
   /* 参数浮层的宽度/位置由 ParamsPop.vue 按视口算好写进行内样式，
      这里不用再压宽度；只把贴边间距收一档，别糊住卡片 */
   .params-pop { padding: 13px 13px 11px; }
 }
 
-/* 矮屏：设备舱里的手机图收窄，舞台同步压矮，别把首屏挤得只剩一半 */
-@media (max-height: 820px) and (min-width: 1081px) {
-  :root { --stage-card-h: 340px; --stage-viewport-pad: 64px; }
-  .stage { min-height: 400px; }
-  .device-screen { max-width: 200px; }
-}
-@media (max-height: 740px) and (min-width: 1081px) {
-  :root { --stage-card-h: 296px; --stage-viewport-pad: 52px; }
-  .stage { min-height: 350px; }
-  .device-screen { max-width: 168px; }
-}
-
 // 矮屏把最近使用排成一行，给底部 Dock 留出间隔。
-@media (min-width: 1081px) and (max-height: 800px) {
-  .page-trigger .workspace { row-gap: 16px; }
-  .page-trigger .stage { gap: 10px; }
-  .page-trigger .stage-card { padding-block: 16px 14px; }
-  .page-trigger .stage-actions { margin-top: 12px; }
+@media (min-width: 1081px) and (max-height: 879px) {
+  .page-trigger .workspace { row-gap: 12px; }
   .page-trigger .recentbar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -134,5 +112,11 @@
     gap: 4px;
     margin: 0;
   }
-  .page-trigger .recentbar-track { padding-block: 4px; }
+  .page-trigger .recentbar-track { padding-block: 2px; }
+  .page-trigger .recentbar-card { padding-block: 8px; }
+}
+
+@media (min-width: 1081px) and (max-height: 779px) {
+  :root { --topbar-h: 60px; --work-gap: 12px; }
+  .shell { padding-top: 12px; }
 }

@@ -6,6 +6,11 @@
  * 只做「小字标注」，不带任何开关或行为。 */
 export type ScenarioEnv = "prod" | "test";
 
+export function cardLabel(card: { id: string; env?: string; freq?: unknown }): string {
+  const limit = card.id === "theme_recommend_171" ? "每天 1 次" : card.freq ? "有频控" : "";
+  return [envLabel(card.env), limit].filter(Boolean).join(" · ");
+}
+
 export const ENV_LABEL: Record<ScenarioEnv, string> = {
   prod: "正式环境",
   test: "测试环境",

@@ -3,7 +3,7 @@ import { STORAGE_KEYS, writeText } from "@/lib/storage";
 
 /* 各主题对应的 meta[theme-color] 色值 */
 const META_COLOR: Record<string, string> = {
-  dark: "#0b0610",
+  dark: "#11111c",
   light: "#fdf4f8",
   rose: "#0f0610",
   mint: "#081010",
@@ -29,7 +29,7 @@ export const THEMES: {
   a1: string;
   a2: string;
 }[] = [
-  { id: "dark", label: "午夜粉", desc: "近黑紫调 + 樱粉", bg: "#0e0814", a1: "#ffd6ea", a2: "#c3a6ff" },
+  { id: "dark", label: "午夜粉", desc: "近黑紫调 + 樱粉", bg: "#11111c", a1: "#ffd6ea", a2: "#c3a6ff" },
   { id: "light", label: "象牙纸感", desc: "奶油白 + 草莓粉", bg: "#fdf4f8", a1: "#f06a99", a2: "#7a5cc4" },
   { id: "rose", label: "夜幕草莓", desc: "深底 + 草莓红", bg: "#120814", a1: "#ffc1d0", a2: "#ff8fab" },
   { id: "mint", label: "雾隐薄荷", desc: "深底 + 薄荷绿", bg: "#0a1414", a1: "#b8f8e4", a2: "#b6a8ff" },

@@ -49,10 +49,10 @@ try {
         }
         Write-Output "BACKEND=reused $reuse"
     } else {
-        & $BuildPython build_exe.py --out $backend
+        & $BuildPython tools/build/build_exe.py --out $backend
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
-    $version = (& $BuildPython -c "import app_version; print(app_version.VERSION)").Trim()
+    $version = (& $BuildPython -c "from app.infra import app_version; print(app_version.VERSION)").Trim()
     & $dotnet publish desktop/PhoneRemote.Desktop.csproj -c Release -r win-x64 --self-contained true "-p:Version=$version" "-p:RestoreConfigFile=$nugetConfig" -o $app
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $src = if ($SkipBackend) { Join-Path $root 'dist/手机遥控台' } else { Join-Path $backend '手机遥控台' }
@@ -67,7 +67,7 @@ try {
         Write-Output "VERSION=$version"
         exit 0
     }
-    & $BuildPython -c "from pathlib import Path; import app_version, release, sys; v=app_version.VERSION; setup=release.build_setup(v, Path(sys.argv[1]).resolve(), f'phone-remote-setup-v{v}'); release.write_github_manifest(v, setup)" $app
+    & $BuildPython -c "from pathlib import Path; import sys; from app.infra import app_version; from tools.build import release; v=app_version.VERSION; setup=release.build_setup(v, Path(sys.argv[1]).resolve(), f'phone-remote-setup-v{v}'); release.write_github_manifest(v, setup)" $app
     exit $LASTEXITCODE
 } finally {
     Pop-Location

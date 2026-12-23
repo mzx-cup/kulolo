@@ -1,7 +1,7 @@
 ; 手机遥控台 —— Inno Setup 6 安装脚本
 ;
-; 不要直接双击编译。用 `python release.py` 调它，release.py 会传进来：
-;   /DAppVersion=1.7.2          版本号（唯一来源是 app_version.py）
+; 不要直接双击编译。用 `python tools/build/release.py` 调它，release.py 会传进来：
+;   /DAppVersion=1.7.2          版本号（唯一来源是 app/infra/app_version.py）
 ;   /DSourceDir=dist\手机遥控台  onedir 产物目录
 ;   /DOutputDir=dist\release    安装包输出目录
 ;   /DSetupBaseName=setup_v1.7.2

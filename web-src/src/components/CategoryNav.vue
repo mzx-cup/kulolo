@@ -16,7 +16,7 @@ import { openCardZoom, previewUrl } from "@/actions/cards";
 import { oobeBlockReason } from "@/actions/oobe";
 import { capsOf } from "@/actions/multi";
 import { iconBody } from "@/lib/icons";
-import { envLabel } from "@/lib/env";
+import { cardLabel } from "@/lib/env";
 
 /**
  * 左侧场景中心。
@@ -28,8 +28,6 @@ import { envLabel } from "@/lib/env";
  *   · 点条目其余部分 → 选中该场景
  *   · 顶部「全部展开 / 全部收起」一键切换
  *
- * 注意：缩略图放大是本组件提供的唯一「看大图」入口 —— 右侧的
- * 「卡片实拍」面板已经删掉了，避免同一张图有两个入口。
  */
 export default defineComponent({
   name: "CategoryNav",
@@ -44,19 +42,19 @@ export default defineComponent({
      * 三十条就是 120 次 artFor —— 每次都要查多语言表、再查实拍记录，滚动时
      * 每次重渲染都白算一遍。现在跟着 sections 一起算，只有分组或实拍数据
      * 变了才重算。 */
-    const sections = computed(() =>
-      state.groups.map((g) => ({
-        group: g,
-        count: g.list.length,
-        closed: isGroupClosed(g.name, searching.value),
-        items: (g.list as ScenarioView[]).map((s) => ({
-          sc: s,
-          // 30px 的方块，2 倍屏 60px 就够；96 是留一点余量给缩放动画
-          thumb: previewUrl(s.id, 96),
-          blocked: Boolean(oobeBlockReason(s, capsOf(state.selectedSerial))),
-        })),
-      })),
-    );
+    const sections = computed(() => {
+      const matches = searching.value ? new Set(visible.value.map(s => s.id)) : null;
+      return state.groups.map(g => {
+        const items = (g.list as ScenarioView[])
+          .filter(s => !matches || matches.has(s.id))
+          .map(s => ({
+            sc: s,
+            thumb: previewUrl(s.id, 96),
+            blocked: Boolean(oobeBlockReason(s, capsOf(state.selectedSerial))),
+          }));
+        return { group: g, count: items.length, closed: isGroupClosed(g.name, searching.value), items };
+      }).filter(section => section.count);
+    });
 
     /** 全部收起时按钮变成「全部展开」 */
     const allClosed = computed(
@@ -122,7 +120,7 @@ export default defineComponent({
       onSelectItem,
       onThumb,
       iconBody,
-      envLabel,
+      cardLabel,
     };
   },
 });
@@ -132,12 +130,13 @@ export default defineComponent({
   <aside class="catnav" aria-label="场景中心">
     <div class="catnav-head">
       <div class="catnav-heading">
-        <span class="kicker">Library</span>
+        <svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 5v14M9 5v14M14 6l4-1 3 13-4 1z"/></svg>
         <h2>场景中心</h2>
       </div>
       <div class="catnav-head-right">
         <span class="count-badge" :title="'场景数量'">{{ totalText }}</span>
         <button
+          v-if="!searching"
           class="icon-btn sm catnav-toggle-all"
           type="button"
           :title="allClosed ? '全部展开' : '全部收起'"
@@ -169,7 +168,7 @@ export default defineComponent({
       <input
         id="cat-search"
         type="search"
-        placeholder="搜索场景、标签或描述"
+        placeholder="搜索场景、标签"
         autocomplete="off"
         spellcheck="false"
         aria-label="搜索场景"
@@ -191,7 +190,7 @@ export default defineComponent({
         :aria-pressed="state.activeFilter === 'all'"
         @click="onFilter('all')"
       >
-        <span class="catnav-dot" aria-hidden="true" />
+        <svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
         <span class="catnav-name">全部场景</span>
         <span class="catnav-count">{{ state.scenarios.length }}</span>
       </button>
@@ -219,6 +218,7 @@ export default defineComponent({
           <!-- 点这块：只展开 / 收起 -->
           <button
             type="button"
+            v-if="!searching"
             class="catnav-fold"
             :aria-expanded="!sec.closed"
             :aria-label="`${sec.closed ? '展开' : '收起'}${sec.group.name}`"
@@ -291,6 +291,7 @@ export default defineComponent({
               <button
                 type="button"
                 class="catnav-submain"
+                :aria-current="state.selected?.id === it.sc.id ? 'true' : undefined"
                 :title="it.sc.wip_note ? `${it.sc.title} · ${it.sc.wip_note}` : it.sc.title"
                 @click="onSelectItem(it.sc.id)"
               >
@@ -302,7 +303,7 @@ export default defineComponent({
                 </span>
                 <!-- 环境小字放标题下方单独一行：导航列只有 220~300px，和长标题挤一行时
                      会被裁掉，换行后标题不吃它宽度、小字也永远完整可见。 -->
-                <small v-if="envLabel(it.sc.env)" class="catnav-env" :class="'env-' + it.sc.env">{{ envLabel(it.sc.env) }}</small>
+                <small v-if="cardLabel(it.sc)" class="catnav-env" :class="'env-' + it.sc.env">{{ cardLabel(it.sc) }}</small>
               </button>
             </div>
           </div>

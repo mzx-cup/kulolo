@@ -490,7 +490,7 @@ internal sealed class PreviewWindow : Window
 
     private async Task<Uri?> ExistingSourceAsync(string root)
     {
-        var versionFile = Path.Combine(root, "app_version.py");
+        var versionFile = Path.Combine(root, "app", "infra", "app_version.py");
         var expected = System.Text.RegularExpressions.Regex.Match(
             File.ReadAllText(versionFile), "(?m)^VERSION\\s*=\\s*\"([^\"]+)\"").Groups[1].Value;
         // 与源码版共用已有服务，避免两个进程同时调度同一台手机。

@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import adbutils  # noqa: E402
 
-from phone_ctl import Device  # noqa: E402
+from app.devices.phone_ctl import Device  # noqa: E402
 
 
 # 按「关得越干净越靠前」排序。每一步都容错：某台机器没装某个包/命令不支持时，

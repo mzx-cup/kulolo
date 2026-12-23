@@ -3,7 +3,7 @@
 .trend-dates, .trend-presets { display: flex; align-items: center; gap: 8px; }
 .trend-dates label { display: flex; align-items: center; gap: 7px; color: var(--ink-3); font-size: 10px; }
 .trend-dates > span { color: var(--ink-4); }
-.trend-dates input, .history-filters input { min-height: 36px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--ink); font: 11px var(--sans); color-scheme: dark; }
+.trend-dates input, .history-filters input { min-height: 36px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--ink); font: 11px var(--sans); color-scheme: inherit; }
 .trend-dates input:focus-visible, .history-filters input:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 /* 「运行结果」下拉：原生 <select> 的选项浮层系统绘制、样式够不着，
    已换成 SelectMenu（.sel-btn 触发器 + .sel-menu 浮层）。这里只把触发器
@@ -111,7 +111,7 @@
 .history-day-line { flex: 1; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
 
 /* 每条记录一张小卡，宽屏自动铺 3 列（更密、信息更足） */
-.history-day-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; }
+.history-day-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 10px; }
 .history-row { position: relative; display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; grid-template-rows: auto auto; align-items: center; column-gap: 13px; row-gap: 7px; padding: 14px 15px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-2); overflow: hidden; transition: transform .22s var(--ease-spring), border-color .22s, background .22s, box-shadow .22s; }
 .history-row::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--g-tone, var(--amber)); opacity: .55; }
 .history-row:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--g-tone, var(--amber)) 40%, var(--line)); background: var(--panel-3); box-shadow: 0 14px 26px -20px rgba(0, 0, 0, .8); }
@@ -159,13 +159,13 @@
 .insights-toolbar .vbtn { padding: 7px 13px; font-size: 10px; color: var(--ink-3); }
 .save-indicator { font-size: 10px; color: var(--ink-4); }
 .metric-grid { gap: 16px; margin-bottom: 24px; }
-.metric-card { min-height: 154px; padding: 23px 24px; border-radius: 22px; box-shadow: var(--glass-inner), 0 12px 30px -24px rgba(0,0,0,.35); }
+.metric-card { min-height: 154px; padding: 23px 24px; border-radius: var(--radius-xl); background-color: var(--panel-solid); box-shadow: var(--glass-inner), 0 12px 30px -24px rgba(0,0,0,.35); }
 .metric-card > span { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
 .metric-card > span small { display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--line); border-radius: 9px; color: var(--amber); font-size: 16px; }
 .metric-card strong { margin-top: 14px; font-size: 37px; font-weight: 600; letter-spacing: -.04em; }
 .metric-card strong small { font-size: 12px; font-weight: 400; color: var(--ink-4); margin-left: 8px; letter-spacing: 0; }
 .metric-card strong.is-text { margin-top: 20px; font-size: 18px; letter-spacing: 0; }
-.metric-card em { margin-top: 13px; font-size: 10px; }
+.metric-card em { margin-top: 13px; font-size: 12px; }
 .metric-card.is-primary { border-color: color-mix(in srgb, var(--amber) 28%, var(--line)); }
 .metric-card.is-primary strong { color: var(--amber); }
 .metric-card i { left: 24px; right: 24px; height: 2px; bottom: 13px; box-shadow: none; }
@@ -186,7 +186,9 @@
 .chart-card footer { margin-top: 12px; padding-top: 13px; border-top: 1px solid var(--line); font-size: 10px; color: var(--ink-4); }
 .history-card { margin-top: 18px; padding: 26px; border-radius: 24px; }
 .history-list { margin-top: 18px; }
-.analytics-empty { min-height: 330px; border-radius: 24px; }
+.analytics-empty { min-height: 300px; border-radius: var(--radius-xl); }
+.analytics-empty .vbtn { background: var(--accent-grad); color: var(--on-accent); padding-inline: 20px; font-weight: 600; }
+.analytics-empty .vbtn:hover { color: var(--on-accent); filter: brightness(1.05); }
 @media (max-width: 1050px) {
   .cards-page { padding-top: 12px; }
   .metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -210,7 +212,7 @@
   .metric-card { min-height: 142px; padding: 16px 13px; }
   .metric-card > span { font-size: 10px; }
   .metric-card > span small { display: none; }
-  .metric-card em { font-size: 9px; }
+  .metric-card em { font-size: 11px; }
   .group-filter { width: auto; border: 0; }
   .group-filter .sel { max-width: 130px; }
   .group-filter .sel-btn { max-width: 130px; }

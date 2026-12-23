@@ -159,7 +159,7 @@ export async function runScenario(extra: Record<string, string | number> = {}, o
 
   const view = primarySerial();
   if (!view || !state.devices.some(d => d.serial === view)) {
-    toast("请先选择在线设备", true);
+    toast(state.snWarning || "请先选择在线设备", true);
     return;
   }
   const sid = state.selected.id;

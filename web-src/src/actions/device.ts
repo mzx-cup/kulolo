@@ -20,6 +20,11 @@ export async function refreshStatus(): Promise<void> {
     const s = await api.status();
     const conn = Boolean(s.connected);
     state.connected = conn;
+    const warning = s.snWarning || "";
+    if (warning && (warning !== state.snWarning || lastConnected === null)) {
+      toast(warning, true);
+    }
+    state.snWarning = warning;
 
     if (conn) {
       state.devTone = "on";
@@ -43,7 +48,7 @@ export async function refreshStatus(): Promise<void> {
       // （真没插线）。前者别摆成故障态，否则用户会去拔插线，反而更慢。
       const transient = Boolean(s.transient);
       state.devTone = transient ? "loading" : "off";
-      const label = transient
+      const label = warning ? "设备 SN 号重复" : transient
         ? "设备重连中…"
         : s.serial
           ? `设备异常 · ${s.serial}`
@@ -53,13 +58,13 @@ export async function refreshStatus(): Promise<void> {
       state.devAria = transient
         ? "设备正在重新连接。点击立即重新检测设备"
         : `${label}。点击重新检测设备`;
-      state.devMeta = transient ? "USB 重新枚举中…" : "等待设备接入…";
+      state.devMeta = warning ? "等待解除 SN 冲突" : transient ? "USB 重新枚举中…" : "等待设备接入…";
       state.battery = -1;
       state.batteryStatus = "";
       state.androidVer = "";
     }
 
-    if (lastConnected !== null && lastConnected !== conn) {
+    if (!warning && lastConnected !== null && lastConnected !== conn) {
       // 重连中是软态，不标红（第三个参数是「是否当成错误」）
       toast(
         conn

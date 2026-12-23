@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import phone_ctl  # noqa: E402
+import app.devices.phone_ctl as phone_ctl  # noqa: E402
 
 PATTERNS = ("knowledge", "PersonalKnow", "privacy", "Privacy", "kb_", "know_")
 

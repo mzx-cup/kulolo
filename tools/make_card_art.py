@@ -314,97 +314,17 @@ def cutout_rgb(rgb: np.ndarray, out_size: int = OUT_SIZE) -> Image.Image:
     return render(box, radius, thickness)
 
 
-def _trim_to_card(rgb: np.ndarray, tol: float = 48.0,
-                  max_shrink: float = 0.18,
-                  frac: float = 0.5) -> tuple[int, int, int, int] | None:
-    """把控件树框里多带的那圈壁纸/桌面削掉，收敛到卡片本体。
-
-    控件树给的框是小部件框，常比卡片本体大一圈（小部件内边距）。直接按框
-    裁，那圈壁纸会被烤进 alpha 内侧 —— defringe 只改 RGB 不动 alpha，救不了
-    不透明的壁纸。这里用「四角中位色 = 背景」做颜色键，然后**逐行 / 逐列**
-    统计背景占比：卡片本体压着的行几乎全非背景，纯壁纸的行接近全背景，
-    从四条边往里收到第一行「过半不是背景」为止。
-
-    为什么按行列比例而不是逐像素洪泛：卡片顶上常探出个吉祥物 / 装饰
-    （白色机器人头），逐像素连通域会把外接框撑回原样；按比例统计时它只占
-    那一行的一小截，过不了 50% 的线，不影响收敛。
-
-    返回 None 表示不可信（框本来就紧 / 背景与卡片同色 / 削得太多），
-    调用方沿用原框。
-    """
-    h, w, _ = rgb.shape
-    if h < 32 or w < 32:
-        return None
-    # 桌面轮播的下一张卡常在右侧/底部露出橙色，四角并非同一种背景。
-    # 用中段多数行列共同出现的边界定位主卡，避开文字和局部插画。
-    dx = np.median(np.abs(np.diff(rgb[h//4:3*h//4], axis=1)).max(axis=2), axis=0)
-    dy = np.median(np.abs(np.diff(rgb[:, w//4:3*w//4], axis=0)).max(axis=2), axis=1)
-    xs = np.flatnonzero(dx[int(w*.82):] > 16) + int(w*.82)
-    ys = np.flatnonzero(dy[int(h*.82):] > 16) + int(h*.82)
-    if len(xs) or len(ys):
-        right = max(int(w*.82), int(xs[0]) - 1) if len(xs) else w
-        bottom = max(int(h*.82), int(ys[0]) - 1) if len(ys) else h
-        return (0, 0, right, bottom)
-    k = max(2, min(8, min(h, w) // 20))
-    corners = np.concatenate([
-        rgb[:k, :k].reshape(-1, 3), rgb[:k, -k:].reshape(-1, 3),
-        rgb[-k:, :k].reshape(-1, 3), rgb[-k:, -k:].reshape(-1, 3)])
-    ref = np.median(corners, axis=0)
-    bg = np.abs(rgb - ref).max(axis=2) <= tol
-    if bg.mean() > 0.9:                    # 整块都是背景色，别乱削
-        return None
-
-    def first_inside(profile: np.ndarray) -> int | None:
-        idx = np.nonzero(profile < frac)[0]
-        return int(idx[0]) if len(idx) else None
-
-    def last_inside(profile: np.ndarray) -> int | None:
-        idx = np.nonzero(profile < frac)[0]
-        return int(idx[-1]) + 1 if len(idx) else None
-
-    rows, cols = bg.mean(axis=1), bg.mean(axis=0)
-    y0, y1 = first_inside(rows), last_inside(rows)
-    x0, x1 = first_inside(cols), last_inside(cols)
-    if None in (x0, y0, x1, y1):
-        return None
-    if x1 - x0 < w * 0.5 or y1 - y0 < h * 0.5:
-        return None
-    shrink = max(x0, y0, w - x1, h - y1) / float(min(w, h))
-    if shrink > max_shrink:                # 削掉太多，多半是背景判断错了
-        return None
-    return (int(x0), int(y0), int(x1), int(y1))
-
-
 def cutout_png(png: bytes, box: tuple[int, int, int, int] | None = None,
                out_size: int = OUT_SIZE) -> bytes:
-    """后端入口：整屏 PNG → 裁出卡片区 → 抠成透明圆角 PNG（返回 bytes）。
-
-    `box` 是控件树里量到的**卡片本体紧框** (left, top, right, bottom)。
-    传了就按它直接画圆角（不猜描边）—— 这是最可靠的路径：框来自 uiautomator
-    的实测 bounds，比任何像素算法都准；淡色卡片（如重要日提醒的白底卡）没有
-    那道亮色描边，靠 top-hat 会认不出而留一整块不透明，反而更脏。
-    """
-    import io
-
-    im = Image.open(io.BytesIO(png)).convert("RGB")
+    """已定位的实拍用统一裁切流程。未提供位置的素材继续按描边识别。"""
     if box is not None:
-        x1, y1, x2, y2 = box
-        # 直接裁到紧框，不留呼吸：几何画圆角不需要描边，留边反而把桌面壁纸
-        # 也带进图里
-        im = im.crop((max(0, x1), max(0, y1),
-                      min(im.width, x2), min(im.height, y2)))
-        rgb = np.asarray(im).astype(np.float32)
-        # 控件树的框是小部件框，常比卡片本体大一圈（小部件内边距）。再按四角
-        # 背景色收敛一次，否则那圈壁纸会被当成卡片内容画进 alpha 内侧。
-        tight = _trim_to_card(rgb)
-        if tight is not None:
-            tx0, ty0, tx1, ty1 = tight
-            rgb = rgb[ty0:ty1, tx0:tx1]
-        h, w, _ = rgb.shape
-        art = _render_boxed(rgb, (0, 0, w, h), min(w, h) * 0.14, 0, out_size)
-    else:
-        rgb = np.asarray(im).astype(np.float32)
-        art = cutout_rgb(rgb, out_size=out_size)
+        if __package__ in (None, ""):
+            import sys
+            sys.path.insert(0, str(ROOT))
+        from app.cards.card_art_worker import render
+        return render(png, box, size=out_size)
+    rgb = np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(np.float32)
+    art = cutout_rgb(rgb, out_size=out_size)
     buf = io.BytesIO()
     art.save(buf, format="PNG", optimize=True)
     return buf.getvalue()
@@ -485,11 +405,8 @@ def run_offline(src: Path, out_name: str, box) -> None:
     x1, y1, x2, y2 = box
     ratio = (x2 - x1) / max(1, y2 - y1)
     if not 0.75 <= ratio <= 1.33:
-        # _render_boxed 会把非正方的裁切补成正方（用边缘像素填充），框越扁
-        # 补出来的死区越大。桌面智慧建议的卡片本体是 486x486 的正方，锁屏
-        # 那种「一条横卡」补完上下会各留一大块底色，提醒一句别当成 bug。
         print(f"提示：--box 是 {x2 - x1}x{y2 - y1}（{ratio:.2f}:1），不是正方；"
-              f"产物会补成 512x512，短边那侧会有一片卡片底色")
+              f"产物会补成 512x512，短边两侧留透明边")
     art = Image.open(io.BytesIO(cutout_png(png, box=box)))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     dst = OUT_DIR / f"{out_name}.png"

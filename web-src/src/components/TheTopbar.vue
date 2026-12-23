@@ -21,9 +21,8 @@ export default defineComponent({
     /** 点击外部区域关闭主题菜单 */
     function onDocClick(e: MouseEvent): void {
       if (!themeMenuOpen.value) return;
-      const t = e.target as Node | null;
-      const el = e.currentTarget as HTMLElement;
-      if (!el.contains(t)) themeMenuOpen.value = false;
+      if (e.target instanceof Element && e.target.closest(".theme-menu, #theme-toggle")) return;
+      themeMenuOpen.value = false;
     }
 
     /** Esc 收起浮层并把焦点还给触发球 —— 和 SelectMenu 的键盘行为对齐，

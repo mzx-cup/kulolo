@@ -271,6 +271,12 @@ const LANG_ART: Record<string, CardLangArt[]> = {
     { lang: "en", label: "English", src: "./cards/power_outage_en.png", alt: "停电预警卡片（英文）：Power Outage Alert「Tomorrow / 09:00-17:00 / Prepare backup power in advance」" },
     { lang: "ar", label: "العربية", src: "./cards/power_outage_ar.png", alt: "停电预警卡片（阿拉伯语）：تحذير انقطاع التيار「غداً / ٠٩:٠٠-١٧:٠٠ / يرجى تجهيز مصدر طاقة احتياطي مسبقاً」", note: "mock 直投采图 · TPK 没有 i18n，阿语文案由脚本填入" },
   ],
+  unsent_sms_171: [
+    { lang: "zh", label: "实拍", src: "./cards/unsent_sms_171.png", alt: "有短信未发送，重新发送" },
+  ],
+  theme_recommend_171: [
+    { lang: "zh", label: "实拍", src: "./cards/theme_recommend_171.png", alt: "主题推荐卡片，开心，落日树影背景" },
+  ],
   power_outage_warning_171: [
     { lang: "zh", label: "72 小时实拍", src: "./cards/power_outage_171_72.png", alt: "17.1 停电预警 72 小时样式：具体日期与水龙头底图" },
     { lang: "en", label: "English", src: "./cards/power_outage_171_72_en.png", alt: "72-hour power outage warning" },
