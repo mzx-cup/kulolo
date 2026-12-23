@@ -43,7 +43,7 @@ cd web-src && npm run build            # 前端改动后重建 web/
 
 **模块边界由测试守住**：`tests/test_architecture.py` 用 AST 检查 `app/` 的导入——叶子包不得导入 `app.runtime`/`app.server`，runtime 各层只能向下依赖，所有包的 `__init__.py` 不写 import。修改代码时若触发失败，优先调整归属而不是放宽检查。
 
-**给 AI 代理改代码**：项目约定见 `AGENTS.md`；改完至少跑 `python tools/check.py` 对应一侧。与视图无关的规则（例如舞台滚轮策略）抽到 `web-src/src/lib/` 的纯函数里，并用 `web-src/tests/*.test.ts` 的 `node --test` 用例覆盖，便于定位回归。
+**给 AI 代理改代码**：项目约定见 `AGENTS.md`；改完至少跑 `python tools/check.py` 对应一侧。与视图无关的规则（例如舞台滚轮策略）抽到 `web-src/src/lib/` 的纯函数里，并用 `web-src/tests/*.test.ts` 的 `node --test` 用例覆盖，便于定位回归。现有前端用例还锁住两类产品资产规则：`cardArt.test.ts` 检查静态卡片引用、各语言/版本顺序与回退，`cardGallery.test.ts` 用真实 `zoomGallery` 状态验证「实拍只追加在素材末尾、不替换设计稿」。
 
 
 **卡片自动识别 + 自动归位**
@@ -3241,6 +3241,16 @@ python tools/build/build_exe.py --onefile  # 单文件：dist/手机遥控台.ex
 目录式的 `手机遥控台.exe` 只有 ~8 MB，其余都在 `_internal/`。**这是增量升级的前提**：
 改代码时只有 exe（和 `_internal/web`）变字节，ffmpeg / adb / scrcpy 那些大文件
 一个字节都不动，升级时不用重下。
+
+### 打包产物的最小冒烟
+
+构建后先对**打包产物本身**验收，不能只看源码测试：
+
+1. `dist\手机遥控台\手机遥控台.exe --version` 应输出当前版本且退出码为 0；
+2. 把 `PHONE_REMOTE_STATE` 指到一个空的临时目录，以 `--no-open --port <不冲突端口>` 启动，不要使用或重启 8765 的在用实例；
+3. 请求 `/api/health`、`/api/version`、`/api/scenarios`、`/api/status` 均返回 200，`/api/version` 的 `frozen` 为 `true`、版本号一致；首页引用新 bundle，静态 `/cards/*.png` 与 `?w=96` 的 WebP 缩略图都能从 frozen 资源返回；
+4. 对比 `_internal/web` 与源 `web/`：文件数一致且逐文件 SHA-256 相同（UI 素材不能缺）；`_manifest.json` 的版本、文件数、大小和根 exe 的 SHA-256 应对得上；
+5. 结束时只终止本次启动的进程并清掉隔离状态目录，保留 8765、桌面宿主和 Vite 等在用进程。
 
 图标取自 `assets/app.ico`（库洛米，9 个尺寸 16~256）；想换图标就把新图存成
 `assets/icon-source.jpg` 后跑 `python tools/make_icon.py` 重新生成。

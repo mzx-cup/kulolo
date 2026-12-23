@@ -125,13 +125,14 @@ python main.py --port 9000 --no-open
 | `python tests/run_offline.py` | 跑全部离线单测（自动排除真机脚本，约 35s） |
 | `python -m unittest tests.test_app_suggest tests.test_visha_music` | 只跑指定模块 |
 | `cd web-src && npm run typecheck` | 前端类型检查（只改后端可跳过） |
-| `cd web-src && npm run check` | 前端类型检查 + `node --test` 单测（纯函数策略如 `wheelPolicy`） |
+| `cd web-src && npm run check` | 前端类型检查 + `node --test` 单测（`wheelPolicy`、`cardArt` 素材/图库规则、`cardGallery` 实拍追加策略） |
 | `python tools/check.py` | 一键质量门禁：离线单测 + 入口冒烟 + 前端类型检查/单测（`--backend` / `--web` 可只跑一侧） |
 | `python main.py --version` | 入口冒烟 |
 | `python main.py --no-open --port 8799` | 启动冒烟（用不冲突的端口，**不要打断正在跑场景的 8765 实例**） |
 
 构建/发版命令在 `tools/build/`：
 `python tools/build/build_exe.py`（PyInstaller onedir）、`python tools/build/release.py`。`desktop/build.ps1` 内部已改为调这两个新路径。
+打包后至少对 `dist/手机遥控台/手机遥控台.exe` 做 frozen 冒烟：`--version`、隔离 `PHONE_REMOTE_STATE` + 不冲突端口启动，检查 `/api/version` 的 `frozen:true`、`/api/scenarios`、静态卡片及 WebP 缩略图，并核对 `_internal/web` 与源 `web/` 哈希一致（步骤见 README「打包产物的最小冒烟」）；不要打断在用实例。
 
 需要临时验证时，**写到 `tools/_tmp_*.py`**（已被 gitignore），不要污染根目录。
 
