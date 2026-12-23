@@ -8,6 +8,8 @@ import { nowText, pad2 } from "@/lib/format";
  *  这样 catalog / run 都可以放心引用它而不会形成循环依赖。 */
 
 let elapsedTimer: number | null = null;
+let pausedAt = 0;
+let pausedMs = 0;
 let elapsedClearTimer: number | null = null;
 let runStart = 0;
 let runEstimateSec = 0;
@@ -113,6 +115,7 @@ export function clearLog(): void {
 export function startClock(estimateSec: number, startedAt?: number | null): void {
   stopClock();
   runEstimateSec = estimateSec;
+  pausedAt = pausedMs = 0;
   /* startedAt（秒级时间戳）= 这一轮真正开跑的时刻。切到一台「正在跑」的设备、
      或页面刷新时后端还在跑，用它对齐起点 —— 计时和进度接着它已经跑过的时长走，
      而不是从 00:00 重新数。tickElapsed 只增不减，第一拍就直接跳到正确位置。 */
@@ -144,7 +147,13 @@ export function fadeElapsedLater(): void {
 
 export function tickElapsed(): void {
   if (!runStart) return;
-  const s = Math.floor((Date.now() - runStart) / 1000);
+  const now = Date.now();
+  if (state.paused) pausedAt ||= now;
+  else if (pausedAt) {
+    pausedMs += now - pausedAt;
+    pausedAt = 0;
+  }
+  const s = Math.max(0, Math.floor(((pausedAt || now) - runStart - pausedMs) / 1000));
   state.elapsedText = `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`;
   if (!runEstimateSec) return;
   const p = 0.95 * (1 - Math.exp((-1.7 * s) / Math.max(15, runEstimateSec)));
@@ -179,6 +188,7 @@ export function resetRunUi(): void {
   state.steps = [];
   state.stepsLive = false;
   state.logs = [];
+  state.deviceStates = [];
   state.countdown = "";
   state.countdownLive = false;
   state.progress = 0;

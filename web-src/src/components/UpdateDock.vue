@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import LiquidProgress from "./LiquidProgress.vue";
 import { state } from "@/stores/core";
 import { updateInfo, openUpdate, fmtBytes } from "@/actions/update";
 import { pickMascotPose } from "@/lib/mascot";
@@ -32,9 +33,7 @@ watch(visible, (v) => { if (v) pose.value = pickMascotPose(); });
     <span class="update-dock-body">
       <strong>{{ title }}</strong>
       <small>{{ status?.detail || '正在准备更新' }}</small>
-      <span v-if="status?.state === 'downloading'" class="update-dock-track" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100">
-        <i :style="{ width: percent + '%' }" />
-      </span>
+      <LiquidProgress v-if="status?.state === 'downloading'" :value="percent / 100" label="下载进度" active />
       <small v-if="status?.state === 'downloading' && status.bytes_total">{{ percent }}% · {{ fmtBytes(status.bytes_done) }} / {{ fmtBytes(status.bytes_total) }}</small>
     </span>
   </button>

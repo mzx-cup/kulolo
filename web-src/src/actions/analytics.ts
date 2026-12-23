@@ -16,7 +16,8 @@ export function loadRunHistory(): Promise<void> {
       const old = readJSON<RunHistoryItem[]>(STORAGE_KEYS.runHistory, []);
       const data = Array.isArray(old) && old.length
         ? await api.migrateRunHistory(old.slice(-800)) : await api.runHistory();
-      state.runHistory = data.records;
+      // 轮询返回相同数据时保留图表当前缩放和悬停状态。
+      if (JSON.stringify(state.runHistory) !== JSON.stringify(data.records)) state.runHistory = data.records;
       if (Array.isArray(old) && old.length) {
         try { localStorage.removeItem(STORAGE_KEYS.runHistory); } catch { /* retry migration safely */ }
       }

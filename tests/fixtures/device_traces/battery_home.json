@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "metadata": {
+    "scenario": "battery",
+    "serial": "<device-serial>",
+    "params": {
+      "wait_sec": 20
+    },
+    "source": "synthetic-scripted-phone",
+    "confirmed": true,
+    "notes": "Offline regression fixture; not a real-device capture."
+  },
+  "calls": [
+    {
+      "method": "stayon",
+      "args": {
+        "$tuple": [
+          true
+        ]
+      },
+      "kwargs": {},
+      "result": null
+    },
+    {
+      "method": "key",
+      "args": {
+        "$tuple": [
+          224
+        ]
+      },
+      "kwargs": {},
+      "result": null
+    },
+    {
+      "method": "screen_on",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": true
+    },
+    {
+      "method": "keyguard_showing",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": false
+    },
+    {
+      "method": "window_info",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": {
+        "$tuple": [
+          "com.transsion.launcher3/.Launcher",
+          "com.transsion.launcher3"
+        ]
+      }
+    },
+    {
+      "method": "screen_size",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": {
+        "$tuple": [
+          1080,
+          2364
+        ]
+      }
+    },
+    {
+      "method": "key",
+      "args": {
+        "$tuple": [
+          3
+        ]
+      },
+      "kwargs": {},
+      "result": null
+    },
+    {
+      "method": "stayon",
+      "args": {
+        "$tuple": [
+          true
+        ]
+      },
+      "kwargs": {},
+      "result": null
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "settings put global low_power 0"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "settings get global low_power"
+        ]
+      },
+      "kwargs": {},
+      "result": "0"
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "logcat -c"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "dumpsys battery unplug"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "dumpsys battery set status 1"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "dumpsys battery set level 90"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "dumpsys battery set level 8"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "dump",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": [
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/tc_time",
+            "text": "15:00"
+          }
+        },
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/atomic_title",
+            "text": "智慧建议"
+          }
+        }
+      ]
+    },
+    {
+      "method": "swipe",
+      "args": {
+        "$tuple": [
+          789,
+          581,
+          789,
+          335,
+          280
+        ]
+      },
+      "kwargs": {},
+      "result": null
+    },
+    {
+      "method": "dump",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": [
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/tc_time",
+            "text": "15:00"
+          }
+        },
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/atomic_title",
+            "text": "智慧建议"
+          }
+        },
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/save_mode_button",
+            "text": "省电模式"
+          }
+        },
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/standby_time",
+            "text": "32小时14分钟"
+          }
+        },
+        {
+          "$node": {
+            "resource-id": "com.transsion.launcher3:id/estimated_time_desc",
+            "text": "预计还可使用"
+          }
+        }
+      ]
+    },
+    {
+      "method": "screenshot_png",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": {
+        "$bytes": "iVBORw0KGgpmaXh0dXJlLWJhdHRlcnktc2hvdA=="
+      }
+    },
+    {
+      "method": "goto_launcher_home",
+      "args": {
+        "$tuple": []
+      },
+      "kwargs": {},
+      "result": true
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "date '+%Y-%m-%d %H:%M:%S'"
+        ]
+      },
+      "kwargs": {},
+      "result": "2026-12-23 15:00:00\n"
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "dumpsys battery reset"
+        ]
+      },
+      "kwargs": {},
+      "result": ""
+    },
+    {
+      "method": "shell",
+      "args": {
+        "$tuple": [
+          "dumpsys battery"
+        ]
+      },
+      "kwargs": {},
+      "result": "Current Battery Service state:\n  level: 78\n  status: 2\n"
+    },
+    {
+      "method": "stayon",
+      "args": {
+        "$tuple": [
+          false
+        ]
+      },
+      "kwargs": {},
+      "result": null
+    }
+  ]
+}

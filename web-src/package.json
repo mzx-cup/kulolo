@@ -11,13 +11,15 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "echarts": "^6.1.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@vitejs/plugin-vue": "^5.2.1",
     "sass-embedded": "^1.83.4",
     "typescript": "~5.7.3",

@@ -9,23 +9,24 @@
 
 .dockbar {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 60; /* 高于 .scrim(55)，低于 toast(100)/resultfx(90) */
-  display: flex;
-  justify-content: center;
-  padding: 0 26px 12px;
-  pointer-events: none; /* 栏本身不挡点击，只有里面的按钮接事件 */
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
 }
-
 .dockbar-shell {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  transform: translate3d(var(--dock-left, 0),var(--dock-top, 100vh),0);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
   pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
+  max-width: calc(100% - 20px);
   padding: 5px 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -39,7 +40,7 @@
   position: relative;
   display: flex;
   gap: 4px;
-  width: 206px;
+  width: clamp(124px, 19vw, 182px);
   min-width: 0;
 }
 .dock-divider {
@@ -166,14 +167,119 @@
     --dockbar-h: 60px;
   }
 
-  .dockbar {
-    padding: 0 14px 10px;
-  }
+
 
   .dock-btn {
     padding: 7px 12px;
     font-size: 12px;
   }
+}
+
+.dock-grip, .dock-tasks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  border-radius: 99px;
+  flex: none;
+  color: var(--ink-2);
+  font: 550 12.5px var(--sans);
+  background: transparent;
+  border: 0;
+  gap: 6px;
+  transition: background-color .2s, color .2s;
+  &:hover { background: var(--panel-2); color: var(--ink); }
+}
+.dock-grip {
+  width: 26px;
+  padding: 0;
+  cursor: grab;
+  svg { width: 11px; height: 19px; }
+}
+.dock-tasks {
+  padding-inline: 10px;
+  cursor: pointer;
+  svg { width: 16px; height: 16px; }
+  b {
+    border-radius: 12px;
+    color: var(--amber);
+    background: var(--amber-soft);
+    font: 600 11px/19px var(--mono);
+    min-width: 19px;
+    padding: 0 4px;
+  }
+  b.live { background: var(--amber); color: var(--on-accent); animation: live-badge 1.9s infinite; }
+}
+@keyframes live-badge { 50% { box-shadow: 0 0 12px var(--accent-glow); } }
+.dockbar-shell.moving, .dockbar-shell.moving button { cursor: grabbing !important; }
+.dockbar-shell button { white-space: nowrap; }
+.dockbar-shell .dock-ink {
+  background: radial-gradient(ellipse at 50% -30%, #fffc, transparent 39%),
+    linear-gradient(170deg, #ffffff20, transparent 60%), var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+  box-shadow: inset 0 1px 2px #fffa, inset 0 -3px 6px var(--amber-soft), 0 3px 6px #08071725;
+  transition: translate .46s cubic-bezier(.25,1.22,.45,1), background .38s, border-color .38s;
+  &.right { border-color: color-mix(in srgb, var(--blue) 52%, transparent); background-color: color-mix(in srgb, var(--blue) 22%, transparent); }
+}
+.ink-wake {
+  position: absolute;
+  inset: 4px auto 4px 3px;
+  width: calc(50% - 8px);
+  border-radius: 50px;
+  background: color-mix(in srgb, var(--amber) 15%, transparent);
+  filter: blur(4px);
+  transition: translate .55s cubic-bezier(.42,0,.17,1), background-color .48s;
+  &.right { translate: calc(100% + 10px) 0; background-color: color-mix(in srgb, var(--blue) 19%, transparent); }
+}
+.dock-beads {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--amber);
+  i {
+    position: absolute;
+    width: 17px; height: 17px; border-radius: 50%;
+    background: radial-gradient(circle at 28% 21%, #fff 0 5%, transparent 18%),
+      radial-gradient(ellipse at 53% 116%, var(--blue), transparent 65%), var(--amber-soft);
+    box-shadow: inset 1px 1px 2px #fffb, inset -1px -2px 3px #fff5, 0 3px 14px #11082a33;
+    top: 50%; left: 8px;
+    transform: translateY(-50%) scale(.2);
+    opacity: 0;
+    transition: transform .48s var(--lens-press), opacity .36s;
+  }
+  i:nth-child(2) { left: auto; right: 8px; width: 21px; height: 21px; }
+  i:nth-child(3) { left: 46%; width: 12px; height: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.reduce-motion) .dockbar-shell {
+    transition: scale .44s var(--lens-press), border-radius .35s, box-shadow .25s;
+    &.moving {
+      scale: .991 1.055;
+      border-radius: 34px 45px 29px 44px / 56% 48% 51% 43%;
+      box-shadow: var(--glass-inner), 0 10px 36px #10092150, 0 2px 32px -12px var(--accent-glow);
+      .dock-beads i {
+        opacity: .95;
+        transition: transform .18s ease-out, opacity .15s;
+        transform: translate(calc(-18px - var(--flow-x,0) * 20px), calc(-84% - var(--flow-y,0) * 16px));
+      }
+      .dock-beads i:nth-child(2) { transform: translate(calc(18px - var(--flow-x,0) * 20px), calc(-8% - var(--flow-y,0) * 16px)); }
+      .dock-beads i:nth-child(3) { transform: translate(calc(-34px * var(--flow-x,0)), calc(-50% - var(--flow-y,0) * 38px)); }
+    }
+  }
+}
+@media (max-width: 535px) {
+  .dockbar-shell { gap: 2px; }
+  .dock-tasks { padding-inline: 7px; gap: 4px; }
+  .dock-grip { width: 22px; }
+  .dock-detail, .dock-state { display: none; }
+  .dock-btn { min-width: 0; padding-inline: 4px; }
+  .dock-console { gap: 4px; padding-inline: 5px; }
+  .dock-divider { margin: 0 1px; }
+}
+@media (max-width: 395px) {
+  .dock-tabs { width: 110px; }
+  .dock-tabs .dock-btn svg, .dock-tasks svg, .dock-console svg { display: none; }
+  .dockbar-shell .dock-tasks b { font-size: 10px; min-width: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

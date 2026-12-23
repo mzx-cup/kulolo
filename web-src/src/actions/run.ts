@@ -11,6 +11,7 @@ import { refreshCards } from "./device";
 import { setShot, shotStateRefresh } from "./shot";
 import { capsOf, labelOf, multiRun, primarySerial, noteCard, syncRuns } from "./multi";
 import { oobeBlockReason } from "./oobe";
+import { applyDeviceState, stateEventText } from "@/lib/stateLedger";
 import { syncRunHistory } from "./analytics";
 import {
   appendLine,
@@ -342,6 +343,12 @@ export function renderEvent(e: RunEvent, run: RunSnapshot | null): void {
     case "stop":
       appendLine("detail", "■ 用户请求结束场景");
       break;
+    case "state": {
+      applyDeviceState(state.deviceStates, e);
+      const text = stateEventText(e);
+      appendLine(e.status === "failed" ? "err" : e.status === "kept" || e.status === "restored" ? "ok" : "detail", text);
+      break;
+    }
     default:
       break;
   }

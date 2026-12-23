@@ -135,6 +135,8 @@ export function isMultiSelected(serial: string): boolean {
 }
 
 export function toggleMultiSelect(serial: string): void {
+  // 第一次修改时从当前勾选开始，追加第二台时保留默认设备。
+  if (!state.manualTargets) state.multiSelected = multiTargets();
   state.manualTargets = true;
   const i = state.multiSelected.indexOf(serial);
   if (i >= 0) state.multiSelected.splice(i, 1);
@@ -257,7 +259,7 @@ export function multiRows(): MultiRow[] {
     const offline = !online.has(serial);
     const tone: MultiRow["tone"] = running
       ? "doing"
-      : run?.error || run?.result?.confirmed_ok === false
+      : run?.error || run?.result?.ok === false || run?.result?.confirmed_ok === false
         ? "fail"
         : run?.finished_at
           ? "ok"
@@ -303,7 +305,7 @@ export function multiRows(): MultiRow[] {
               : card === false
                 ? "未出卡"
                 : "运行中"
-          : run?.error
+          : run?.error || run?.result?.ok === false
             ? "失败"
             : run?.finished_at
               ? card === true
@@ -353,8 +355,9 @@ export async function multiRun(
 export async function multiPause(serial: string): Promise<void> {
   const run = state.multiRuns[serial];
   try {
-    if (run?.paused) await api.resume(serial);
-    else await api.pause(serial);
+    if (!run?.running) return;
+    const result = run.paused ? await api.resume(serial) : await api.pause(serial);
+    if (result.error) throw new Error(result.error);
   } catch (err) {
     toast(`${labelOf(serial)}：${err instanceof Error ? err.message : String(err)}`, true);
   }
@@ -363,7 +366,9 @@ export async function multiPause(serial: string): Promise<void> {
 /** 单台结束。 */
 export async function multiStop(serial: string): Promise<void> {
   try {
-    await api.stop(serial);
+    if (!serialRunning(serial)) return;
+    const result = await api.stop(serial);
+    if (result.error) throw new Error(result.error);
   } catch (err) {
     toast(`${labelOf(serial)}：${err instanceof Error ? err.message : String(err)}`, true);
   }

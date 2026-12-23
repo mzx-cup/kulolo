@@ -1,27 +1,31 @@
-<script lang="ts">
-import { defineComponent } from "vue";
+<script setup lang="ts">
+import { computed } from "vue";
 import { state } from "@/stores/core";
-import { batch, shelfTab, toggleShelf } from "@/actions/sequence";
+import { batch, shelfTab, steps, toggleShelf } from "@/actions/sequence";
 import { consoleState } from "@/lib/consoleState";
 import { useConsoleStatus } from "@/lib/consoleStatus";
-import { setDockPage } from "@/actions/dock";
+import { setDockPage as go } from "@/actions/dock";
+import { ui } from "@/lib/interface";
+import { useFloatingDock } from "@/lib/useFloatingDock";
 
-/** 底部 dock：触发 / 卡片 是两个页面的切换器（不是动作按钮）。
- *  当前页高亮，下方滑块跟着走，页面切换动画在 App.vue 的 <Transition> 里。 */
-export default defineComponent({
-  name: "DockBar",
-  setup() {
-    function go(page: "trigger" | "dismiss"): void {
-      setDockPage(page);
-    }
-    return { state, go, consoleState, shelfTab, toggleShelf, batch, ...useConsoleStatus() };
-  },
-});
+const { shell, moving, down, move, end, click, keys, reset } = useFloatingDock();
+const { tone, busy, statusText, progressPct, toggle } = useConsoleStatus();
+const running = computed(() => Object.values(state.multiRuns).filter(r => r?.running).length);
+function openTasks() {
+  shelfTab.value = null;
+  ui.dialog = "tasks";
+}
 </script>
 
 <template>
   <div class="dockbar">
-    <div class="dockbar-shell">
+    <div ref="shell" class="dockbar-shell" :class="{ moving }" @pointerdown="down" @pointermove="move"
+      @pointerup="end" @pointercancel="end" @lostpointercapture="end" @click.capture="click">
+      <span aria-hidden="true" class="dock-beads"><i/><i/><i/></span>
+      <button type="button" class="dock-grip" aria-label="移动 Dock，方向键微调，Home 复位" title="拖动 Dock · 双击复位 · 方向键微调"
+        @dblclick="reset" @keydown="keys" @click="!$event.detail && reset()">
+        <svg viewBox="0 0 12 20" fill="currentColor" aria-hidden="true"><circle v-for="n in 6" :key="n" :cx="n%2 ? 3 : 9" :cy="4 + Math.floor((n-1)/2)*6" r="1.4"/></svg>
+      </button>
       <div class="dock-tabs" role="tablist" aria-label="页面切换">
         <button class="dock-btn is-trigger" type="button" role="tab"
           :aria-selected="state.dockPage === 'trigger'"
@@ -41,6 +45,7 @@ export default defineComponent({
           </svg>
           <span>卡片</span>
         </button>
+        <span class="ink-wake" :class="{ right: state.dockPage === 'dismiss' }" aria-hidden="true" />
         <span class="dock-ink" :class="{ right: state.dockPage === 'dismiss' }" aria-hidden="true" />
       </div>
       <template v-if="state.dockPage === 'trigger' && consoleState.mode !== 'inline'">
@@ -63,11 +68,14 @@ export default defineComponent({
           <button id="dock-favorites" type="button" aria-controls="shelf-favorites" :aria-expanded="shelfTab === 'favorites'" @click="toggleShelf('favorites')">
             <span aria-hidden="true">♡</span> 收藏
           </button>
-          <button id="dock-tasks" type="button" aria-controls="shelf-tasks" :aria-expanded="shelfTab === 'tasks'" @click="toggleShelf('tasks')">
-            <i v-if="batch.active" class="console-dot doing" />组合任务
-          </button>
         </div>
       </template>
+      <button id="dock-tasks" type="button" class="dock-tasks" aria-haspopup="dialog" aria-controls="tasks-dialog"
+        :aria-expanded="ui.dialog === 'tasks'" :title="running ? running + ' 台正在运行 · 打开任务中心' : '任务中心 · 编排卡片和管理设备'" @click="openTasks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h6q2 0 2 2v6M14 18H8q-2 0-2-2v-6"/></svg>
+        <span>任务<span class="dock-detail">中心</span></span>
+        <b v-if="running || steps.length" :class="{ live: running || batch.active }">{{ running ? running + '台' : steps.length }}</b>
+      </button>
     </div>
   </div>
 </template>

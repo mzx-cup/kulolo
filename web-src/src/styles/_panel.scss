@@ -67,3 +67,76 @@
 /* 注：.panel.lit::after 的顶部装饰光条已移除 —— ::after 现在专用于
    液态玻璃的光标光晕（_liquid.scss）。需要强调的面板改用 --panel-tone
    驱动的 .panel-title h3::before 竖条即可，语义更清楚。 */
+
+/* 设备状态账本：显示在步骤列表下方，明确区分「跑完会恢复」与「有意保留」。 */
+.steps-panel .state-ledger {
+  margin: 2px 16px 14px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+.state-ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-3);
+  font: 10px/1.2 var(--mono);
+  letter-spacing: .08em;
+}
+.state-ledger-head small {
+  color: var(--ink-4);
+  font-size: 9px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.state-ledger ul {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.state-ledger li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.state-ledger li > i {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink-4);
+}
+.state-ledger-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 56%;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state-ledger-state {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 10px/1.35 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state-ledger li.restored > i { background: var(--jade); }
+.state-ledger li.restored .state-ledger-state { color: var(--jade); }
+.state-ledger li.kept > i { background: var(--blue, var(--jade-deep)); }
+.state-ledger li.kept .state-ledger-state { color: var(--ink-2); }
+.state-ledger li.failed { border-color: rgba(255, 176, 176, .38); background: var(--rust-soft); }
+.state-ledger li.failed > i { background: var(--rust); }
+.state-ledger li.failed .state-ledger-state { color: var(--rust); }

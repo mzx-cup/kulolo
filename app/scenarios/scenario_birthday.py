@@ -23,6 +23,7 @@ import time
 from datetime import date, timedelta
 
 import app.devices.fast_clock as fast_clock
+from app.devices.state_ledger import DeviceStateLedger, current_ledger
 import app.domain.fixtures as fixtures
 import app.domain.locale_kit as lk
 from app.devices.phone_ctl import (
@@ -453,7 +454,13 @@ class Runner:
                  confirm_fn=None, ask_fn=None):
         self.dev = dev
         self.emit = emit or (lambda e: None)
-        self.control = control or {}     # {"paused": bool, "stop": bool}，由服务注入
+        self.control = control if control is not None else {}     # {"paused": bool, "stop": bool}，由服务注入
+        # 一次运行共享一本设备状态账本：_run_scenario 用 ledger_scope 绑定，
+        # 场景内部临时创建的 Runner（自动重试、识别子步骤）也登记到同一本。
+        # 不在 control 里加私有键，保持 control 对场景与测试的契约不变。
+        active = current_ledger()
+        self.ledger = active if isinstance(active, DeviceStateLedger) else DeviceStateLedger(
+            serial=str(getattr(dev, "serial", "") or ""), emit=self.emit)
         self.confirm_fn = confirm_fn     # 自动识别卡片的回调，None 时跳过
         self.ask_fn = ask_fn             # 触发前询问用户前置问题（如 OOBE 国家）的回调
         # 这张卡片「长什么样」的自述：卡片标题里带随机名字（Bday110792）时，
@@ -469,6 +476,19 @@ class Runner:
         self.pre_hit = None
         self._no = 0
         self._t0 = 0.0
+
+    def track(self, key: str, title: str, restore=None, *, policy: str = "restore",
+              reason: str = ""):
+        """登记一处临时设备状态：默认结束恢复；policy="keep" 表示明确留下。"""
+        return self.ledger.track(key, title, restore, policy=policy, reason=reason)
+
+    def keep(self, key: str, *, reason: str = ""):
+        """明确保留已登记的某项状态（可把默认 restore 覆盖成 keep）。"""
+        return self.ledger.keep(key, reason=reason)
+
+    def restore(self, key: str, *, reason: str = ""):
+        """撤销 keep，改回运行结束恢复。"""
+        return self.ledger.restore(key, reason=reason)
 
     def note_lockscreen(self, dev: Device) -> None:
         """在锁屏卡片可见时抓一份「证据快照」（文案 + 区域），供之后自动识别。

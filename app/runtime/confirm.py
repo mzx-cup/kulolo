@@ -396,11 +396,13 @@ def _confirm_impl(dev, scenario_id: str, r, emit, ctrl) -> bool:
           "text": hit.text, "keyword": hit.keyword, "where": hit.where,
           "has_shot": False})
     log(f"已识别：{hit.where} / 「{hit.text}」")
-    _spawn_hit_card_art(dev, sid, sce, hit, log)
+    # 把异步实拍的句柄交给场景：命中后若还要动系统 UI（如收通知栏），
+    # 应先等这次实拍完成，否则 dump/screenshot 会被窗口切换和并发 adb 打断。
+    r._hit_art_thread = _spawn_hit_card_art(dev, sid, sce, hit, log)
     return True
 
 
-def _spawn_hit_card_art(dev, sid: str, sce: dict, hit, log) -> None:
+def _spawn_hit_card_art(dev, sid: str, sce: dict, hit, log) -> threading.Thread | None:
     """命中结算之后的旁路：起守护线程截图/抠图/入库（不阻塞场景返回）。"""
     def run() -> None:
         try:
@@ -408,9 +410,12 @@ def _spawn_hit_card_art(dev, sid: str, sce: dict, hit, log) -> None:
         except Exception as exc:  # noqa: BLE001
             log(f"卡片截图入库失败（不影响判定）：{type(exc).__name__}: {exc}")
     try:
-        threading.Thread(target=run, name="card-art", daemon=True).start()
+        worker = threading.Thread(target=run, name="card-art", daemon=True)
+        worker.start()
+        return worker
     except Exception as exc:  # noqa: BLE001
         log(f"卡片截图线程启动失败（不影响判定）：{type(exc).__name__}: {exc}")
+        return None
 
 
 def _save_hit_card_art(dev, sid: str, sce: dict, hit, log) -> None:
@@ -525,5 +530,4 @@ def _module_takes(module, name: str) -> bool:
         return name in inspect.signature(module.run).parameters
     except (AttributeError, TypeError, ValueError):
         return False
-
 

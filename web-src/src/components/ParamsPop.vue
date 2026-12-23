@@ -21,9 +21,9 @@ const GAP = 12;
 /** 浮层与视口边缘至少留出的空白 */
 const EDGE = 12;
 /** 期望宽度：够放「标签 + 输入框」，又不至于糊住半张卡 */
-const WIDTH = 344;
+const WIDTH = 396;
 /** 最高多少，超出在内部滚。够放下 6~7 行字段，再高就压住半张卡了 */
-const MAX_H = 560;
+const MAX_H = 630;
 
 type Group = { id: string; title: string; keys: string[]; hint?: string; closed?: boolean };
 const TRIP_GROUPS: Group[] = [
@@ -128,6 +128,7 @@ export default defineComponent({
     const LONG_GROUP = 7;
     const collapsed = ref<Record<string, boolean>>({});
     function isCollapsed(g: { id: string; items: ScenarioParam[]; closed?: boolean }): boolean {
+      if (groups.value.length === 1) return false;
       return collapsed.value[g.id] ?? g.closed ?? (g.id !== "manual" && g.items.length > LONG_GROUP);
     }
     function toggle(g: { id: string; items: ScenarioParam[]; closed?: boolean }): void {
@@ -201,9 +202,9 @@ export default defineComponent({
       /* 垂直方向：优先让上沿对齐按钮，放不下就整体往上顶。
        * 限高按「整屏可用高度」算，而不是只看按钮下方 —— 参数一多，
        * 只按下沿算会把面板压成一条缝，里面只能滚两行（原来就是这个问题）。 */
-      const maxH = Math.max(220, Math.min(MAX_H, vh - EDGE * 2));
+      const maxH = Math.min(MAX_H, vh - EDGE * 2);
       const h = Math.min(panel.value?.offsetHeight ?? maxH, maxH);
-      let top = a.top;
+      let top = vw < 560 ? vh - EDGE - h : a.top;
       if (top + h > vh - EDGE) top = vh - EDGE - h;
       if (top < EDGE) top = EDGE;
 
@@ -321,7 +322,7 @@ export default defineComponent({
       >
         <div class="ppop-head">
           <div class="ppop-title">
-            <span class="ppop-kicker">运行参数 <em v-if="!tripSettings">parameters</em></span>
+            <span class="ppop-kicker">参数设置 · {{ params.length }} 项</span>
             <h4>{{ sel ? sel.title : "参数配置" }}</h4>
           </div>
           <button class="icon-btn sm" type="button" aria-label="关闭参数浮层" @click="close">
@@ -341,7 +342,7 @@ export default defineComponent({
               @click="toggle(g)"
             >
               <span class="pgroup-title">{{ g.title }}</span>
-              <span v-if="isCollapsed(g) && changedCount(g)" class="pgroup-badge" :title="`已改 ${changedCount(g)} 项`">{{ changedCount(g) }}</span>
+              <span v-if="changedCount(g)" class="pgroup-badge" :title="`已改 ${changedCount(g)} 项`">{{ changedCount(g) }}</span>
               <span v-if="!tripSettings" class="pgroup-count">{{ g.items.length }}</span>
               <span class="pgroup-rule" aria-hidden="true"></span>
               <svg class="pgroup-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>

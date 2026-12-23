@@ -10,14 +10,15 @@ import { refs } from "@/lib/refs";
 import { resetRunUi } from "@/actions/session";
 import { loadScenarios } from "@/actions/boot";
 import { artFor, openCardZoom } from "@/actions/cards";
-import { oobeBlockLabel, oobeBlockReason, requires171 } from "@/actions/oobe";
+import { oobeBlockLabel, oobeBlockReason } from "@/actions/oobe";
 import { envLabel } from "@/lib/env";
 
 export default defineComponent({
   name: "CatalogPanel",
   setup() {
     // 目录只对 17.1 专卡应用设备限制，其余场景仍在运行按钮处判断。
-    const is171 = (s: ScenarioView) => requires171(s.id);
+    // 17.1 身份同样来自后端能力矩阵下发的 requirements，不在前端猜 id。
+    const is171 = (s: ScenarioView) => Boolean(s.requirements?.some(r => r.capability === "tranos_17_1"));
     const blocked = (s: ScenarioView) => is171(s) ? oobeBlockReason(s) : null;
     const visible = computed(() => currentVisible());
 

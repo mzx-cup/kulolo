@@ -1,5 +1,5 @@
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineComponent, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import type { ScenarioParam, ScenarioView } from "@/types/api";
 import { currentVisible, trySelect, isFavorite, toggleFavorite, isBusy } from "@/actions/catalog";
@@ -12,6 +12,8 @@ import { cardLabel } from "@/lib/env";
 import { capsOf, labelOf, primarySerial } from "@/actions/multi";
 import { runScenario, pauseOrResume } from "@/actions/run";
 import { toast } from "@/actions/toast";
+import { reduceMotion } from "@/lib/interface";
+import LiquidProgress from "./LiquidProgress.vue";
 import SelectMenu from "@/components/SelectMenu.vue";
 import { decideStageWheel, type StageWheelDecision } from "@/lib/wheelPolicy";
 
@@ -34,7 +36,7 @@ interface DeckItem {
 
 export default defineComponent({
   name: "ScenarioStage",
-  components: { SelectMenu },
+  components: { SelectMenu, LiquidProgress },
   setup() {
     const list = computed<ScenarioView[]>(() => currentVisible());
     const failedArt = reactive(new Set<string>());
@@ -327,6 +329,78 @@ export default defineComponent({
       return x * UNIT / (t.includes("%") ? 100 : el.offsetWidth || 1);
     }
 
+    // 拖拽过半时参与布局的卡就变了，松手提交的选中项有时要晚一帧。
+    // 更新前读屏幕上的高度，等说明折叠按钮等渲染完再测自然高度。只在切卡时
+    // 临时插值，动画结束后仍由内容撑开，展开说明、运行进度和窗口缩放不受限。
+    let heightTween: Animation | undefined;
+    let heightGoal = 0;
+    function stopHeightTween() {
+      heightTween?.cancel();
+      heightTween = undefined;
+      stageEl.value?.parentElement?.style.removeProperty("height");
+    }
+    watch([
+      () => cardAt(Math.round(visualC.value))?.id,
+      () => center.value?.id,
+    ], (_, __, cleanup) => {
+      const frame = stageEl.value?.parentElement;
+      if (!frame?.isConnected || reduceMotion.value) return;
+      const from = frame.offsetHeight;
+      // 在 Vue 换掉参与布局的卡片前固定外框，防止浏览器在动画首帧前先展示终点。
+      frame.style.height = from + "px";
+      let stale = false;
+      cleanup(() => { stale = true; });
+      void nextTick(() => {
+        if (stale || !frame.isConnected || reduceMotion.value) return;
+        // 松手只改变选中项、目标高度不变时，保留拖拽中已开始的动画。
+        const viewport = stageEl.value;
+        if (!viewport) return;
+        // viewport 从标题栏下方开始，外框为 border-box，上下边框计入目标高度。
+        const to = viewport.offsetTop + viewport.offsetHeight + frame.clientTop * 2;
+        if (heightTween?.playState === "running" && heightGoal === to) return;
+        if (!from || !to || Math.abs(to - from) < 2) return stopHeightTween();
+        heightTween?.cancel();
+        heightGoal = to;
+        const tween = frame.animate(
+          [{ height: from + "px" }, { height: to + "px" }],
+          { duration: SETTLE_MS, easing: "cubic-bezier(.36,.22,.26,1)", fill: "both" },
+        );
+        heightTween = tween;
+        tween.onfinish = () => {
+          if (heightTween === tween) stopHeightTween();
+        };
+      });
+    });
+    watch(reduceMotion, stopHeightTween);
+    onDeactivated(stopHeightTween);
+    onBeforeUnmount(stopHeightTween);
+
+    // 搜索、点列表和跨页跳转也有入场效果。拖动和方向键继续使用连续位移。
+    watch(() => center.value?.id, (id, last, cleanup) => {
+      if (!id || !last || !stageEl.value || reduceMotion.value) return;
+      const card = stageEl.value.querySelector<HTMLElement>(".stage-card.is-center");
+      if (!card) return;
+      const direction = index.value < list.value.findIndex(s => s.id === last) ? -1 : 1;
+      const sliding = settling.value;
+      const animations: Animation[] = [];
+      const enter = (selector: string, from: string, duration: number, delay = 0) => {
+        const el = card.querySelector(selector);
+        if (!el) return;
+        animations.push(el.animate([
+          { opacity: .22, transform: from },
+          { opacity: 1, transform: "none" },
+        ], { duration, delay, easing: "cubic-bezier(.17,.82,.23,1)", fill: "backwards" }));
+      };
+      enter(".stage-card-glyph img", "perspective(650px) rotateY(" + (direction * 21) + "deg) scale(.84)", 490, 22);
+      enter(".stage-orbit", "scale(.76) rotate(" + (direction * 14) + "deg)", 540);
+      if (!sliding) {
+        enter(".stage-card-body", "translateX(" + direction * 22 + "px)", 330);
+        enter(".stage-options", "translateY(9px)", 300, 44);
+        enter(".stage-actions", "translateY(8px)", 320, 68);
+      }
+      cleanup(() => animations.forEach(a => a.cancel()));
+    }, { flush: "post" });
+
     function endSettle(): void {
       settling.value = false;
       measureDescs();
@@ -356,6 +430,15 @@ export default defineComponent({
       }
       if (wasSettling && steps !== 0 && fromDx === 0) fromDx = currentOffsetPx();
       const target = (index.value + steps + n * 100000) % n;
+      if (reduceMotion.value) {
+        dragging.value = false;
+        dragX.value = 0;
+        index.value = target;
+        const card = list.value[target];
+        if (card && card.id !== state.selected?.id) trySelect(card.id);
+        endSettle();
+        return;
+      }
       settling.value = true;
 
       if (steps === 0) {
@@ -753,6 +836,7 @@ export default defineComponent({
             <button v-if="it.art && !failedArt.has(it.art)" class="stage-card-glyph" type="button" :aria-label="'预览卡面 · ' + it.card.title"
               title="点击放大预览" @click="openCardZoom(it.card.id)">
               <img :src="it.art" alt="" draggable="false" decoding="async" @error="failedArt.add(it.art)" />
+              <span class="art-lustre" aria-hidden="true" />
               <span class="art-zoom" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6"/>
@@ -939,15 +1023,10 @@ export default defineComponent({
             </button>
           </div>
 
-          <div class="stage-progress" v-if="runningThis || state.progress > 0">
-            <div class="progress" aria-hidden="true">
-              <div
-                class="bar"
-                :class="{ ok: state.runTone === 'ok', fail: state.runTone === 'fail' }"
-                :style="{ width: Math.round(state.progress * 100) + '%' }"
-              />
-            </div>
-            <span class="elapsed">{{ state.elapsedText }}</span>
+          <div class="stage-progress" v-if="isCenterSlot(it) && (runningThis || state.starting || state.progress > 0)">
+            <LiquidProgress :value="state.progress" label="本次运行进度" :estimated="runningThis" :tone="state.runTone"
+              :active="(runningThis && !state.paused) || state.starting" />
+            <span class="elapsed">{{ runningThis ? '约 ' : '' }}{{ Math.round(state.progress * 100) }}%<template v-if="state.elapsedText"> · {{ state.elapsedText }}</template></span>
           </div>
 
           <div class="stage-runstate" :class="state.runTone" role="status" aria-live="polite">

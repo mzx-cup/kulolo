@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import { api } from "@/lib/api";
+import { ui } from "@/lib/interface";
 import { consoleState } from "@/lib/consoleState";
 import { readJSON, STORAGE_KEYS, writeJSON } from "@/lib/storage";
 import { isBusy, selectScenario } from "./catalog";
@@ -10,7 +11,7 @@ import { collectParams, defaultParams } from "./params";
 import { poll, runScenario } from "./run";
 import { toast } from "./toast";
 
-export type ShelfTab = "favorites" | "tasks";
+export type ShelfTab = "favorites";
 export const shelfTab = ref<ShelfTab | null>(null);
 export function toggleShelf(tab: ShelfTab): void {
   shelfTab.value = shelfTab.value === tab ? null : tab;
@@ -28,20 +29,31 @@ export const batch = reactive({
 });
 export const viewingBatch = computed(() => batch.active && batch.devices.includes(primarySerial() ?? ""));
 export const startBlock = computed(() => {
-  if (!targets.value.length) return "请选择执行设备";
+  if (!targets.value.length) return state.devices.length ? "请选择执行设备" : "请连接手机";
+  for (const step of steps.value) {
+    const card = state.scenarios.find(s => s.id === step.id);
+    if (!card || card.wip_note || card.unsupported_note) return (card?.title || step.id) + " 暂不可用";
+  }
   for (const serial of targets.value) {
     if (!state.devices.some(d => d.serial === serial)) return labelOf(serial) + " 已离线";
     if (serialRunning(serial) || (serial === primarySerial() && isBusy())) return labelOf(serial) + " 正在运行";
   }
   return "";
 });
+watch(targets, (next, prev) => {
+  if (!batch.active && next.join() !== prev.join()) {
+    batch.message = "";
+    batch.failed = false;
+  }
+});
+
 export function addStep(id: string): void {
   if (batch.active || !id) return;
   // 从舞台添加时保留参数，其他收藏使用该卡默认值。
   steps.value.push({ id, params: state.selected?.id === id ? { ...state.params } : undefined });
   batch.message = "";
   batch.failed = false;
-  if (consoleState.mode === "inline") shelfTab.value = "tasks";
+  if (consoleState.mode === "inline") { shelfTab.value = null; ui.dialog = "tasks"; }
 }
 export function moveStep(i: number, delta: number): void {
   if (batch.active || i + delta < 0 || i + delta >= steps.value.length) return;

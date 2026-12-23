@@ -1,5 +1,9 @@
 <script lang="ts">
-import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from "vue";
+import { defineComponent, computed } from "vue";
+import GlassDialog from "./GlassDialog.vue";
+import { ui, reduceMotion } from "@/lib/interface";
+import { consoleState, setAutoConsole } from "@/lib/consoleState";
+import { toast } from "@/actions/toast";
 import { state } from "@/stores/core";
 import { recheckDevice, launchScrcpy, deviceLabel } from "@/actions/device";
 import { toggleTheme, THEMES } from "@/actions/theme";
@@ -10,37 +14,14 @@ import { openUpdate, updateInfo } from "@/actions/update";
 
 export default defineComponent({
   name: "TheTopbar",
+  components: { GlassDialog },
   setup() {
-    const themeMenuOpen = ref(false);
+    const themeMenuOpen = computed(() => ui.dialog === "settings");
     const themeMeta = computed(() => {
       const t = THEMES.find((x) => x.id === state.theme);
       return t ?? THEMES[0];
     });
     const themeLabel = computed(() => themeMeta.value.label);
-
-    /** 点击外部区域关闭主题菜单 */
-    function onDocClick(e: MouseEvent): void {
-      if (!themeMenuOpen.value) return;
-      if (e.target instanceof Element && e.target.closest(".theme-menu, #theme-toggle")) return;
-      themeMenuOpen.value = false;
-    }
-
-    /** Esc 收起浮层并把焦点还给触发球 —— 和 SelectMenu 的键盘行为对齐，
-     *  否则打开后只能再去点一下鼠标。 */
-    function onEsc(e: KeyboardEvent): void {
-      if (!themeMenuOpen.value || e.key !== "Escape") return;
-      themeMenuOpen.value = false;
-      document.getElementById("theme-toggle")?.focus();
-    }
-
-    onMounted(() => {
-      document.addEventListener("click", onDocClick);
-      document.addEventListener("keydown", onEsc);
-    });
-    onBeforeUnmount(() => {
-      document.removeEventListener("click", onDocClick);
-      document.removeEventListener("keydown", onEsc);
-    });
 
     function inCombo(serial: string) {
       return batch.active ? batch.devices.includes(serial) : isMultiSelected(serial);
@@ -48,7 +29,7 @@ export default defineComponent({
     function chipTitle(d: { serial: string }): string {
       const view = d.serial === state.selectedSerial ? "正在查看" : "点击查看这台设备";
       const roster = inCombo(d.serial) ? "已选为组合设备" : "未选为组合设备";
-      return [d.serial, view, roster + " · 在组合任务中选择执行设备"].join("\n");
+      return [d.serial, view, roster + " · 在任务中心选择执行设备"].join("\n");
     }
 
     /** 悬浮小窗：宿主懒创建第二个置顶小窗，再点一次隐藏。
@@ -77,7 +58,7 @@ export default defineComponent({
       THEMES,
       themeLabel,
       themeMeta,
-      themeMenuOpen,
+      themeMenuOpen, ui, reduceMotion, consoleState, setAutoConsole, toast,
     };
   },
 });
@@ -235,11 +216,11 @@ export default defineComponent({
         type="button"
         :class="{ open: themeMenuOpen }"
         :style="{ '--sw-a1': themeMeta.a1, '--sw-a2': themeMeta.a2 }"
-        :title="`当前主题：${themeLabel}（点这里切换主题）`"
-        aria-label="切换界面主题"
+        :title="`界面设置 · ${themeLabel}`"
+        aria-label="界面设置与主题"
         aria-haspopup="dialog"
         :aria-expanded="themeMenuOpen"
-        @click="themeMenuOpen = !themeMenuOpen"
+        @click="ui.dialog = 'settings'"
       >
         <!-- 白天/夜晚图标：深色主题显示弯月 + 小星星，浅色主题显示小太阳，
              一眼就能看出这里是「换白天/夜晚」的入口。
@@ -283,6 +264,7 @@ export default defineComponent({
                     fill="var(--sw-a1, #ffd6ea)" />
           </svg>
         </span>
+        <span class="settings-label">设置</span>
         <span class="orb-caret" aria-hidden="true">
           <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <path d="M3 4.6l3 2.9 3-2.9" />
@@ -290,26 +272,12 @@ export default defineComponent({
         </span>
       </button>
 
-      <!-- 主题选择浮层 -->
-      <div
-        class="theme-menu"
-        :class="{ open: themeMenuOpen }"
-        role="dialog"
-        aria-label="主题色"
-      >
-        <div class="theme-menu-head">
-          <span class="theme-menu-kicker">主题色</span>
-          <button
-            class="theme-menu-close"
-            type="button"
-            aria-label="关闭主题选择"
-            @click="themeMenuOpen = false"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          </button>
-        </div>
+    </div>
+    <GlassDialog name="settings" title="界面设置" subtitle="外观和交互偏好会保存在此浏览器中。">
+      <template #icon>
+        <svg viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg>
+      </template>
+      <h3>主题外观</h3>
         <div class="theme-menu-grid">
           <button
             v-for="(t, i) in THEMES"
@@ -320,7 +288,7 @@ export default defineComponent({
             :style="{ '--i': i, '--t-bg': t.bg, '--t-a1': t.a1, '--t-a2': t.a2 }"
             :title="t.desc"
             :aria-pressed="state.theme === t.id"
-            @click="toggleTheme(t.id); themeMenuOpen = false"
+            @click="toggleTheme(t.id)"
           >
             <!-- 迷你窗口预览：底色 + 两团主色光斑 + 一条顶栏 + 两块卡 -->
             <span class="theme-prev" aria-hidden="true">
@@ -341,7 +309,22 @@ export default defineComponent({
             </span>
           </button>
         </div>
+      <h3>交互与动效</h3>
+      <div class="settings-list">
+        <label><span>鼠标跟随光效<small>在面板和卡面上显示高光与视差</small></span>
+          <input type="checkbox" role="switch" v-model="ui.tracking" :disabled="reduceMotion" />
+        </label>
+        <label><span>减少动态效果<small>{{ ui.systemReduced ? '已跟随系统减少动效' : '关闭光效、弹性切换和图表动画' }}</small></span>
+          <input type="checkbox" role="switch" :checked="reduceMotion" :disabled="ui.systemReduced" @change="ui.reduced = !ui.reduced" />
+        </label>
+        <label><span>自动展开控制台<small>{{ consoleState.mode === 'inline' ? '停靠模式下控制台始终可见' : '运行时展开，结束后收起自动打开的面板' }}</small></span>
+          <input type="checkbox" role="switch" :checked="consoleState.auto" :disabled="consoleState.mode === 'inline'" @change="setAutoConsole(!consoleState.auto)" />
+        </label>
       </div>
-    </div>
+      <template #footer>
+        <button type="button" class="sheet-btn" @click="ui.resetDock++; toast('Dock 已回到底部居中位置')">重置 Dock 位置</button>
+        <button type="button" class="sheet-btn primary" @click="ui.dialog = null">完成</button>
+      </template>
+    </GlassDialog>
   </header>
 </template>

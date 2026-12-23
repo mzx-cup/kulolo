@@ -48,6 +48,21 @@ export interface ScenarioSpec {
   suffix?: string;
 }
 
+/** 场景的设备前置条件（后端 app/devices/capabilities.py 生成）。 */
+export type CapabilityRequirementOp = "must_be_true" | "must_not_be_true" | "must_not_be_false";
+
+export interface CapabilityRequirement {
+  /** 能力键：tranos_17_1 / sim_present / root / oobe_country_cn / oobe_country_bd / is_note_series / fans_rom */
+  capability: string;
+  require: CapabilityRequirementOp;
+  /** 按钮/目录上的短文案 */
+  label: string;
+  /** 完整原因模板；{tranos_version} 等占位符由前端填空 */
+  reason: string;
+  /** 可选参数条件；未声明则恒生效 */
+  when?: { param: string; equals: string };
+}
+
 export interface Scenario {
   id: string;
   title: string;
@@ -69,6 +84,8 @@ export interface Scenario {
   /** 卡片运行所在的云环境（后端 _scenario_env）：prod 正式 / test 测试 /
    *  follow 跟随设备当前云环境。只用于目录/舞台上打小字标注。 */
   env?: "prod" | "test";
+  /** 设备前置条件（/api/scenarios 下发，后端按场景 id 生成） */
+  requirements?: CapabilityRequirement[];
 }
 
 /** 前端渲染时给场景补上的派生字段 */
@@ -210,7 +227,33 @@ export type RunEvent =
   | CardEvent
   | PauseEvent
   | ResumeEvent
-  | StopEvent;
+  | StopEvent
+  | StateEvent;
+
+/** 设备状态账本里的一个状态（前端从 state 事件归约出来的当前视图） */
+export type StatePolicy = "restore" | "keep";
+export type StateStatus = "pending" | "kept" | "restored" | "failed";
+export interface DeviceStateItem {
+  key: string;
+  title: string;
+  policy: StatePolicy;
+  status: StateStatus;
+  detail: string;
+}
+
+/** 场景通过 Runner.track/keep/restore 驱动的设备状态账本。 */
+export interface StateEvent extends EventBase {
+  t: "state";
+  action: "track" | "keep" | "restore";
+  key: string;
+  title: string;
+  policy: StatePolicy;
+  status: StateStatus;
+  /** restore：失败原因；keep：保留理由；成功恢复通常为空 */
+  detail?: string;
+  /** 仅 action=restore 的完成事件携带 */
+  ok?: boolean;
+}
 
 /** 场景 run() 的返回值，只有前端真正读的字段写进来 */
 export interface ScenarioResult {

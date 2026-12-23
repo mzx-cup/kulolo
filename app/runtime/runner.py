@@ -29,11 +29,13 @@ _START_VERSION = app_version.VERSION
 import app.infra.github_update as github_update
 import app.infra.updater as updater
 import app.infra.app_log as app_log
+import app.infra.diagnostics as diagnostics
 import app.cards.card_gallery as card_gallery
 import app.domain.run_history as run_history
 import app.cards.card_probe as card_probe
 import app.cards.card_thumbs as card_thumbs
 import app.devices.fast_clock as fast_clock
+from app.devices.state_ledger import DeviceStateLedger, ledger_scope
 import app.cards.freq_control as freq_control
 import app.domain.locale_kit as locale_kit
 import app.devices.locale_switch as locale_switch
@@ -252,6 +254,10 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     """
     sce = SCENARIOS_BY_ID.get(scenario_id)
     sess = _session(serial)
+    # Diagnostics capture only the events emitted after this run starts. The
+    # floor is read before any runner/controller event for this attempt.
+    _diag_floor = sess.seq
+    _error_trace = ""
     emit = sess.emit
     ctrl = sess.ctrl
     with _lock:
@@ -266,6 +272,9 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     # 场景是否正常跑到收尾（没抛异常 / 没被结束）。默认 False：中途挂了就
     # 不能把设备时钟停在半路的假日期上，收尾段照常恢复自动校时。
     _run_ok = False
+    # 每次尝试单独一本设备状态账本；Runner 通过 ContextVar ledger_scope 共享，
+    # 场景自己登记 restore/keep，运行器在成功和异常路径都兜底 finish。
+    ledger: DeviceStateLedger | None = None
 
     # ── 看门狗：20 分钟后强杀场景，防止卡死后 409 死锁 ──
     _watchdog_fired = threading.Event()
@@ -583,12 +592,15 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
             with _lock:
                 # 每轮开跑前清空：否则上一轮的 ok=True 会让本轮失败被当成成功。
                 sess.confirm_state.update(ok=None, reason="", reason_text="")
+            # 新的尝试用新账本（上一轮的账本已经收尾，不能重复登记）。
+            ledger = DeviceStateLedger(serial=serial, scenario_id=scenario_id, emit=emit)
             try:
                 # 火车出发提醒每轮都核对额度。预检满额与下发时被拦截共用逐日重试。
                 if train_departure:
                     train_quota.prepare_run(dev, scenario_id, kwargs,
                         lambda msg: emit({"t": "log", "no": 0, "msg": msg}), ctrl)
-                result = sce["module"].run(dev, emit=emit, **kwargs)
+                with ledger_scope(ledger):
+                    result = sce["module"].run(dev, emit=emit, **kwargs)
             except UiError as exc:
                 if isinstance(exc, scenario_storage_saving.StorageFreqLimited):
                     reason = "freq_quota"
@@ -624,6 +636,9 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
         _watchdog_fired.set()
         # 到这里说明场景本身跑通了（下不下卡另说，看 confirmed_ok）。
         _run_ok = True
+        # 场景正常返回时也先收尾账本（事件在 done 之前送达前端）；
+        # 已 finish 的账本幂等，异常路径由 finally 兜底。
+        ledger.finish()
         # 场景中途是否有过卡片确认（ok=True/False）；没有则为 None
         with _lock:
             result["confirmed_ok"] = sess.confirm_state["ok"]
@@ -664,6 +679,8 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     except ScenarioStopped as exc:
         _wd_timer.cancel()
         _watchdog_fired.set()
+        if ledger is not None:
+            ledger.finish()
         with _lock:
             sess.prev_run.update(id=scenario_id, ok=False)
             sess.run.update(running=False, error=str(exc), finished_at=time.time())
@@ -671,25 +688,28 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
     except Exception as exc:
         _wd_timer.cancel()
         _watchdog_fired.set()
+        if ledger is not None:
+            ledger.finish()
         with _lock:
             sess.prev_run.update(id=scenario_id, ok=False)
             sess.run.update(running=False, error=str(exc), finished_at=time.time())
+        _error_trace = traceback.format_exc()
         # 只留 str(exc) 会把真正的出错位置弄丢，排障全靠猜；
         # 这里把完整 traceback 打到 stderr（服务日志里能看）并落盘。
         app_log.exception(f"scenario {scenario_id}", serial=serial)
         traceback.print_exc()
         emit({"t": "error", "msg": f"{type(exc).__name__}: {exc}"})
     finally:
+        if ledger is not None:
+            try:
+                ledger.finish()
+            except Exception:  # 账本已逐项捕获；这里只兜住意外的收尾故障
+                traceback.print_exc()
         # 运行一结束（不管成败）就把闸门摘掉：它只在运行期间有意义，
         # 留着的话下一次 /api/status 的电量/截图探测会被 _ctl_gate 堵住。
         # 只在「没有新运行顶上」时摘：看门狗杀掉旧线程后用户马上又点运行，
         # 旧线程的 finally 不能把新一轮的闸门也清了。
         s = _peek_session(serial)
-        if s is not None:
-            try:
-                run_history.record_run(serial, s.snapshot(), SCENARIOS)
-            except Exception:
-                traceback.print_exc()
         if s is not None and s.dev is not None and not s.run["running"]:
             s.dev.control = None
             # 停电三张卡的真实链路会把设备时区改成 Africa/Nairobi、OOBE 国家改成
@@ -759,5 +779,17 @@ def _run_scenario(serial: str, scenario_id: str, params: dict) -> None:
                 emit({"t": "log", "no": 0,
                       "msg": f"记录系统语言状态失败（不影响本次结果）："
                              f"{type(exc).__name__}: {exc}"})
-
-
+        if s is not None:
+            diag_id = None
+            try:
+                bundle = diagnostics.save_run_bundle(
+                    s.snapshot(), scenario=sce, params=params,
+                    events=s.events_after(_diag_floor), trace=_error_trace,
+                    serial=serial, app_version=_START_VERSION)
+                diag_id = bundle.stem if bundle is not None else None
+            except Exception:  # diagnostics must never break scenario settlement
+                traceback.print_exc()
+            try:
+                run_history.record_run(serial, s.snapshot(), SCENARIOS, diagnostic_id=diag_id)
+            except Exception:
+                traceback.print_exc()

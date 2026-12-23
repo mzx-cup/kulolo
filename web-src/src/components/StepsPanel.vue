@@ -3,11 +3,12 @@ import { defineComponent } from "vue";
 import { state } from "@/stores/core";
 import { pad2 } from "@/lib/format";
 import { refs } from "@/lib/refs";
+import { stateStatusText } from "@/lib/stateLedger";
 
 export default defineComponent({
   name: "StepsPanel",
   setup() {
-    return { state, pad2 };
+    return { state, pad2, stateStatusText };
   },
   mounted() {
     refs.stepsEl = this.$refs.list as HTMLElement;
@@ -20,7 +21,7 @@ export default defineComponent({
     <div class="panel-head">
       <div class="panel-title">
         <h3>执行序列</h3>
-        <span class="head-note">sequence</span>
+        <span class="head-note">{{ state.steps.length ? state.steps.filter(s => s.state === 'ok').length + ' / ' + state.steps.length : '待开始' }}</span>
       </div>
       <span id="countdown" class="countdown" :class="{ live: state.countdownLive }">{{ state.countdown }}</span>
     </div>
@@ -56,5 +57,21 @@ export default defineComponent({
         </span>
       </li>
     </ol>
+
+    <div v-if="state.deviceStates.length" class="state-ledger" aria-label="设备状态账本">
+      <div class="state-ledger-head">
+        <span>设备状态账本</span>
+        <small>restore / keep</small>
+      </div>
+      <ul>
+        <li v-for="item in state.deviceStates" :key="item.key" :class="item.status" :title="item.detail">
+          <i aria-hidden="true" />
+          <span class="state-ledger-name">{{ item.title }}</span>
+          <span class="state-ledger-state">
+            {{ stateStatusText(item) }}<template v-if="item.detail"> · {{ item.detail }}</template>
+          </span>
+        </li>
+      </ul>
+    </div>
   </section>
 </template>

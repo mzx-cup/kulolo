@@ -305,20 +305,6 @@
   line-height: 1.65;
 }
 .upd-prog { margin: 0 0 14px; }
-.upd-bar {
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--panel-3);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.upd-bar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent-grad);
-  transition: width .3s var(--ease-out);
-}
 .upd-prog-txt {
   display: block;
   margin-top: 8px;
@@ -337,17 +323,12 @@
   line-height: 1.6;
 }
 .upd-actions { margin-top: 4px; }
-.upd-card {
-  border: 1px solid #f5cfe5;
-  background: linear-gradient(155deg, #fff8fd, #f8f4ff 70%, #f2f9ff);
-  box-shadow: 0 24px 80px rgba(104, 72, 120, .2);
-}
 .upd-hero { display: flex; align-items: center; gap: 18px; margin: -8px 0 18px; }
-.upd-hero h3 { margin: 4px 0 6px; color: #65446f; }
-.upd-hero p { margin: 0; color: #866f8d; font-size: 12px; }
+.upd-hero h3 { margin: 4px 0 6px; color: var(--ink); }
+.upd-hero p { margin: 0; color: var(--ink-2); font-size: 12px; }
 .upd-mascot-wrap {
   position: relative; flex: 0 0 108px; height: 114px; display: grid; place-items: center;
-  border-radius: 26px; background: radial-gradient(circle at 50% 65%, #f9d6ec, #f8e9fa 66%, transparent 68%);
+  border-radius: 26px; background: radial-gradient(circle at 50% 65%, var(--amber-soft), var(--panel-2) 66%, transparent 68%);
 }
 /* 静态地面阴影：以前用 filter: drop-shadow 挂在逐帧重绘的小人上，
    每一帧都要重算整块阴影，WebView2 里就是肉眼看到的闪。 */
@@ -382,45 +363,43 @@
 .upd-preferences { display: grid; gap: 7px; margin-bottom: 16px; }
 .upd-pref {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 10px 13px; border: 1px solid #efdfed; border-radius: 13px;
-  background: rgba(255,255,255,.72); cursor: pointer;
+  padding: 10px 13px; border: 1px solid var(--line); border-radius: 13px;
+  background: var(--panel-2); cursor: pointer;
 }
 .upd-pref span { display: grid; gap: 3px; }
-.upd-pref b { color: #684b72; font-size: 12px; }
-.upd-pref small { color: #927f99; font-size: 10.5px; }
+.upd-pref b { color: var(--ink); font-size: 12px; }
+.upd-pref small { color: var(--ink-3); font-size: 10.5px; }
 .upd-pref input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.upd-pref i { flex: 0 0 36px; height: 21px; border-radius: 99px; background: #d6cbdc; transition: background .2s; }
-.upd-pref i::before { content: ''; display: block; width: 15px; height: 15px; margin: 3px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #9e8da5; transition: transform .2s; }
-.upd-pref input:checked + i { background: #e99ac9; }
+.upd-pref i { flex: 0 0 36px; height: 21px; border-radius: 99px; background: var(--line-strong); transition: background .2s; }
+.upd-pref i::before { content: ''; display: block; width: 15px; height: 15px; margin: 3px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #9e8da5; transition: transform .32s var(--lens-press); }
+.upd-pref input:checked + i { background: var(--amber); }
 .upd-pref input:checked + i::before { transform: translateX(15px); }
-.upd-pref input:focus-visible + i { outline: 2px solid #9564b1; outline-offset: 3px; }
-.upd-card .upd-vers { background: rgba(255,255,255,.74); border-color: #efdfed; }
-.upd-card .upd-ver b { color: #684b72; }
-.upd-sources { display: flex; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
-.upd-sources legend { margin-bottom: 7px; color: #876b8e; font-size: 11px; font-weight: 700; }
+.upd-pref input:focus-visible + i { outline: 2px solid var(--amber); outline-offset: 3px; }
+.upd-card .upd-vers { background: var(--panel-2); border-color: var(--line); }
+.upd-card .upd-ver b { color: var(--ink); }
+.upd-sources { min-width: 0; display: flex; gap: 8px; margin: 0 0 14px; padding: 0; border: 0; }
+.upd-sources legend { margin-bottom: 7px; color: var(--ink-2); font-size: 11px; font-weight: 700; }
 .upd-sources label {
   flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
-  padding: 9px 11px; border: 1px solid #efdfed; border-radius: 12px;
-  background: rgba(255,255,255,.72); color: #684b72; font-size: 12px;
+  padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel-2); color: var(--ink); font-size: 12px;
   cursor: pointer; transition: border-color .2s, background .2s;
 }
-.upd-sources label.selected { border-color: #e99ac9; background: #fff0f8; }
-.upd-sources label:focus-within { outline: 2px solid #9564b1; outline-offset: 2px; }
-.upd-sources small { margin-left: auto; color: #97869d; font-size: 10px; }
+.upd-sources label.selected { border-color: var(--amber); background: var(--amber-soft); }
+.upd-sources label:focus-within { outline: 2px solid var(--amber); outline-offset: 2px; }
+.upd-sources small { margin-left: auto; color: var(--ink-3); font-size: 10px; }
 .upd-sources:disabled label { opacity: .6; cursor: not-allowed; }
-.upd-card .upd-arrow { color: #cb78b4; font-size: 20px; }
-.upd-card .upd-msg { color: #765f7d; }
-.upd-card .upd-bar { background: #f3e3f1; }
-.upd-card .upd-bar i { background: linear-gradient(90deg, #ec9bc8, #a997e6); }
+.upd-card .upd-arrow { color: var(--amber); font-size: 20px; }
+.upd-card .upd-msg { color: var(--ink-2); }
 @media (prefers-reduced-motion: reduce) {
   .upd-mascot i, .upd-sparkle { animation: none; }
 }
 .update-dock {
   position: fixed; z-index: 90; right: 22px; bottom: 90px;
   display: flex; align-items: center; gap: 10px; width: min(310px, calc(100vw - 32px));
-  padding: 9px 13px 9px 6px; border: 1px solid #efc9e3; border-radius: 22px;
-  background: linear-gradient(130deg, #fff8fd, #f5edff); color: #684b72;
-  box-shadow: 0 12px 38px rgba(90, 52, 105, .22); cursor: pointer; text-align: left;
+  padding: 9px 13px 9px 6px; border: 1px solid var(--line-strong); border-radius: 22px;
+  background: var(--liquid-sheen), var(--glass-overlay); color: var(--ink);
+  backdrop-filter: var(--frost); box-shadow: var(--glint), var(--shadow-card); cursor: pointer; text-align: left;
 }
 .update-dock:hover { transform: translateY(-2px); }
 .update-dock-mascot { flex: 0 0 72px; width: 72px; height: 78px; overflow: hidden; }
@@ -434,11 +413,16 @@
 }
 .update-dock-body { min-width: 0; flex: 1; display: grid; gap: 4px; }
 .update-dock-body strong { font-size: 12px; }
-.update-dock-body small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #8f7898; }
-.update-dock-track { height: 6px; border-radius: 99px; background: #eadcec; overflow: hidden; }
-.update-dock-track i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #ec9bc8, #a997e6); transition: width .3s; }
+.update-dock-body small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { .update-dock-mascot i { animation: none; } }
 @media (max-width: 560px) {
-  .upd-card { padding: 24px 20px 20px; }
-  .upd-actions { flex-direction: column; }
+  .upd-card { padding: 18px 14px 14px; }
+  .upd-hero { gap: 12px; margin: 0 0 12px; }
+  .upd-hero .eyebrow { display: none; }
+  .upd-mascot-wrap { margin: -14px; transform: scale(.74); }
+  .upd-vers { gap: 8px; padding: 8px 10px; }
+  .upd-ver { min-width: 0; overflow-wrap: anywhere; }
+  .upd-sources, .upd-preferences, .upd-vers, .upd-prog { margin-bottom: 10px; }
+  .upd-actions { gap: 7px; }
+  .upd-actions .vbtn { height: auto; min-height: 42px; line-height: 1.4; font-size: 12px; }
 }

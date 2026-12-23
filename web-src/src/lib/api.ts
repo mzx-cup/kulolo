@@ -140,14 +140,9 @@ export const api = {
       clock?: string;
       time_zone_before?: string;
       time_zone_after?: string;
-    }>("/api/device/restore-time", serialBody(serial)),
+    }>("/api/device/restore-time", serialBody(serial), true),
 
-  /** 把设备系统语言恢复成中文（后端会真的调 cmd locale set-device-locale）。
-   *
-   *  前端「触发语言」选英语/阿拉伯语时，后端会把整台手机的语言切过去；跑完
-   *  后端会在 finally 里自动还原一次，但被看门狗掐掉 / 手工 adb 切过之后就
-   *  需要这个手动入口。语言不还原，所有按中文认卡的场景都会认不出卡
-   *  （card_probe 是纯子串匹配），而界面上完全看不出原因。 */
+  /** 应用整台手机的系统语言。省略 target 时后端默认恢复中文。 */
   restoreLocale: (serial?: string, target?: string) =>
     postJSON<{
       error?: string;
@@ -155,7 +150,7 @@ export const api = {
       before?: string;
       target?: string;
       after?: string;
-    }>("/api/device/restore-locale", { ...serialBody(serial), ...(target ? { target } : {}) }),
+    }>("/api/device/restore-locale", { ...serialBody(serial), ...(target ? { target } : {}) }, true),
 
   scrcpy: () => postJSON<{ error?: string }>("/api/scrcpy"),
 

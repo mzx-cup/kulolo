@@ -4,6 +4,7 @@ import TheTopbar from "@/components/TheTopbar.vue";
 import GlassOptics from "@/components/GlassOptics.vue";
 import TriggerPage from "@/components/TriggerPage.vue";
 import DismissPage from "@/components/DismissPage.vue";
+
 import DockBar from "@/components/DockBar.vue";
 import ParamsPop from "@/components/ParamsPop.vue";
 import ModalVerify from "@/components/ModalVerify.vue";
@@ -15,7 +16,8 @@ import UpdateDock from "@/components/UpdateDock.vue";
 import ShotLightbox from "@/components/ShotLightbox.vue";
 import CardZoom from "@/components/CardZoom.vue";
 import ResultFx from "@/components/ResultFx.vue";
-import MultiRunDock from "@/components/MultiRunDock.vue";
+import { ui, reduceMotion } from "@/lib/interface";
+import TaskCenter from "@/components/TaskCenter.vue";
 import ToastBar from "@/components/ToastBar.vue";
 import OnboardingTour from "@/components/OnboardingTour.vue";
 import { state } from "@/stores/core";
@@ -49,7 +51,7 @@ export default defineComponent({
     ShotLightbox,
     CardZoom,
     ResultFx,
-    MultiRunDock,
+    TaskCenter,
     ToastBar,
     OnboardingTour,
   },
@@ -64,7 +66,15 @@ export default defineComponent({
     function onKeydown(e: KeyboardEvent): void {
       /* 引导开着的时候把全局快捷键让出去：← → 要用来翻引导页，
          Ctrl+Enter 也别一按就在后台把场景跑起来。 */
-      if (state.tourOpen) return;
+      if (state.tourOpen || e.defaultPrevented) return;
+      if (ui.dialog) {
+        if (e.key === "Escape" && !document.querySelector(".sel-menu")) {
+          e.preventDefault();
+          ui.dialog = null;
+        }
+        return;
+      }
+      if (e.target instanceof Element && e.target.closest(".dockbar") && e.key.startsWith("Arrow")) return;
       const t = e.target as HTMLElement | null;
       const typing =
         !!t &&
@@ -184,7 +194,7 @@ export default defineComponent({
      *  （面板 / 按钮 / 芯片 / 卡片等玻璃面），与 _liquid.scss 里的
      *  强度分级一一对应。命中即写变量，没命中就什么都不做。 */
     const GLOW_SEL = [
-      ".glow-target",
+      ".glow-target", ".shelf-pane", ".dockbar-shell", ".glass-sheet", ".plan-device", ".plan-step", ".params-pop", ".modal-card", ".sheet-btn",
       ".metric-card",
       ".range-switch button",
       ".sel-btn",
@@ -213,7 +223,8 @@ export default defineComponent({
       ".sel-opt",
     ].join(",");
 
-    const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const light = ref<HTMLElement>();
+    watch([reduceMotion, () => ui.tracking], clearPointer);
     let pointerFrame: number | null = null;
     let latestPointer: PointerEvent | null = null;
     let tiltedCard: HTMLElement | null = null;
@@ -221,6 +232,7 @@ export default defineComponent({
     function resetTilt(): void {
       tiltedCard?.style.removeProperty("--tilt-y");
       tiltedCard?.style.removeProperty("--tilt-x");
+      tiltedCard?.style.removeProperty("--orbit-offset");
       tiltedCard = null;
     }
 
@@ -228,11 +240,12 @@ export default defineComponent({
       if (pointerFrame !== null) cancelAnimationFrame(pointerFrame);
       pointerFrame = null;
       latestPointer = null;
+      light.value?.classList.remove("lit");
       resetTilt();
     }
 
     function onPointerMove(e: PointerEvent): void {
-      if (motionPreference.matches || e.pointerType === "touch") return;
+      if (!ui.tracking || reduceMotion.value || e.pointerType === "touch") return;
       latestPointer = e;
       if (pointerFrame !== null) return;
       pointerFrame = window.requestAnimationFrame(() => {
@@ -243,6 +256,10 @@ export default defineComponent({
     }
 
     function paintPointer(e: PointerEvent): void {
+      if (light.value) {
+        light.value.style.transform = "translate3d(" + e.clientX + "px," + e.clientY + "px,0)";
+        light.value.classList.add("lit");
+      }
       const glow = (e.target as HTMLElement | null)?.closest<HTMLElement>(GLOW_SEL) ?? null;
       if (glow) {
         const r = glow.getBoundingClientRect();
@@ -253,7 +270,7 @@ export default defineComponent({
       }
       /* 中央大卡的 3D 倾斜：拖拽时由 ScenarioStage 自己接管 --dx，
        *  这里只做悬停时的轻倾斜（拖拽中禁用，避免双重 transform 打架） */
-      const center = document.querySelector<HTMLElement>(".stage-card.is-center");
+      const center = (e.target as HTMLElement | null)?.closest<HTMLElement>(".stage-card.is-center");
       if (tiltedCard !== center) resetTilt();
       if (!center) return;
       if (center.closest(".stage-viewport")?.matches(".dragging, .settling")) {
@@ -265,8 +282,9 @@ export default defineComponent({
         const r = center.getBoundingClientRect();
         const px = (e.clientX - r.left) / r.width - 0.5;
         const py = (e.clientY - r.top) / r.height - 0.5;
-        center.style.setProperty("--tilt-y", (px * 5).toFixed(2) + "deg");
-        center.style.setProperty("--tilt-x", (-py * 4).toFixed(2) + "deg");
+        center.style.setProperty("--tilt-y", (px * 16).toFixed(2) + "deg");
+        center.style.setProperty("--tilt-x", (-py * 13).toFixed(2) + "deg");
+        center.style.setProperty("--orbit-offset", (-px * 20).toFixed(1) + "px");
       } else {
         resetTilt();
       }
@@ -274,7 +292,7 @@ export default defineComponent({
 
     /* 涟漪：挂在全局 pointerdown 上，只对指定控件生效 */
     function onPointerDown(e: PointerEvent): void {
-      if (e.button !== 0 || motionPreference.matches) return;
+      if (e.button !== 0 || reduceMotion.value) return;
       const el = (e.target as HTMLElement | null)?.closest<HTMLElement>(
         ".commit,.vbtn,.btn,.filter,.icon-btn,.dock-btn,.stage-icbtn,.range-switch button,.sel-btn",
       );
@@ -317,9 +335,7 @@ export default defineComponent({
       sideResizeObserver.observe(device);
     }
 
-    /* 切换触发/卡片页（Transition out-in 顺序渐隐）：
-     *  新页 enter 时它才真正挂载，此刻量 .device-panel 才量得到——
-     *  不能用 watch+nextTick，那时旧页还在淡出、新页尚未插入。 */
+    /* 在新页进入时量设备栏。切换时两个页面会短暂同时存在。 */
     function onPageEnter(): void {
       // 两页内容高度不同，沿用前一页的滚动位置会让新页标题落到顶栏下面。
       window.scrollTo({ top: 0, behavior: "instant" });
@@ -378,7 +394,6 @@ export default defineComponent({
       document.addEventListener("pointermove", onPointerMove, { passive: true });
       document.documentElement.addEventListener("pointerleave", clearPointer);
       window.addEventListener("blur", clearPointer);
-      motionPreference.addEventListener("change", clearPointer);
 
       /* 首屏渲染完成后给 shell 加 page-loaded 类，触发整页淡入 */
       window.requestAnimationFrame(() => {
@@ -398,11 +413,10 @@ export default defineComponent({
       document.removeEventListener("pointermove", onPointerMove);
       document.documentElement.removeEventListener("pointerleave", clearPointer);
       window.removeEventListener("blur", clearPointer);
-      motionPreference.removeEventListener("change", clearPointer);
       clearPointer();
     });
 
-    return { state, stageRef, onPageEnter };
+    return { state, stageRef, onPageEnter, light };
   },
 });
 </script>
@@ -410,7 +424,11 @@ export default defineComponent({
 <template>
   <GlassOptics />
   <!-- 背景层：柔光晕 + 简笔画散落底纹（太阳/云/树/房子/动物…随机排布） -->
-  <div class="ambient" aria-hidden="true"><span class="doodles"></span></div>
+  <div class="ambient" aria-hidden="true">
+    <span class="doodles"></span>
+    <span class="aurora" />
+  </div>
+  <div ref="light" class="pointer-light" aria-hidden="true" />
   <a class="skip-link" href="#sc-title">跳到场景内容</a>
 
   <TheTopbar />
@@ -423,12 +441,9 @@ export default defineComponent({
   <main class="shell">
     <div class="scrim" :class="{ show: state.catalogOpen }" :hidden="!state.catalogOpen" @click="state.catalogOpen = false" />
 
-    <!-- 页面切换：触发页=分类导航+卡片轮播工作台；卡片页=运行数据看板。
-         out-in 顺序渐隐渐现——旧页整页先慢慢淡掉，新页再慢慢浮现；
-         catnav 移进触发分支，跟着整页一起淡，不再瞬间消失造成布局跳变。
-         KeepAlive 缓存两页 DOM：切回时不再整页重挂，渐现曲线才不会中途卡顿。 -->
+    <!-- 两页交叠过渡，保留各自状态，图表在卡片页内按需加载。 -->
     <div class="page-slot">
-      <Transition name="dockpage" mode="out-in" @enter="onPageEnter">
+      <Transition name="dockpage" @enter="onPageEnter">
         <KeepAlive>
           <TriggerPage v-if="state.dockPage === 'trigger'" ref="stageRef" key="trigger" />
           <DismissPage v-else key="dismiss" />
@@ -450,8 +465,8 @@ export default defineComponent({
   <ShotLightbox />
   <CardZoom />
   <ResultFx />
-  <!-- 右下角多机进度：单机空闲时不渲染，两台以上或任一在跑时浮出 -->
-  <MultiRunDock />
+  <!-- 两个页面共用同一份任务队列和设备监控。 -->
+  <TaskCenter />
   <OnboardingTour />
   <ToastBar />
 </template>

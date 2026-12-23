@@ -29,12 +29,18 @@ export function loadConsole(): void {
 }
 
 /** 用户手动选档位。只有「停靠页面」会永久关掉自动接管。 */
+let autoOpened = false;
+export function setAutoConsole(on: boolean): void {
+  consoleState.auto = on;
+  writeText(STORAGE_KEYS.consoleAuto, on ? "1" : "0");
+}
+
 export function setConsoleMode(mode: ConsoleMode): void {
+  autoOpened = false;
   consoleState.mode = mode;
   writeText(STORAGE_KEYS.consoleMode, mode);
   if (mode === "inline") {
-    consoleState.auto = false;
-    writeText(STORAGE_KEYS.consoleAuto, "0");
+    setAutoConsole(false);
   }
 }
 
@@ -47,9 +53,9 @@ export function autoConsole(running: boolean): void {
   const m = consoleState.mode;
   if (m === "inline") return;
   let next: ConsoleMode = m;
-  if (running && m === "folded") next = "half";
-  else if (!running && m === "half") next = "folded";
+  if (running && m === "folded") { next = "half"; autoOpened = true; }
+  else if (!running && m === "half" && autoOpened) { next = "folded"; autoOpened = false; }
   if (next === m) return;
   consoleState.mode = next;
-  writeText(STORAGE_KEYS.consoleMode, next);
+
 }

@@ -6,6 +6,8 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  // 桌面端长短卡交替越过一屏时，给滚动条保留固定宽度。
+  @media (min-width: 1081px) { scrollbar-gutter: stable; }
   background: var(--bg);
 }
 

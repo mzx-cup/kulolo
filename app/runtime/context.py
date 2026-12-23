@@ -36,6 +36,7 @@ import app.domain.run_history as run_history
 import app.cards.card_probe as card_probe
 import app.cards.card_thumbs as card_thumbs
 import app.devices.fast_clock as fast_clock
+import app.devices.capabilities as capabilities
 import app.cards.freq_control as freq_control
 import app.domain.locale_kit as locale_kit
 import app.devices.locale_switch as locale_switch
@@ -877,6 +878,9 @@ def _scenarios_json() -> list[dict]:
             item["wip_note"] = s["wip_note"]
         item["group"] = s.get("group") or (
             "节日祝福卡片" if s["id"].startswith("festival_") else "重要日卡片")
+        # 设备能力矩阵下发的声明式前置条件；前端结合 /api/status 的 caps 求值。
+        # 不写进 SCENARIOS 原始项，避免把派生 UI 门禁混进目录数据快照。
+        item["requirements"] = capabilities.requirements_for(s["id"])
         # 卡片运行所在的云环境（目录/舞台上的小字标注用）
         item["env"] = _scenario_env(s)
         item["retryable"] = bool(s.get("retryable", not s["id"].startswith("festival_")))

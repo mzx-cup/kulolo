@@ -1,0 +1,6608 @@
+{
+  "schema": 1,
+  "scenario_count": 72,
+  "sha256": "e961dd0c68f7f83ab448dbb557a0fabfe1dd537ac8aecbd17f52c9dc6eee8edb",
+  "scenarios": [
+    {
+      "id": "birthday",
+      "title": "生日策划案卡片",
+      "tag": "birthday · card",
+      "desc": "建生日事件，把系统时间调到生日前 3 天，息屏 60 秒后亮屏上滑解锁，验证锁屏上的策划案卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_birthday"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "offset_days",
+          "type": "number",
+          "label": "生日 = 今天 +",
+          "value": 4,
+          "min": 1,
+          "max": 27,
+          "unit": "天"
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 9,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "天后",
+            "策划案",
+            "还有 3 天",
+            "3 天后",
+            "days later",
+            "in 3 days",
+            "birthday plan",
+            "upcoming",
+            "بعد 3 أيام",
+            "بعد ثلاثة أيام",
+            "خطة",
+            "قادم"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "from": "offset_days",
+          "prefix": "今天 + ",
+          "suffix": " 天"
+        }
+      ]
+    },
+    {
+      "id": "greeting",
+      "title": "生日祝福卡片",
+      "tag": "greeting · card",
+      "desc": "把手机时间调到日历里设置的生日当天，息屏静候约 1 分钟，再亮屏上滑解锁，查看锁屏上的祝福卡片。日历里没有生日时会自动在「今天+1」新建一个。",
+      "module": {
+        "$module": "app.scenarios.scenario_greeting"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 9,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "今天是",
+            "幸运四叶草",
+            "抽取你的",
+            "四叶草",
+            "祝你顺利",
+            "clover",
+            "快乐",
+            "生成视频",
+            "Happy",
+            "Generate Video",
+            "كل عام",
+            "عام وأنت بخير",
+            "إنشاء فيديو"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "v": "生日当天"
+        }
+      ]
+    },
+    {
+      "id": "anniversary",
+      "title": "纪念日策划案卡片",
+      "tag": "anniversary · card",
+      "desc": "建纪念日事件（重要日里选「纪念日」），把系统时间调到纪念日前 3 天，息屏 60 秒后第一次解锁，回桌面再等 1 分钟，二次息屏亮屏后验证锁屏上的纪念日提醒卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_birthday"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "offset_days",
+          "type": "number",
+          "label": "纪念日 = 今天 +",
+          "value": 4,
+          "min": 1,
+          "max": 27,
+          "unit": "天"
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 10,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "ev_value": "anniversary",
+        "ev_display": "纪念日",
+        "desktop_wait_sec": 90
+      },
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "天后",
+            "策划案",
+            "还有 3 天",
+            "3 天后",
+            "days later",
+            "in 3 days",
+            "birthday plan",
+            "upcoming",
+            "بعد 3 أيام",
+            "بعد ثلاثة أيام",
+            "خطة",
+            "قادم"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "from": "offset_days",
+          "prefix": "今天 + ",
+          "suffix": " 天"
+        }
+      ]
+    },
+    {
+      "id": "anniversary_greeting",
+      "title": "纪念日动效卡片",
+      "tag": "anniversary · effect",
+      "desc": "把手机时间调到日历里设置的纪念日当天，息屏 60 秒后第一次解锁，回桌面再等 1 分钟，二次息屏亮屏后查看锁屏上的纪念日动效卡片。日历里没有纪念日时会自动在「今天+1」新建一个。",
+      "module": {
+        "$module": "app.scenarios.scenario_greeting"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 10,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "ev_value": "anniversary",
+        "ev_display": "纪念日",
+        "desktop_wait_sec": 90
+      },
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "今天是",
+            "幸运四叶草",
+            "抽取你的",
+            "四叶草",
+            "祝你顺利",
+            "clover",
+            "快乐",
+            "生成视频",
+            "Happy",
+            "Generate Video",
+            "كل عام",
+            "عام وأنت بخير",
+            "إنشاء فيديو"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "v": "纪念日当天"
+        }
+      ]
+    },
+    {
+      "id": "exam",
+      "title": "考试考前提醒卡片",
+      "tag": "exam · card",
+      "desc": "建考试事件（重要日里选「Exam Day」），把系统时间调到考试前 3 天，息屏 60 秒后亮屏上滑解锁，验证锁屏上的考前提醒卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_birthday"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "offset_days",
+          "type": "number",
+          "label": "考试 = 今天 +",
+          "value": 4,
+          "min": 1,
+          "max": 27,
+          "unit": "天"
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 9,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "ev_value": "exam",
+        "ev_display": "考试"
+      },
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "天后",
+            "策划案",
+            "还有 3 天",
+            "3 天后",
+            "days later",
+            "in 3 days",
+            "birthday plan",
+            "upcoming",
+            "بعد 3 أيام",
+            "بعد ثلاثة أيام",
+            "خطة",
+            "قادم"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "from": "offset_days",
+          "prefix": "今天 + ",
+          "suffix": " 天"
+        }
+      ]
+    },
+    {
+      "id": "exam_greeting",
+      "title": "考试祝福卡片",
+      "tag": "exam · blessing",
+      "desc": "把手机时间调到日历里设置的考试当天，息屏静候约 1 分钟，再亮屏上滑解锁，查看锁屏上的考试祝福卡片。日历里没有考试事件时会自动在「今天+1」新建一个。",
+      "module": {
+        "$module": "app.scenarios.scenario_greeting"
+      },
+      "icon": "exam",
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "今天是",
+            "幸运四叶草",
+            "抽取你的",
+            "四叶草",
+            "祝你顺利",
+            "clover",
+            "快乐",
+            "生成视频",
+            "Happy",
+            "Generate Video",
+            "كل عام",
+            "عام وأنت بخير",
+            "إنشاء فيديو"
+          ]
+        ]
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 9,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "ev_value": "exam",
+        "ev_display": "考试"
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "v": "考试当天"
+        }
+      ]
+    },
+    {
+      "id": "show_day",
+      "title": "追星提醒卡片",
+      "tag": "show day · concert",
+      "desc": "把手机时间调到日历里设置的观演日（Show Day）当天，息屏静候约 1 分钟再亮屏上滑解锁，然后补一次「马上息屏、马上亮屏、上滑解锁」，查看锁屏上的追星提醒卡片。日历里没有该事件时会自动在「今天+1」新建。",
+      "module": {
+        "$module": "app.scenarios.scenario_greeting"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 10,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "ev_value": "performance",
+        "ev_display": "观演日",
+        "second_off_sec": 2
+      },
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "今天是",
+            "提醒",
+            "重要日",
+            "观演",
+            "追星",
+            "演出",
+            "reminder",
+            "تذكير",
+            "اليوم",
+            "حدث",
+            "مهم"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "v": "观演日当天"
+        }
+      ]
+    },
+    {
+      "id": "important_day",
+      "title": "重要日提醒卡片",
+      "tag": "important day · reminder",
+      "desc": "不用勾选任何类型，直接在日历重要日里输入名字新建事件，把手机时间调到该事件当天，息屏静候约 1 分钟再亮屏上滑解锁，查看锁屏上的重要日提醒卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_greeting"
+      },
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 9,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "ev_value": "none",
+        "ev_display": "重要日",
+        "no_lookup": true
+      },
+      "card_keywords": {
+        "$function": "important_day_keywords.<locals>._kw",
+        "closure": [
+          [
+            "今天是",
+            "提醒",
+            "重要日",
+            "观演",
+            "追星",
+            "演出",
+            "reminder",
+            "تذكير",
+            "اليوم",
+            "حدث",
+            "مهم"
+          ]
+        ]
+      },
+      "specs": [
+        {
+          "k": "息屏",
+          "from": "wait_sec",
+          "suffix": "s"
+        },
+        {
+          "k": "目标",
+          "v": "重要日当天"
+        }
+      ]
+    },
+    {
+      "id": "festival_xinnian",
+      "title": "新年",
+      "tag": "festival · New Year",
+      "desc": "把系统日期调到新年当天（2027-01-01，云端 HOLIDAY 卡表里新年在 2027 年）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "新年",
+        "元旦",
+        "新年快乐",
+        "元旦快乐",
+        "New Year",
+        "Happy New Year"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "xinnian"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2027-01-01"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_duanwu",
+      "title": "端午节",
+      "tag": "festival · Dragon Boat",
+      "desc": "把系统日期调到端午节当天（2026-06-19）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "端午",
+        "龙舟",
+        "端午安康",
+        "Dragon Boat"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "duanwu"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2026-06-19"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_zhongqiu",
+      "title": "中秋节",
+      "tag": "festival · Mid-Autumn",
+      "desc": "把系统日期调到中秋节当天（2026-09-25）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "中秋",
+        "月饼",
+        "团圆",
+        "月圆",
+        "Mid-Autumn",
+        "Moon Festival"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "zhongqiu"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2026-09-25"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_guoqing",
+      "title": "国庆节",
+      "tag": "festival · National Day",
+      "desc": "把系统日期调到国庆节当天（2026-10-01）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "国庆",
+        "National Day"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "guoqing"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2026-10-01"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_dongzhi",
+      "title": "冬至",
+      "tag": "festival · Winter Solstice",
+      "desc": "把系统日期调到冬至当天（2026-12-21）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "冬至",
+        "Winter Solstice"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "dongzhi"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2026-12-21"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_shengdanye",
+      "title": "圣诞夜",
+      "tag": "festival · Christmas Eve",
+      "desc": "把系统日期调到圣诞夜当天（2026-12-24）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "圣诞",
+        "平安夜",
+        "Christmas",
+        "Christmas Eve"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "shengdanye"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2026-12-24"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_shengdan",
+      "title": "圣诞节",
+      "tag": "festival · Christmas",
+      "desc": "把系统日期调到圣诞节当天（2026-12-25）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "圣诞",
+        "Christmas"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "shengdan"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2026-12-25"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "festival_chunjie",
+      "title": "春节",
+      "tag": "festival · Spring Festival",
+      "desc": "把系统日期调到春节当天（2027-02-06，明年）、时间调到 13:00 之后，回桌面常亮等待 1 分钟，锁屏后重新亮屏并上滑解锁，检查桌面「智慧建议」部件上的节日祝福卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_festival"
+      },
+      "card_keywords": [
+        "春节",
+        "春节快乐",
+        "Spring Festival",
+        "Chinese New Year"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 13,
+          "m": 0
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "常亮等待",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "festival": "chunjie"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "2027-02-06（明年）"
+        },
+        {
+          "k": "等待",
+          "from": "wait_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "wake_alarm_delay",
+      "title": "起床闹钟延迟卡片",
+      "tag": "wake alarm · delay",
+      "desc": "预热默认 0 即跳过刷机预热（新配方，适用于已正常使用过的设备，省 10 分钟；实测 3/3 出卡）；改成 10~30 分钟是 QA 原配方（10/10）。设每天 04:01 的闹钟，把系统时间调到周三 23:33，做一次息屏/亮屏/解锁转换产生屏幕状态感知记录后保持解锁亮屏活跃到 23:40:30（规则按 [23:30,23:40) 窗口的 screen/screenLock 感知记录判定，窗口内必须发生过真实屏幕转换，全程亮屏零转换不会出卡），看桌面/通知栏是否出现「起床闹钟延迟」卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_alarm"
+      },
+      "group": "时间管理",
+      "icon": "clock",
+      "retryable": false,
+      "card_keywords": [
+        "延后",
+        "睡得有点晚",
+        "闹钟",
+        "alarm",
+        "delay",
+        "snooze",
+        "تأجيل",
+        "منبه",
+        "تأخير",
+        "غفوة"
+      ],
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "method",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实触发（改时间 + 建闹钟）"
+            },
+            {
+              "v": "mock",
+              "t": "Mock 触发（TransAtomicBrain 一键出卡）"
+            }
+          ]
+        },
+        {
+          "key": "warmup_min",
+          "type": "number",
+          "label": "刷机预热",
+          "value": 0,
+          "min": 0,
+          "max": 30,
+          "unit": "分钟"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "活跃保持",
+          "value": 450,
+          "min": 450,
+          "max": 900,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "闹钟",
+          "v": "每天 04:01"
+        },
+        {
+          "k": "测试",
+          "v": "周三 23:33 转换一次 → 23:40:30 活跃"
+        },
+        {
+          "k": "预热",
+          "from": "warmup_min",
+          "suffix": "min"
+        }
+      ]
+    },
+    {
+      "id": "alarm_early_prompt",
+      "title": "提前打开提示卡片",
+      "tag": "alarm · early prompt",
+      "desc": "先设每天 04:05 的闹钟再关掉（闹钟仍在列表里、处于关闭状态）；系统时间调到周日 19:09，息屏等 60 秒、再亮屏等 60 秒，桌面「智慧建议」应出现「要开启明天的闹钟吗？」卡片。",
+      "module": {
+        "$module": "app.scenarios.scenario_alarm_prompt"
+      },
+      "group": "时间管理",
+      "icon": "clock",
+      "retryable": false,
+      "card_keywords": [
+        "要开启明天的闹钟吗",
+        "明天是工作日",
+        "开启明天的闹钟",
+        "turn on tomorrow",
+        "tomorrow's alarm",
+        "workday",
+        "تشغيل منبه الغد",
+        "غدًا يوم عمل",
+        "تفعيل المنبه"
+      ],
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "method",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实触发（改时间 + 建闹钟）"
+            },
+            {
+              "v": "mock",
+              "t": "Mock 触发（TransAtomicBrain 一键出卡）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏/亮屏各等待",
+          "value": 60,
+          "min": 30,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "闹钟",
+          "v": "每天 04:05（关闭）"
+        },
+        {
+          "k": "测试",
+          "v": "周日 19:09 → 19:11"
+        }
+      ]
+    },
+    {
+      "id": "alarm_early_close",
+      "title": "提前关闭提示卡片",
+      "tag": "alarm · early close",
+      "desc": "设置每天 04:05 闹钟并保持每日闹钟开启；系统时间调到周五 19:09，先息屏等待 60 秒，再亮屏等待 60 秒；之后桌面「智慧建议」应出现「明天是休息日 / 要关闭明天的闹钟吗？」。",
+      "module": {
+        "$module": "app.scenarios.scenario_alarm_close"
+      },
+      "group": "时间管理",
+      "icon": "clock",
+      "retryable": false,
+      "card_keywords": [
+        "要关闭明天的闹钟吗",
+        "明天是休息日",
+        "关闭明天的闹钟",
+        "turn off tomorrow",
+        "tomorrow's alarm",
+        "day off",
+        "إيقاف تشغيل منبّه الغد",
+        "إيقاف تشغيل منبه الغد",
+        "غدًا يوم راحة",
+        "غدا يوم راحة",
+        "تعطيل المنبه"
+      ],
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "method",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实触发（改时间 + 建闹钟）"
+            },
+            {
+              "v": "mock",
+              "t": "Mock 触发（TransAtomicBrain 一键出卡）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "息屏/亮屏各等待",
+          "value": 60,
+          "min": 30,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "闹钟",
+          "v": "每天 04:05（开启）"
+        },
+        {
+          "k": "测试",
+          "v": "周五 19:09 → 19:11"
+        }
+      ]
+    },
+    {
+      "id": "one_tap_taxi",
+      "title": "一键打车卡片",
+      "tag": "life · taxi",
+      "desc": "Yango 一键打车卡片，任何时间都可以触发，但出卡前会把 mock 国家码设成 PK（TAXI 规则 10011 的 ability 9 只认 PK，出厂 OOBE 是 NG 时永远不出卡；本来就是 PK 就跳过），并把规则总开关atomic_switch_item_one_click_taxi 确保为 1（被关掉时规则会被isRuleSkip 直接跳过、发事件也不判定）。发送 AppSuggestEvent（app_list=com.yandex.yango）后立刻回桌面智慧建议小部件实时检查出卡；到点还没出现，就清缓存按原步骤重试一次。支持中文 / 英文 /阿拉伯语三种系统语言下的卡片识别。",
+      "module": {
+        "$module": "app.scenarios.scenario_app_suggest"
+      },
+      "group": "生活服务卡片",
+      "icon": "car",
+      "retryable": false,
+      "card_keywords": [
+        "Ride Hailing",
+        "Time to get a ride",
+        "出行时间",
+        "差不多该出发了",
+        "طلب سيارة أجرة",
+        "سيارة أجرة",
+        "سيارة",
+        "حان وقت الحصول على رحلة",
+        "打车",
+        "Yango",
+        "yango",
+        "ride",
+        "taxi"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 10,
+          "min": 2,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "app_package": "com.yandex.yango"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "Yango"
+        },
+        {
+          "k": "时机",
+          "v": "任何时间"
+        }
+      ]
+    },
+    {
+      "id": "one_tap_food",
+      "title": "一键点餐卡片",
+      "tag": "life · food",
+      "desc": "foodpanda 一键点餐卡片，仅午餐 10:45~13:00、晚餐 17:00~19:00 出卡。把系统时间设到窗口内，再发 AppSuggestEvent（app_list=com.global.foodpanda.android），然后立刻回桌面智慧建议小部件实时检查出卡；到点还没出现，就清缓存按原步骤重试一次。支持中文 / 英文 / 阿拉伯语三种系统语言下的卡片识别。",
+      "module": {
+        "$module": "app.scenarios.scenario_app_suggest"
+      },
+      "group": "生活服务卡片",
+      "icon": "food",
+      "retryable": false,
+      "card_keywords": [
+        "Food Ordering",
+        "Time to grab a bite",
+        "点餐",
+        "挑份喜欢的",
+        "طلب الطعام",
+        "الطعام",
+        "حان وقت تناول لقمة",
+        "لقمة",
+        "foodpanda",
+        "Foodpanda",
+        "外卖",
+        "food",
+        "delivery"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "点餐时间",
+          "h": 11,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 10,
+          "min": 2,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "app_package": "com.global.foodpanda.android"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "foodpanda"
+        },
+        {
+          "k": "午餐",
+          "v": "10:45~13:00"
+        },
+        {
+          "k": "晚餐",
+          "v": "17:00~19:00"
+        }
+      ]
+    },
+    {
+      "id": "transsion_work",
+      "title": "传神工作卡片",
+      "tag": "life · Transsioner · work",
+      "group": "生活服务卡片",
+      "icon": "briefcase",
+      "module": {
+        "$module": "app.scenarios.scenario_transsion_work"
+      },
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "Transsioner日历",
+        "传神",
+        "Transsioner"
+      ],
+      "desc": "缺少传神时从共享盘安装。切换正式环境和中国地区，检查传神前台使用时长，满 5 分钟跳过挂机，不足只补差额，再将手机调至下一个选定的周一至周五时点，发送 AppSuggestEvent 并识别桌面工作卡。已下发但没找到卡时，先刷新桌面复查。仍未显示、额度已满或遇到节假日时，自动顺延到下一个工作日的同一时段，跳过周末，重试次数不限。可随时结束。",
+      "params": [
+        {
+          "key": "slot",
+          "type": "select",
+          "label": "工作时段",
+          "value": "09:50",
+          "options": [
+            {
+              "v": "09:50",
+              "t": "上午 09:50"
+            },
+            {
+              "v": "13:30",
+              "t": "下午 13:30"
+            }
+          ]
+        },
+        {
+          "key": "locale",
+          "type": "select",
+          "label": "触发语言",
+          "value": "zh-Hans-CN",
+          "options": [
+            {
+              "v": "zh-Hans-CN",
+              "t": "简体中文"
+            }
+          ]
+        }
+      ],
+      "specs": [
+        {
+          "k": "应用",
+          "v": "传神 Transsioner"
+        },
+        {
+          "k": "前台时长",
+          "v": "近 7 天满 5 分钟即跳过挂机"
+        },
+        {
+          "k": "工作日",
+          "v": "周一至周五，每天最多 2 张"
+        }
+      ]
+    },
+    {
+      "id": "unsent_sms_171",
+      "title": "未发送信息继续发送（17.1）",
+      "tag": "短信 · 17.1",
+      "group": "生活服务卡片",
+      "env": "test",
+      "desc": "临时开启飞行模式，使用设置中的手机号和正文测试发送失败。手机号留空使用 00000000000，正文留空自动生成。请使用测试号码。确认发送失败后返回桌面，恢复飞行模式原状态，查找「有短信未发送」。",
+      "module": {
+        "$object": "Suggestion",
+        "attrs": {
+          "sid": "unsent_sms_171"
+        }
+      },
+      "rule_id": 10106,
+      "card_keywords": [
+        "有短信未发送",
+        "有短信尚未发送",
+        "Unsent SMS",
+        "Message not sent",
+        "Unsent message",
+        "رسالة غير مرسلة"
+      ],
+      "params": [
+        {
+          "key": "sms_phone",
+          "type": "text",
+          "label": "手机号",
+          "value": "",
+          "placeholder": "留空默认 00000000000"
+        },
+        {
+          "key": "sms_body",
+          "type": "text",
+          "label": "发送内容",
+          "value": "",
+          "placeholder": "留空自动生成测试短信"
+        }
+      ],
+      "no_cache_clear": true,
+      "specs": [
+        {
+          "k": "设备",
+          "v": "17.1 · 已插 SIM 卡 · 联网"
+        },
+        {
+          "k": "验收",
+          "v": "有短信未发送 · 重新发送"
+        }
+      ]
+    },
+    {
+      "id": "theme_recommend_171",
+      "title": "主题推荐（17.1）",
+      "tag": "主题 · 17.1",
+      "group": "生活服务卡片",
+      "env": "test",
+      "desc": "将主题和原子化模拟器切到测试环境，刷新 TCS，调至当天 10:33，息屏解锁后检查 ThemeIntent，确认桌面推荐卡。主题 Debug 打开失败，请联系吕晓燕添加本机 IMEI，开通调试权限。",
+      "module": {
+        "$object": "Suggestion",
+        "attrs": {
+          "sid": "theme_recommend_171"
+        }
+      },
+      "rule_id": 10115,
+      "card_keywords": [
+        "小组件啊哈哈",
+        "主题推荐",
+        "推荐主题",
+        "Theme recommendation",
+        "Recommended theme",
+        "سمات مقترحة",
+        "com.transsion.theme:id/smart_suggestion_root"
+      ],
+      "params": [],
+      "no_cache_clear": true,
+      "specs": [
+        {
+          "k": "设备",
+          "v": "17.1 · 已插 SIM 卡 · 联网"
+        },
+        {
+          "k": "安装包",
+          "v": "主题、AtomicBrain 和原子化模拟器测试包"
+        },
+        {
+          "k": "频控",
+          "v": "每天 1 次，满额且桌面无卡时逐日重试，不限天数"
+        },
+        {
+          "k": "触发时间",
+          "v": "当天 10:33"
+        }
+      ]
+    },
+    {
+      "id": "flight_reminder",
+      "title": "航班值机提醒",
+      "tag": "flight · boarding · sms",
+      "desc": "查询当前环境的真实航班，写短信并按起飞窗口触发值机提醒，保留原频控。",
+      "module": {
+        "$module": "app.scenarios.scenario_flight"
+      },
+      "group": "出行&快递服务",
+      "icon": "plane",
+      "retryable": false,
+      "card_keywords": [
+        "航班出行提醒",
+        "办理值机",
+        "航班",
+        "Flight Reminder",
+        "Check in",
+        "Check-in",
+        "Flight",
+        "تسجيل الوصول",
+        "رحلة",
+        "الرحلة",
+        "FM9101"
+      ],
+      "params": [
+        {
+          "key": "flight_source",
+          "type": "select",
+          "label": "航班信息",
+          "value": "query",
+          "options": [
+            {
+              "v": "query",
+              "t": "自动查询真实航班"
+            },
+            {
+              "v": "manual",
+              "t": "手动填写测试行程"
+            }
+          ]
+        },
+        {
+          "key": "flight_no",
+          "type": "text",
+          "label": "航班号（留空自动搜索）",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发城市（自动查询按此搜真实航班）",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "到达城市",
+          "value": ""
+        },
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "sms",
+          "options": [
+            {
+              "v": "sms",
+              "t": "真实短信（推荐，不回退直投）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "lead_hours",
+          "type": "select",
+          "label": "提醒节点",
+          "value": "6",
+          "options": [
+            {
+              "v": "6",
+              "t": "起飞前6小时"
+            },
+            {
+              "v": "24",
+              "t": "起飞前24小时（起飞日期留空自动取次日）"
+            }
+          ]
+        },
+        {
+          "key": "sms_writer",
+          "type": "select",
+          "label": "短信写入",
+          "value": "auto",
+          "options": [
+            {
+              "v": "auto",
+              "t": "优先 sms-mock skill"
+            },
+            {
+              "v": "skill",
+              "t": "只用 sms-mock skill"
+            },
+            {
+              "v": "builtin",
+              "t": "SmsMock 内置同源写入"
+            }
+          ]
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "起飞日期（留空：6小时取手机当天，24小时自动取次日）",
+          "value": ""
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 70,
+          "min": 10,
+          "max": 300,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 120,
+          "min": 60,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "depart_hour",
+          "type": "number",
+          "label": "起飞时",
+          "value": 18,
+          "min": 0,
+          "max": 23,
+          "unit": "点"
+        },
+        {
+          "key": "depart_minute",
+          "type": "number",
+          "label": "起飞分（手填）",
+          "value": 15,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "arrive_hour",
+          "type": "number",
+          "label": "到达时（手填）",
+          "value": 20,
+          "min": 0,
+          "max": 23
+        },
+        {
+          "key": "arrive_minute",
+          "type": "number",
+          "label": "到达分（手填）",
+          "value": 30,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "from_city",
+          "type": "text",
+          "label": "出发机场（手填）",
+          "value": "上海虹桥"
+        },
+        {
+          "key": "from_code",
+          "type": "text",
+          "label": "出发三字码（手填）",
+          "value": "SHA"
+        },
+        {
+          "key": "from_terminal",
+          "type": "text",
+          "label": "出发航站楼（手填）",
+          "value": "T2"
+        },
+        {
+          "key": "to_city",
+          "type": "text",
+          "label": "到达机场（手填）",
+          "value": "北京大兴"
+        },
+        {
+          "key": "to_code",
+          "type": "text",
+          "label": "到达三字码（手填）",
+          "value": "PKX"
+        },
+        {
+          "key": "to_terminal",
+          "type": "text",
+          "label": "到达航站楼（手填）",
+          "value": ""
+        },
+        {
+          "key": "checkin_table",
+          "type": "text",
+          "label": "值机柜台（手填）",
+          "value": "C03-D07"
+        }
+      ],
+      "hidden": {
+        "sender": "95530"
+      },
+      "specs": [
+        {
+          "k": "短信",
+          "v": "起飞前 24h / 6h 前 1 分钟"
+        },
+        {
+          "k": "息屏",
+          "v": "跨过那个整点后解锁"
+        },
+        {
+          "k": "频控",
+          "v": "保留原状态，无直投兜底"
+        },
+        {
+          "k": "限制",
+          "v": "真实链路需 root（自动开国内感知管线）"
+        }
+      ]
+    },
+    {
+      "id": "airport_security",
+      "title": "航班易安检预约",
+      "tag": "airport_security · express security · flight",
+      "desc": "让桌面智慧建议出现「易安检预约 / 查询到待出行航班，预约易安检，过检更快速 / 立即预约」那张卡。默认走真实链路：写入航班短信、等手机自己把卡推出来（需装支付宝）；调试时可切换 mock 直投，把一条 MockIntentEvent 投给宿主的 MOCK 入口（atomicbrain 的 DebugService，新固件自动改走 DemoHost 的 RuleMockService），TACS 按 serviceId=01468 从 APK 预置目录加载 TPK 渲染成卡。航班号留空时按「出发城市 → 到达城市」从离线班次表自动搜当天真实航班，已取消的班次自动顺延下一班，不再钉死某一趟；也可以切成「手动填写测试行程」自己指定航班号、航线、起降时刻和航站楼。这张卡的真实规则 rule_id=10099 里带一条 `app installed check ability`（values=[com.eg.android.AlipayGphone]），所以真实链路**必须装了支付宝**才出——这就是「下了支付宝才出易安检」的代码级出处；直投路径不经过规则引擎，没装支付宝也能出。卡片上 onClickCard 与 onClickReserve 是同一个 alipays:// deeplink，没装支付宝时点整张卡和点「立即预约」都不会有任何反应（和接驳卡「公交地铁」同机制）。反编译里 AppInstallCheckAbility 只有 PMUtils.isAppInstalled，**没有任何下载/安装调用**——系统不会因为需要它就去装，这一步得人手来。这里可以用「支付宝」参数代替手动装/卸。采图时中文第 6 屏、英文第 3 屏、阿语第 7 屏露出。",
+      "module": {
+        "$module": "app.scenarios.scenario_airport_security"
+      },
+      "group": "出行&快递服务",
+      "icon": "shield",
+      "retryable": false,
+      "card_keywords": [
+        "易安检预约",
+        "易安检",
+        "预约易安检",
+        "Easy Check",
+        "Book Now",
+        "فحص الأمن",
+        "احجز الآن"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实短信链路（需支付宝）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "flight_source",
+          "type": "select",
+          "label": "航班信息",
+          "value": "query",
+          "options": [
+            {
+              "v": "query",
+              "t": "自动查询真实航班（跳过已取消班次）"
+            },
+            {
+              "v": "manual",
+              "t": "手动填写测试行程"
+            }
+          ]
+        },
+        {
+          "key": "flight_no",
+          "type": "text",
+          "label": "航班号（自动可留空 / 手填必填）",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发城市（自动查询按此搜真实航班）",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "到达城市",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 25,
+          "min": 5,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "depart_hour",
+          "type": "number",
+          "label": "起飞时（手填）",
+          "value": 18,
+          "min": 0,
+          "max": 23,
+          "unit": "点"
+        },
+        {
+          "key": "depart_minute",
+          "type": "number",
+          "label": "起飞分（手填）",
+          "value": 15,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "arrive_hour",
+          "type": "number",
+          "label": "到达时（手填）",
+          "value": 20,
+          "min": 0,
+          "max": 23
+        },
+        {
+          "key": "arrive_minute",
+          "type": "number",
+          "label": "到达分（手填）",
+          "value": 30,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "from_city",
+          "type": "text",
+          "label": "出发机场（手填）",
+          "value": "上海虹桥"
+        },
+        {
+          "key": "from_code",
+          "type": "text",
+          "label": "出发三字码（手填）",
+          "value": "SHA"
+        },
+        {
+          "key": "from_terminal",
+          "type": "text",
+          "label": "出发航站楼（手填）",
+          "value": "T2"
+        },
+        {
+          "key": "to_city",
+          "type": "text",
+          "label": "到达机场（手填）",
+          "value": "北京大兴"
+        },
+        {
+          "key": "to_code",
+          "type": "text",
+          "label": "到达三字码（手填）",
+          "value": "PKX"
+        },
+        {
+          "key": "to_terminal",
+          "type": "text",
+          "label": "到达航站楼（手填）",
+          "value": ""
+        },
+        {
+          "key": "checkin_table",
+          "type": "text",
+          "label": "值机柜台（手填）",
+          "value": "C03-D07"
+        },
+        {
+          "key": "trigger_app",
+          "type": "select",
+          "label": "支付宝",
+          "value": "alipay",
+          "options": [
+            {
+              "v": "",
+              "t": "不动设备（直投照样出卡）"
+            },
+            {
+              "v": "alipay",
+              "t": "确保装着"
+            },
+            {
+              "v": "none",
+              "t": "卸掉 → 真实链路出不了卡、点了也没反应"
+            }
+          ]
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "10099 · 需装支付宝（真链路）"
+        },
+        {
+          "k": "主路",
+          "v": "真实短信链路（默认）/ Mock 直投 01468"
+        },
+        {
+          "k": "航线",
+          "from": "dep_city",
+          "v": "自动查询"
+        },
+        {
+          "k": "App",
+          "from": "trigger_app"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "baggage_carousel",
+      "title": "航班行李转盘",
+      "tag": "baggage · carousel · flight",
+      "desc": "自动查询已公布抵达状态和转盘号的航班，写入行程短信并等待原生卡片。设备已在测试环境时，可用手填行程调试。保留设备频控。",
+      "module": {
+        "$module": "app.scenarios.scenario_baggage_carousel"
+      },
+      "group": "出行&快递服务",
+      "icon": "suitcase",
+      "retryable": false,
+      "card_keywords": [
+        "行李转盘",
+        "转盘",
+        "Baggage",
+        "حزام الأمتعة",
+        "الأمتعة",
+        "MU9191"
+      ],
+      "params": [
+        {
+          "key": "flight_source",
+          "type": "select",
+          "label": "航班信息",
+          "value": "query",
+          "options": [
+            {
+              "v": "query",
+              "t": "自动查询真实航班（跳过已取消/无转盘号班次）"
+            },
+            {
+              "v": "manual",
+              "t": "手动填写测试行程"
+            }
+          ]
+        },
+        {
+          "key": "flight_no",
+          "type": "text",
+          "label": "航班号（自动可留空 / 手填必填）",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发城市（自动按城市搜）",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "到达城市",
+          "value": ""
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "起飞日期（留空手机当天）",
+          "value": ""
+        },
+        {
+          "key": "sms_writer",
+          "type": "select",
+          "label": "短信写入",
+          "value": "auto",
+          "options": [
+            {
+              "v": "auto",
+              "t": "优先 sms-mock skill"
+            },
+            {
+              "v": "skill",
+              "t": "只用 sms-mock skill"
+            },
+            {
+              "v": "builtin",
+              "t": "SmsMock 同源写入"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 120,
+          "min": 60,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "depart_hour",
+          "type": "number",
+          "label": "起飞时（手填）",
+          "value": 15,
+          "min": 0,
+          "max": 23,
+          "unit": "点"
+        },
+        {
+          "key": "depart_minute",
+          "type": "number",
+          "label": "起飞分（手填）",
+          "value": 0,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "arrive_hour",
+          "type": "number",
+          "label": "到达时（手填）",
+          "value": 17,
+          "min": 0,
+          "max": 23
+        },
+        {
+          "key": "arrive_minute",
+          "type": "number",
+          "label": "到达分（手填）",
+          "value": 25,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "from_city",
+          "type": "text",
+          "label": "出发机场（手填）",
+          "value": "上海虹桥"
+        },
+        {
+          "key": "from_code",
+          "type": "text",
+          "label": "出发三字码（手填）",
+          "value": "SHA"
+        },
+        {
+          "key": "from_terminal",
+          "type": "text",
+          "label": "出发航站楼（手填）",
+          "value": "T2"
+        },
+        {
+          "key": "to_city",
+          "type": "text",
+          "label": "到达机场（手填）",
+          "value": "北京大兴"
+        },
+        {
+          "key": "to_code",
+          "type": "text",
+          "label": "到达三字码（手填）",
+          "value": "PKX"
+        },
+        {
+          "key": "to_terminal",
+          "type": "text",
+          "label": "到达航站楼（手填）",
+          "value": ""
+        },
+        {
+          "key": "checkin_table",
+          "type": "text",
+          "label": "值机柜台（手填）",
+          "value": "C03-D07"
+        },
+        {
+          "key": "baggage_no",
+          "type": "text",
+          "label": "转盘号（手填行程必填）",
+          "value": ""
+        }
+      ],
+      "specs": [
+        {
+          "k": "触发",
+          "v": "短信感知 + 到达后"
+        },
+        {
+          "k": "数据",
+          "v": "已到达 + 非空转盘号"
+        },
+        {
+          "k": "频控",
+          "v": "保留原状态"
+        }
+      ]
+    },
+    {
+      "id": "transfer_ride",
+      "title": "航班抵达接驳",
+      "tag": "transfer · shuttle · flight",
+      "desc": "自动查询已抵达的航班，写入行程短信，由原生规则触发接驳建议。卡片会根据手机已安装的滴滴和支付宝显示接驳入口。保留设备频控。",
+      "module": {
+        "$module": "app.scenarios.scenario_transfer_ride"
+      },
+      "group": "出行&快递服务",
+      "icon": "transit",
+      "retryable": false,
+      "card_keywords": [
+        "航班已抵达",
+        "接驳建议",
+        "打车",
+        "公交地铁",
+        "Shuttle",
+        "Taxi",
+        "Transit",
+        "توصية النقل",
+        "سيارة أجرة",
+        "النقل العام"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实短信链路（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "flight_source",
+          "type": "select",
+          "label": "航班信息",
+          "value": "query",
+          "options": [
+            {
+              "v": "query",
+              "t": "自动查询真实航班（跳过已取消班次）"
+            },
+            {
+              "v": "manual",
+              "t": "手动填写测试行程"
+            }
+          ]
+        },
+        {
+          "key": "flight_no",
+          "type": "text",
+          "label": "航班号（自动可留空 / 手填必填）",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发城市（自动按城市搜）",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "到达城市",
+          "value": ""
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "起飞日期（留空手机当天）",
+          "value": ""
+        },
+        {
+          "key": "sms_writer",
+          "type": "select",
+          "label": "短信写入",
+          "value": "auto",
+          "options": [
+            {
+              "v": "auto",
+              "t": "优先 sms-mock skill"
+            },
+            {
+              "v": "skill",
+              "t": "只用 sms-mock skill"
+            },
+            {
+              "v": "builtin",
+              "t": "SmsMock 内置同源写入"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 120,
+          "min": 60,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "depart_hour",
+          "type": "number",
+          "label": "起飞时（手填）",
+          "value": 18,
+          "min": 0,
+          "max": 23,
+          "unit": "点"
+        },
+        {
+          "key": "depart_minute",
+          "type": "number",
+          "label": "起飞分（手填）",
+          "value": 15,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "arrive_hour",
+          "type": "number",
+          "label": "到达时（手填）",
+          "value": 20,
+          "min": 0,
+          "max": 23
+        },
+        {
+          "key": "arrive_minute",
+          "type": "number",
+          "label": "到达分（手填）",
+          "value": 30,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "from_city",
+          "type": "text",
+          "label": "出发机场（手填）",
+          "value": "上海虹桥"
+        },
+        {
+          "key": "from_code",
+          "type": "text",
+          "label": "出发三字码（手填）",
+          "value": "SHA"
+        },
+        {
+          "key": "from_terminal",
+          "type": "text",
+          "label": "出发航站楼（手填）",
+          "value": "T2"
+        },
+        {
+          "key": "to_city",
+          "type": "text",
+          "label": "到达机场（手填）",
+          "value": "北京大兴"
+        },
+        {
+          "key": "to_code",
+          "type": "text",
+          "label": "到达三字码（手填）",
+          "value": "PKX"
+        },
+        {
+          "key": "to_terminal",
+          "type": "text",
+          "label": "到达航站楼（手填）",
+          "value": ""
+        },
+        {
+          "key": "checkin_table",
+          "type": "text",
+          "label": "值机柜台（手填）",
+          "value": "C03-D07"
+        },
+        {
+          "key": "trigger_app",
+          "type": "select",
+          "label": "用哪个 App 承接",
+          "value": "",
+          "options": [
+            {
+              "v": "",
+              "t": "自动（照设备现状，＝真实链路）"
+            },
+            {
+              "v": "didi",
+              "t": "只要滴滴 → 底部只剩「打车」"
+            },
+            {
+              "v": "alipay",
+              "t": "只要支付宝 → 底部只剩「公交地铁」"
+            },
+            {
+              "v": "both",
+              "t": "两个都装 → 两个按钮都显示"
+            },
+            {
+              "v": "none",
+              "t": "都不装 → 有些机器根本不出卡"
+            }
+          ]
+        },
+        {
+          "key": "drop_other",
+          "type": "select",
+          "label": "另一个 App",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "卸掉（真实链路也会切成这一页）"
+            },
+            {
+              "v": "0",
+              "t": "留着（只切渲染页，点按钮仍可能跳不过去）"
+            }
+          ]
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "10100 · 航班抵达后才发"
+        },
+        {
+          "k": "主路",
+          "v": "短信感知 + 航班抵达状态"
+        },
+        {
+          "k": "选页",
+          "v": "index / index_taxi_only / index_transit_only"
+        },
+        {
+          "k": "App",
+          "from": "trigger_app"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "train_first_show",
+      "title": "火车出发提醒",
+      "tag": "train · 12306 · sms",
+      "desc": "每台手机每天最多下发 2 次。写入 12306 购票短信，调到发车前 3 小时触发。满额后自动顺延到次日重试。",
+      "module": {
+        "$module": "app.scenarios.scenario_train_card"
+      },
+      "group": "出行&快递服务",
+      "icon": "train",
+      "retryable": false,
+      "card_keywords": [
+        "上海虹桥",
+        "北京南",
+        "G12",
+        "火车",
+        "出发提醒",
+        "Train",
+        "列车",
+        "车次",
+        "出行",
+        "محطة",
+        "قطار",
+        "رحلة"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "短信模拟写入（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 120,
+          "min": 60,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "offline_fallback",
+          "type": "select",
+          "label": "云端不可用时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "离线兜底继续出卡（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "严格：直接报错"
+            }
+          ]
+        },
+        {
+          "key": "train_no",
+          "type": "text",
+          "label": "车次",
+          "value": ""
+        },
+        {
+          "key": "train_station",
+          "type": "text",
+          "label": "出发站",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发地",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "目的地",
+          "value": ""
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "出发日期（留空当天）",
+          "value": ""
+        }
+      ],
+      "hidden": {
+        "kind": "first"
+      },
+      "specs": [
+        {
+          "k": "频控",
+          "v": "每天最多 2 次"
+        },
+        {
+          "k": "触发",
+          "v": "发车前 3 小时"
+        },
+        {
+          "k": "设备",
+          "v": "root"
+        }
+      ]
+    },
+    {
+      "id": "train_change",
+      "title": "火车改签提醒",
+      "tag": "train · 12306 · change",
+      "desc": "自动查询同站的两趟车次。先写入原车次购票短信并确认出卡，再写入另一车次的改签短信；保留两趟行程，在原车次发车后一分钟检查改签卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_train_card"
+      },
+      "group": "出行&快递服务",
+      "icon": "train",
+      "retryable": false,
+      "card_keywords": [
+        "上海虹桥",
+        "北京南",
+        "G12",
+        "火车",
+        "出发提醒",
+        "Train",
+        "列车",
+        "车次",
+        "出行",
+        "محطة",
+        "قطار",
+        "رحلة"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "短信模拟写入（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 120,
+          "min": 60,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "train_no",
+          "type": "text",
+          "label": "原车次",
+          "value": ""
+        },
+        {
+          "key": "train_station",
+          "type": "text",
+          "label": "出发站",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发地",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "目的地",
+          "value": ""
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "出发日期（留空当天）",
+          "value": ""
+        },
+        {
+          "key": "changed_train_no",
+          "type": "text",
+          "label": "改签车次",
+          "value": ""
+        }
+      ],
+      "hidden": {
+        "kind": "change"
+      },
+      "specs": [
+        {
+          "k": "短信",
+          "v": "SmsMock UTF-8 写入"
+        },
+        {
+          "k": "改签",
+          "v": "新增第二趟行程"
+        },
+        {
+          "k": "设备",
+          "v": "root"
+        }
+      ]
+    },
+    {
+      "id": "train_transfer_ride",
+      "title": "火车出发接驳",
+      "tag": "train · transfer · ride · shuttle",
+      "desc": "按 SmsMock 方法写入购票短信并确认出行卡，再调到发车前90分钟触发接驳卡。接驳卡还要过一道 App 门：滴滴/支付宝都没装时 TrainChinaUtils 打 transferRide:skip no didi/alipay 直接返回，所以真实链路会在两个都没装时自动装滴滴（76MB 单 APK）。",
+      "module": {
+        "$module": "app.scenarios.scenario_train_transfer"
+      },
+      "group": "出行&快递服务",
+      "icon": "train",
+      "retryable": false,
+      "card_keywords": [
+        "火车将发车",
+        "打车",
+        "公交地铁",
+        "The train will depart",
+        "Taxi",
+        "Transit",
+        "سيغادر القطار",
+        "سيارة أجرة",
+        "النقل العام"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "短信模拟写入（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 120,
+          "min": 60,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "offline_fallback",
+          "type": "select",
+          "label": "云端不可用时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "离线兜底继续出卡（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "严格：直接报错"
+            }
+          ]
+        },
+        {
+          "key": "trigger_app",
+          "type": "select",
+          "label": "用哪个 App 承接",
+          "value": "",
+          "options": [
+            {
+              "v": "",
+              "t": "自动（照设备现状，＝真实链路）"
+            },
+            {
+              "v": "didi",
+              "t": "只要滴滴 → 底部只剩「打车」"
+            },
+            {
+              "v": "alipay",
+              "t": "只要支付宝 → 底部只剩「公交地铁」"
+            },
+            {
+              "v": "both",
+              "t": "两个都装 → 两个按钮都显示"
+            },
+            {
+              "v": "none",
+              "t": "都不装 → 有些机器根本不出卡"
+            }
+          ]
+        },
+        {
+          "key": "drop_other",
+          "type": "select",
+          "label": "另一个 App",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "卸掉（真实链路也会切成这一页）"
+            },
+            {
+              "v": "0",
+              "t": "留着（只切渲染页，点按钮仍可能跳不过去）"
+            }
+          ]
+        },
+        {
+          "key": "train_no",
+          "type": "text",
+          "label": "车次",
+          "value": ""
+        },
+        {
+          "key": "train_station",
+          "type": "text",
+          "label": "出发站",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发地",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "目的地",
+          "value": ""
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "出发日期（留空当天）",
+          "value": ""
+        }
+      ],
+      "specs": [
+        {
+          "k": "短信",
+          "v": "SmsMock UTF-8 写入"
+        },
+        {
+          "k": "触发",
+          "v": "发车前90分钟"
+        },
+        {
+          "k": "App",
+          "v": "没装滴滴就自动装（支付宝 388MB 不做默认）"
+        },
+        {
+          "k": "设备",
+          "v": "root"
+        }
+      ]
+    },
+    {
+      "id": "train_gate_change",
+      "title": "火车检票口变更",
+      "tag": "train · ticket gate · change · 变更",
+      "desc": "一键运行会自动切换并确认正式云环境，写入 12306 短信建立常态卡，然后等待正式环境公布新检票口并识别变更卡。不做测试接口覆盖，也不使用 mock 直投。",
+      "module": {
+        "$module": "app.scenarios.scenario_train_gate"
+      },
+      "group": "出行&快递服务",
+      "icon": "train",
+      "retryable": false,
+      "card_keywords": [
+        "变更",
+        "Change",
+        "تغيير",
+        "D7923"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "正式环境真实短信 + 等待新检票口（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "train_no",
+          "type": "text",
+          "label": "车次",
+          "value": "",
+          "placeholder": "留空自动选车"
+        },
+        {
+          "key": "train_station",
+          "type": "text",
+          "label": "出发站",
+          "value": "",
+          "placeholder": "随车次自动选择"
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "出发日期（留空当天）",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 120,
+          "min": 60,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发地",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "目的地",
+          "value": ""
+        }
+      ],
+      "specs": [
+        {
+          "k": "主路",
+          "v": "短信 + 检票口更新"
+        },
+        {
+          "k": "页",
+          "v": "index_ticket_gate_change.json"
+        },
+        {
+          "k": "黄标",
+          "v": "tvGateChangeChip（#33FF5F0F）"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "train_gate",
+      "title": "火车检票口提醒",
+      "tag": "train · ticket gate · normal",
+      "desc": "火车卡的另一种 UI：同样「D7923 / 09:30 重庆西」，底部那块半透明面板里只有「B15 / 检票口」，**没有橙黄色的「变更」小方块**。它是 TPK 49171 的常态页 index_ticket_gate.json —— 和「检票口变更」那张是同一张卡的两种形态，差别只有 data 块里四个 delay_* 字段（visible+橙底 vs gone+透明）。真实链路里，TrainChinaCardPublisher.sendGateTrainIntent(Z) 的 Z=false 就走这一页：12306 短信解析出车次/检票口之后第一次出卡是常态，只有检票口真的变了才会补一张「变更」。国内管线由本程序在 root 机上自动打开（persist.sys.fans.support=1），不要求出厂 FANS 版。",
+      "module": {
+        "$module": "app.scenarios.scenario_train_gate"
+      },
+      "group": "出行&快递服务",
+      "icon": "train",
+      "retryable": false,
+      "card_keywords": [
+        "D7923",
+        "检票口",
+        "Ticket gate",
+        "بوابة التذكرة",
+        "تشونغتشينغ الغربية"
+      ],
+      "hidden": {
+        "change": false
+      },
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "短信模拟写入（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（调试用）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 120,
+          "min": 60,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "train_no",
+          "type": "text",
+          "label": "车次",
+          "value": ""
+        },
+        {
+          "key": "train_station",
+          "type": "text",
+          "label": "出发站",
+          "value": ""
+        },
+        {
+          "key": "dep_city",
+          "type": "text",
+          "label": "出发地",
+          "value": ""
+        },
+        {
+          "key": "arr_city",
+          "type": "text",
+          "label": "目的地",
+          "value": ""
+        },
+        {
+          "key": "travel_date",
+          "type": "text",
+          "label": "出发日期（留空当天）",
+          "value": ""
+        }
+      ],
+      "specs": [
+        {
+          "k": "主路",
+          "v": "直投 49171 + pageId 切页"
+        },
+        {
+          "k": "页",
+          "v": "index_ticket_gate.json"
+        },
+        {
+          "k": "黄标",
+          "v": "无（delayVisibility=gone）"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "courier_parcel",
+      "title": "快递服务卡片",
+      "tag": "courier · parcel · sms",
+      "desc": "让桌面智慧建议出现「快递提醒 / 取件码」卡片，三条路可选。默认 auto：先按用户口径四步走（系统时间调到 17:16 → 往短信收件箱写一条取件码短信 → 时间调到 17:58 → 息屏两分钟 → 亮屏上滑解锁），解锁后盯 10 秒；没出卡就自动走主路兜底 —— 把一条 MockIntentEvent 直投给宿主的 MOCK 入口（老固件是 atomicbrain 的 DebugService，新固件自动改走 DemoHost 的 RuleMockService，缺包会自己装），TACS 按 serviceId=03074 从 APK 预置目录加载 TPK 渲染成卡，绕开短信、感知器与规则引擎。选 mock 则跳过发短信与息屏，改完时间直接投卡（几秒出卡，调试用）。不用 root、不装任何 App；卡片文案跟着系统语言走（中 / 英 / 阿）。",
+      "module": {
+        "$module": "app.scenarios.scenario_courier"
+      },
+      "group": "出行&快递服务",
+      "icon": "parcel",
+      "retryable": false,
+      "card_keywords": [
+        "快递提醒",
+        "快递到站",
+        "取件码",
+        "快递",
+        "Express Delivery",
+        "Delivery Notice",
+        "Parcel",
+        "Pickup code",
+        "View Details",
+        "إشعار التسليم",
+        "رمز الاستلام",
+        "عرض التفاصيل",
+        "الطرود",
+        "تسليم"
+      ],
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "auto",
+          "options": [
+            {
+              "v": "auto",
+              "t": "自动（先短信，出不来直投）"
+            },
+            {
+              "v": "mock",
+              "t": "直投卡片（快，调试用）"
+            },
+            {
+              "v": "sms",
+              "t": "只走短信（还原四步流程）"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "发短信时间",
+          "h": 17,
+          "m": 16
+        },
+        {
+          "key": "gap_min",
+          "type": "number",
+          "label": "发完等（分钟）",
+          "value": 42,
+          "min": 1,
+          "max": 180,
+          "unit": "分钟"
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 120,
+          "min": 10,
+          "max": 300,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 25,
+          "min": 5,
+          "max": 180,
+          "unit": "秒"
+        },
+        {
+          "key": "day_offset",
+          "type": "number",
+          "label": "目标日期往后挪",
+          "value": 0,
+          "min": 0,
+          "max": 30,
+          "unit": "天"
+        }
+      ],
+      "hidden": {
+        "sender": "+8619923975071",
+        "body": "(Kilimall) Your verification code is 3375 (valid for 15 minutes). Do not share this code.",
+        "code": "3375"
+      },
+      "specs": [
+        {
+          "k": "发短信",
+          "v": "17:16"
+        },
+        {
+          "k": "息屏",
+          "v": "17:58 起 2 分钟"
+        },
+        {
+          "k": "主路",
+          "v": "MockIntentEvent 直投 TACS"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "navi_amap_widget",
+      "title": "导航卡片（高德通勤）",
+      "tag": "life · navigation · amap",
+      "desc": "桌面智慧建议里的高德通勤卡：查路线 / 回家 / 去公司。触发条件是四条同时满足 —— 高德已装、工作日、07:00~10:00 或 17:00~19:00、高德前台累计满 30 分钟（最近 7 天）。自动把系统时间调到时间窗内，再发 AppSuggestEvent（app_list=com.autonavi.minimap）；前台时长不够时会保持高德前台把时长攒够（这一步只能真等，跳系统时间刷不出来）。另外规则要求 country=CN，不是 CN 时自动用厂商调试页设 mock 国家码。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "navigation",
+      "retryable": false,
+      "card_keywords": [
+        "查路线",
+        "查地点",
+        "附近充电桩",
+        "去公司",
+        "回家",
+        "高德地图",
+        "Amap",
+        "Navigate",
+        "الاتجاهات",
+        "موقع",
+        "محطات الشحن",
+        "الذهاب إلى العمل",
+        "المنزل"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 7,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "accum_min",
+          "type": "number",
+          "label": "补前台时长（0 = 按差额自动算）",
+          "value": 0,
+          "min": 0,
+          "max": 60,
+          "unit": "分钟"
+        }
+      ],
+      "hidden": {
+        "card": "navi"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "高德地图"
+        },
+        {
+          "k": "时机",
+          "v": "工作日 07-10 或 17-19"
+        },
+        {
+          "k": "门槛",
+          "v": "前台满 30 分钟"
+        },
+        {
+          "k": "规则",
+          "v": "10057 / map_widget"
+        },
+        {
+          "k": "云环境",
+          "v": "一键运行自动切换并检查正式环境"
+        },
+        {
+          "k": "频控",
+          "v": "当前固件每天 2 次，间隔 2 小时；满额跳下个工作日"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "navi_tencent_widget",
+      "title": "导航卡片（腾讯通勤）",
+      "tag": "life · navigation · tencent",
+      "desc": "桌面智慧建议里的腾讯地图通勤卡：回家 / 设置家 / 去公司 / 设置公司。\n触发条件与高德通勤卡一致 —— 腾讯地图已装、工作日、\n07:00~10:00 或 17:00~19:00、腾讯地图前台累计满 30 分钟（最近 7 天）。\n自动把系统时间调到时间窗内，再发 AppSuggestEvent\n（app_list=com.tencent.map）；前台时长不够时保持腾讯地图前台攒够。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "navigation",
+      "retryable": false,
+      "card_keywords": [
+        "查路线",
+        "查地点",
+        "附近充电桩",
+        "去公司",
+        "回家",
+        "腾讯地图",
+        "Tencent Maps",
+        "Tencent Map",
+        "Navigate",
+        "الاتجاهات",
+        "موقع",
+        "محطات الشحن",
+        "الذهاب إلى العمل",
+        "المنزل"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 7,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "accum_min",
+          "type": "number",
+          "label": "补前台时长（0 = 按差额自动算）",
+          "value": 0,
+          "min": 0,
+          "max": 60,
+          "unit": "分钟"
+        }
+      ],
+      "hidden": {
+        "card": "tencent_navi"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "腾讯地图"
+        },
+        {
+          "k": "时机",
+          "v": "工作日 07-10 或 17-19"
+        },
+        {
+          "k": "门槛",
+          "v": "前台满 30 分钟"
+        },
+        {
+          "k": "规则",
+          "v": "10062 / map_widget"
+        },
+        {
+          "k": "云环境",
+          "v": "一键运行自动切换并检查正式环境"
+        },
+        {
+          "k": "频控",
+          "v": "当前固件每天 2 次，间隔 2 小时；满额跳下个工作日"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "navi_baidu_widget",
+      "title": "导航卡片（百度通勤）",
+      "tag": "life · navigation · baidu",
+      "desc": "桌面智慧建议里的百度地图通勤卡：现在打车（预计 N 分钟接驾）/ 回家 / 去公司。\n触发条件与高德/腾讯通勤卡一致 —— 百度地图已装、工作日、\n07:00~10:00 或 17:00~19:00、百度地图前台累计满 30 分钟（最近 7 天）。\n自动把系统时间调到时间窗内，再发 AppSuggestEvent\n（app_list=com.baidu.BaiduMap）；前台时长不够时保持百度地图前台攒够。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "navigation",
+      "retryable": false,
+      "card_keywords": [
+        "查路线",
+        "查地点",
+        "附近充电桩",
+        "去公司",
+        "回家",
+        "百度地图",
+        "Baidu Maps",
+        "Baidu Map",
+        "Navigate",
+        "الاتجاهات",
+        "موقع",
+        "محطات الشحن",
+        "الذهاب إلى العمل",
+        "المنزل"
+      ],
+      "params": [
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 7,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "accum_min",
+          "type": "number",
+          "label": "补前台时长（0 = 按差额自动算）",
+          "value": 0,
+          "min": 0,
+          "max": 60,
+          "unit": "分钟"
+        }
+      ],
+      "hidden": {
+        "card": "baidu_navi"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "百度地图"
+        },
+        {
+          "k": "时机",
+          "v": "工作日 07-10 或 17-19"
+        },
+        {
+          "k": "门槛",
+          "v": "前台满 30 分钟"
+        },
+        {
+          "k": "规则",
+          "v": "10059 / map_widget"
+        },
+        {
+          "k": "云环境",
+          "v": "一键运行自动切换并检查正式环境"
+        },
+        {
+          "k": "频控",
+          "v": "当前固件每天 2 次，间隔 2 小时；满额跳下个工作日"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "qqmusic_played_widget",
+      "title": "听歌卡片（QQ 音乐）",
+      "tag": "life · music · qqmusic",
+      "desc": "通过 QQ 音乐使用习惯触发桌面智慧建议。带耳机时先连接蓝牙或有线耳机，再由系统检查当前时段的常用记录和前台时长。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "music",
+      "retryable": false,
+      "card_keywords": [
+        "已播歌曲",
+        "最近播放",
+        "我喜欢",
+        "喜欢",
+        "Played songs",
+        "Recently played",
+        "I like",
+        "الأغاني المُشغَّلة",
+        "تشغيل حديث",
+        "المفضلة"
+      ],
+      "params": [
+        {
+          "key": "headset",
+          "type": "select",
+          "label": "耳机模式",
+          "inline": true,
+          "value": "disconnected",
+          "options": [
+            {
+              "v": "disconnected",
+              "t": "不带耳机"
+            },
+            {
+              "v": "connected",
+              "t": "带耳机"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "accum_min",
+          "type": "number",
+          "label": "补前台时长（0 = 按差额自动算）",
+          "value": 0,
+          "min": 0,
+          "max": 60,
+          "unit": "分钟"
+        }
+      ],
+      "hidden": {
+        "card": "qqmusic"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "QQ 音乐"
+        },
+        {
+          "k": "时机",
+          "v": "音乐未在播放；带耳机时需符合常用时段"
+        },
+        {
+          "k": "门槛",
+          "v": "前台满 30 分钟"
+        },
+        {
+          "k": "规则",
+          "v": "不带耳机 10044 / 带耳机 10023"
+        },
+        {
+          "k": "云环境",
+          "v": "一键运行自动切换并检查正式环境"
+        },
+        {
+          "k": "自动频控",
+          "v": "每天 2 次；复查确认无卡且当天满额后才顺延到次日"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "video_recent_widget",
+      "title": "通用视频卡片",
+      "tag": "life · video",
+      "desc": "桌面智慧建议里的通用视频卡（「为你推荐 / 精彩视频」）：基于用户使用视频 App 的习惯推荐，当前没在播放视频时出卡。发 AppSuggestEvent（app_list 取白名单里已装的那个视频 App）后回桌面实时找卡；每天上限 2 次、置顶 15 分钟、距上次出卡要隔 2 小时。用哪个 App 可以在参数里选，默认优先国内 App。播放中（能力 57）默认直接报拦截、不打断你的视频；要在播放中出卡，可在参数「播放中怎么办」里选「自动暂停播放后出卡」。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "video",
+      "retryable": false,
+      "card_keywords": [
+        "精彩视频",
+        "为你推荐视频",
+        "Videos for you",
+        "Videos for",
+        "Watch videos",
+        "Recommended videos",
+        "مقاطع فيديو",
+        "فيديوهات موصى بها"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "pkg",
+          "type": "select",
+          "label": "用哪个 App",
+          "value": "",
+          "options": [
+            {
+              "v": "",
+              "t": "自动（优先国内 App）"
+            },
+            {
+              "v": "com.ss.android.ugc.aweme",
+              "t": "抖音"
+            },
+            {
+              "v": "tv.danmaku.bili",
+              "t": "哔哩哔哩"
+            },
+            {
+              "v": "com.smile.gifmaker",
+              "t": "快手"
+            },
+            {
+              "v": "com.tencent.qqlive",
+              "t": "腾讯视频"
+            },
+            {
+              "v": "com.qiyi.video",
+              "t": "爱奇艺"
+            },
+            {
+              "v": "com.youku.phone",
+              "t": "优酷"
+            },
+            {
+              "v": "com.google.android.youtube",
+              "t": "YouTube"
+            },
+            {
+              "v": "com.instagram.android",
+              "t": "Instagram"
+            }
+          ]
+        },
+        {
+          "key": "stop_playback",
+          "type": "select",
+          "label": "播放中怎么办",
+          "value": "",
+          "options": [
+            {
+              "v": "",
+              "t": "不暂停（按 PD 规则，播放中不出卡）"
+            },
+            {
+              "v": "auto",
+              "t": "自动暂停播放后出卡（会打断正在播放的视频）"
+            }
+          ]
+        }
+      ],
+      "hidden": {
+        "card": "video"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "白名单任一（抖音 / B站 / 快手 / 腾讯视频…）"
+        },
+        {
+          "k": "时机",
+          "v": "不在播放 + 10:00~22:00"
+        },
+        {
+          "k": "播放中",
+          "v": "能力 57 拦下即不出卡，默认不暂停你的视频"
+        },
+        {
+          "k": "规则",
+          "v": "10102 / video_recommend"
+        },
+        {
+          "k": "每天上限",
+          "v": "2 次"
+        },
+        {
+          "k": "出卡间隔",
+          "v": "距上次至少 2 小时（能力 21）"
+        },
+        {
+          "k": "自动频控",
+          "v": "每天 2 次、间隔 2 小时；仅 10:00–22:00，满额切下一天 10:00"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "music_recent_widget",
+      "title": "通用音乐卡片",
+      "tag": "life · music",
+      "desc": "桌面智慧建议里的通用音乐卡（「为你推荐 / 专属音乐」）。可以指定音乐 App。不带耳机时按所选 App 投递推荐事件；带耳机时固件还会按当前时段的使用习惯选 App，若选中其他 App 会明确报错。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "music",
+      "retryable": false,
+      "card_keywords": [
+        "专属音乐",
+        "为你推荐音乐",
+        "Music for you",
+        "Recommended music",
+        "موسيقى مخصصة",
+        "موسيقى موصى بها"
+      ],
+      "params": [
+        {
+          "key": "headset",
+          "type": "select",
+          "label": "耳机模式",
+          "inline": true,
+          "value": "disconnected",
+          "options": [
+            {
+              "v": "disconnected",
+              "t": "不带耳机"
+            },
+            {
+              "v": "connected",
+              "t": "带耳机"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "pkg",
+          "type": "select",
+          "label": "用哪个 App",
+          "value": "",
+          "options": [
+            {
+              "v": "",
+              "t": "自动（优先网易云音乐）"
+            },
+            {
+              "v": "com.netease.cloudmusic",
+              "t": "网易云音乐"
+            },
+            {
+              "v": "com.kugou.android",
+              "t": "酷狗音乐"
+            },
+            {
+              "v": "com.google.android.apps.youtube.music",
+              "t": "YouTube Music"
+            }
+          ]
+        }
+      ],
+      "hidden": {
+        "card": "music"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "网易云 / 酷狗 / YouTube Music；没装会自动从共享盘装"
+        },
+        {
+          "k": "时机",
+          "v": "不在播放 + 10:00~22:00"
+        },
+        {
+          "k": "规则",
+          "v": "不带耳机 10043 / 带耳机 10042"
+        },
+        {
+          "k": "每天上限",
+          "v": "2 次"
+        },
+        {
+          "k": "出卡间隔",
+          "v": "距上次至少 2 小时（能力 21）"
+        },
+        {
+          "k": "自动频控",
+          "v": "每天 2 次、间隔 2 小时；仅 10:00–22:00，满额切下一天 10:00"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "ximalaya_audiobook_widget",
+      "title": "听书卡片（喜马拉雅）",
+      "tag": "life · audiobook · ximalaya",
+      "desc": "优先保留已显示的听书卡；自动补足使用时长，仅频控拦截时顺延时间。",
+      "module": {
+        "$module": "app.scenarios.scenario_life_card"
+      },
+      "group": "生活",
+      "icon": "headphones",
+      "retryable": false,
+      "card_keywords": [
+        "最近订阅",
+        "暂无已订阅的专辑",
+        "发现专辑",
+        "我的订阅",
+        "订阅内容",
+        "订阅专辑",
+        "继续收听",
+        "Recently subscribed",
+        "Recent subscriptions",
+        "My subscriptions",
+        "Subscribed albums",
+        "No album subscriptions",
+        "No subscriptions yet",
+        "You haven't subscribed to any albums",
+        "Discover albums",
+        "Explore albums",
+        "Find albums",
+        "Continue listening",
+        "Resume listening",
+        "Ximalaya Audiobook",
+        "Himalaya Audiobook",
+        "Subscriptions",
+        "الاشتراكات الأخيرة",
+        "اكتشف الألبومات"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "实时检查",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        },
+        {
+          "key": "accum_min",
+          "type": "number",
+          "label": "补前台时长（0 = 按差额自动算）",
+          "value": 0,
+          "min": 0,
+          "max": 60,
+          "unit": "分钟"
+        }
+      ],
+      "hidden": {
+        "card": "audiobook"
+      },
+      "specs": [
+        {
+          "k": "门槛",
+          "v": "近 7 天前台累计超过 30 分钟"
+        },
+        {
+          "k": "频控",
+          "v": "当前固件每天 2 次，间隔至少 2 小时"
+        },
+        {
+          "k": "卡面",
+          "v": "未登录显示发现专辑；登录订阅后显示听书封面"
+        },
+        {
+          "k": "云环境",
+          "v": "一键运行自动切换并检查正式环境"
+        }
+      ],
+      "no_cache_clear": true
+    },
+    {
+      "id": "visha_music_suggest",
+      "title": "Visha 音乐建议",
+      "tag": "life · visha",
+      "desc": "自动定位 2×2 智慧建议，出卡后截图入库。当天额度用满时顺延一天。",
+      "module": {
+        "$module": "app.scenarios.scenario_visha_music"
+      },
+      "group": "生活",
+      "icon": "music",
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "音乐与视频",
+        "尽享精彩时刻"
+      ],
+      "params": [
+        {
+          "key": "headset",
+          "type": "select",
+          "label": "耳机状态",
+          "value": "disconnected",
+          "options": [
+            {
+              "v": "connected",
+              "t": "模拟已连接（TOP8）"
+            },
+            {
+              "v": "disconnected",
+              "t": "模拟未连接（TOP2 / 习惯时段）"
+            },
+            {
+              "v": "keep",
+              "t": "保留手机实际状态"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "应用",
+          "v": "Visha（com.transsion.magicshow），当前实测无需登录"
+        },
+        {
+          "k": "资格",
+          "v": "近 30 天收藏 / 分享 / 搜索 ≥3 次；无需登录"
+        },
+        {
+          "k": "宿主",
+          "v": "现有 2×2 智慧建议；不自动添加小部件"
+        },
+        {
+          "k": "频控",
+          "v": "每天 2 次，两种触发方式共用"
+        }
+      ]
+    },
+    {
+      "id": "boomplay_recent_music",
+      "title": "最近音乐卡片",
+      "tag": "boomplay · music",
+      "desc": "Boomplay 随机播放一首海外音乐约 10 秒，mock 发 AppSuggestEvent（app_list=com.afmobi.boomplayer）；再打开系统蓝牙、mock 发 HEADSET_PLUG（state=1,type=1）连上耳机，卡片即出现。重触发前先把时间拨到 2 小时后或隔天（每天上限 2 次、冷却 2 小时）。",
+      "module": {
+        "$module": "app.scenarios.scenario_boomplay_music"
+      },
+      "group": "BoomPlay",
+      "icon": "music",
+      "retryable": false,
+      "card_keywords": [
+        "最近播放",
+        "Boomplay",
+        "boomplay",
+        "音乐",
+        "music",
+        "recently played",
+        "تشغيل حديث",
+        "موسيقى",
+        "تم تشغيله مؤخرًا"
+      ],
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天，默认）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（先顺延一个周期）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（再顺延一个周期）"
+            },
+            {
+              "v": "0",
+              "t": "自动（没出卡就自己顺延重试）"
+            }
+          ]
+        },
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "gap",
+          "type": "select",
+          "label": "间隔（频率控制）",
+          "value": "2h",
+          "options": [
+            {
+              "v": "2h",
+              "t": "2 小时后（过冷却）"
+            },
+            {
+              "v": "next_day",
+              "t": "隔天（重置每日额度）"
+            },
+            {
+              "v": "skip",
+              "t": "不改时间（首次触发）"
+            }
+          ]
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "等待卡片",
+          "value": 30,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        },
+        {
+          "key": "play_sec",
+          "type": "number",
+          "label": "播放时长",
+          "value": 10,
+          "min": 3,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "app_package": "com.afmobi.boomplayer"
+      },
+      "specs": [
+        {
+          "k": "应用",
+          "v": "Boomplay"
+        },
+        {
+          "k": "mock 事件",
+          "v": "AppSuggestEvent + HEADSET_PLUG"
+        },
+        {
+          "k": "每天上限",
+          "v": "2 次"
+        },
+        {
+          "k": "触发冷却",
+          "v": "2 小时"
+        }
+      ]
+    },
+    {
+      "id": "satellite_call",
+      "title": "卫星通话卡片",
+      "tag": "tips · satellite",
+      "desc": "先确认 ro.tr_telephony.satellite.support=1（目前只有 X6766 满足）；清掉原子化模拟器 com.transsion.atomicbrain，断网再重连；日期推到 3 天后（>72h）、时间设 09:59:30 等 TimeTick 自然跨过 10:00。注意规则 10003 还要求 ability 15（已展示 3 次）与 17（联网 >3 天），真机通常卡在这两条，桌面不一定会出卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_satellite"
+      },
+      "group": "玩机技巧卡片",
+      "icon": "satellite",
+      "retryable": false,
+      "card_keywords": [
+        "卫星通话",
+        "卫星",
+        "satellite",
+        "Satellite",
+        "مكالمة عبر القمر الصناعي",
+        "قمر صناعي"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "10点后等待",
+          "value": 75,
+          "min": 65,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "支持",
+          "v": "satellite.support=1（仅 X6766）"
+        },
+        {
+          "k": "联网",
+          "v": "3 天（>72h）"
+        },
+        {
+          "k": "时间",
+          "v": "10:00（09:59:30 起等）"
+        }
+      ]
+    },
+    {
+      "id": "monthly_summary",
+      "title": "月度总结卡片",
+      "tag": "summary · monthly",
+      "desc": "把系统时间调到符合规则的第二个周一 08:59（预留联网满 30 天的余量），息屏等待 60 秒后解锁识别；没出卡会自动切到下一个合规周一。最多准备 8 个候选，按总重试预算安全提前收尾。",
+      "module": {
+        "$module": "app.scenarios.scenario_summary_report"
+      },
+      "group": "体验报告卡片",
+      "icon": "calendar",
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "月度总结",
+        "本月总结",
+        "体验报告",
+        "monthly summary",
+        "monthly report",
+        "ملخص شهري",
+        "تقرير شهري",
+        "ملخص الشهر"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等待",
+          "value": 90,
+          "min": 30,
+          "max": 180,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "report_type": "monthly"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "第二个周一（联网余量≥30 天）"
+        },
+        {
+          "k": "时间",
+          "v": "08:59"
+        },
+        {
+          "k": "息屏",
+          "v": "60s"
+        },
+        {
+          "k": "失败重试",
+          "v": "自动切下一合规周一（候选最多 8 个，受时间预算约束）"
+        }
+      ]
+    },
+    {
+      "id": "yearly_summary",
+      "title": "年度总结卡片",
+      "tag": "summary · yearly",
+      "desc": "把系统时间调到下一个 12月25日 08:59，息屏等待 60 秒后解锁识别；没出卡会自动切到下一年的 12月25日；最多准备 8 个候选，按总重试预算安全提前收尾。",
+      "module": {
+        "$module": "app.scenarios.scenario_summary_report"
+      },
+      "group": "体验报告卡片",
+      "icon": "star",
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "年度总结",
+        "年度报告",
+        "体验报告",
+        "annual summary",
+        "yearly summary",
+        "annual report",
+        "annual review",
+        "ملخص سنوي",
+        "تقرير سنوي",
+        "مراجعة سنوية"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等待",
+          "value": 90,
+          "min": 30,
+          "max": 180,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "report_type": "yearly"
+      },
+      "specs": [
+        {
+          "k": "日期",
+          "v": "12月25日"
+        },
+        {
+          "k": "时间",
+          "v": "08:59"
+        },
+        {
+          "k": "息屏",
+          "v": "60s"
+        },
+        {
+          "k": "失败重试",
+          "v": "自动切下一年的 12月25日（候选最多 8 个，受时间预算约束）"
+        }
+      ]
+    },
+    {
+      "id": "cross_country_apps",
+      "title": "跨国卡片 · 应用中心（第 1 张）",
+      "tag": "location · cross border · apps",
+      "desc": "跨国三张轮播里的第 1 张。Mock 直发 LocationEvent（country_code=IN，city_code 留空）后，智慧建议槽会依次轮播应用推荐 / 漫游流量 / 面对面翻译三张卡；这张是 App Center 的「App Center / Local Apps / Top Recommended」。",
+      "module": {
+        "$module": "app.scenarios.scenario_cross_region"
+      },
+      "group": "位置感知卡片",
+      "icon": "globe",
+      "retryable": false,
+      "card_keywords": [
+        "App Center",
+        "Local Apps",
+        "Top Recommended",
+        "أعلى التوصيات",
+        "التطبيقات"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "Mock 下发后等待",
+          "value": 10,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "method": "mock_country"
+      },
+      "specs": [
+        {
+          "k": "事件",
+          "v": "LocationEvent"
+        },
+        {
+          "k": "国家 / 城市码",
+          "v": "IN / 空"
+        },
+        {
+          "k": "卡组位置",
+          "v": "第 1 张（共 3 张）"
+        }
+      ]
+    },
+    {
+      "id": "cross_country",
+      "title": "跨国卡片 · 漫游流量（第 2 张）",
+      "tag": "location · cross border · roam",
+      "desc": "跨国三张轮播里的第 2 张。Mock 直发 LocationEvent（country_code=IN，city_code 留空），等几秒回桌面认卡。出 TPK CROSS_BORDER_DATA_TRAFFIC 的「漫游流量 / 多档流量套餐，自由选择」白卡。只有中 / 阿两语 —— en-US 下这条 intent 被 TACS 的 intentDefinition 白名单过滤（213 条里没有它），改日期、改时段、换区域、重启都试过，出不来。",
+      "module": {
+        "$module": "app.scenarios.scenario_cross_region"
+      },
+      "group": "位置感知卡片",
+      "icon": "globe",
+      "retryable": false,
+      "card_keywords": [
+        "漫游流量",
+        "多档流量套餐",
+        "بيانات التجوال",
+        "باقات بيانات",
+        "Roaming",
+        "roaming data"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "Mock 下发后等待",
+          "value": 10,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "method": "mock_country"
+      },
+      "specs": [
+        {
+          "k": "事件",
+          "v": "LocationEvent"
+        },
+        {
+          "k": "国家 / 城市码",
+          "v": "IN / 空"
+        },
+        {
+          "k": "语言",
+          "v": "中 · 阿（en 出不来）"
+        }
+      ]
+    },
+    {
+      "id": "cross_country_translate",
+      "title": "跨国卡片 · 面对面翻译（第 3 张）",
+      "tag": "location · cross border · translate",
+      "desc": "跨国三张轮播里的第 3 张。同一次 Mock LocationEvent 下发后，智慧建议槽轮播到第 3 屏就是「面对面翻译 / 拍照翻译」（TPK AITIPS_COUNTRY_TRANSLATE，宿主 com.zaz.translate）。",
+      "module": {
+        "$module": "app.scenarios.scenario_cross_region"
+      },
+      "group": "位置感知卡片",
+      "icon": "globe",
+      "retryable": false,
+      "card_keywords": [
+        "面对面翻译",
+        "拍照翻译",
+        "Face-to-face Translation",
+        "Image Translation",
+        "الترجمة وجها لوجه",
+        "ترجمة الصور"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "Mock 下发后等待",
+          "value": 10,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "method": "mock_country"
+      },
+      "specs": [
+        {
+          "k": "事件",
+          "v": "LocationEvent"
+        },
+        {
+          "k": "国家 / 城市码",
+          "v": "IN / 空"
+        },
+        {
+          "k": "卡组位置",
+          "v": "第 3 张（共 3 张）"
+        }
+      ]
+    },
+    {
+      "id": "cross_city_delhi",
+      "title": "跨城卡片 · 德里",
+      "tag": "location · city 1148",
+      "desc": "Mock 直发 LocationEvent（country_code=IN，city_code=1148），出 TPK CITY_INTRO 的「欢迎来到 德里 / Welcome to Delhi / مرحبًا بكم في دلهي」城市航拍卡，三语都实测出过卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_cross_region"
+      },
+      "group": "位置感知卡片",
+      "icon": "globe",
+      "retryable": false,
+      "card_keywords": [
+        "德里",
+        "Delhi",
+        "دلهي",
+        "欢迎来到",
+        "مرحبًا بكم في"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "Mock 下发后等待",
+          "value": 10,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "method": "mock_city_1148"
+      },
+      "specs": [
+        {
+          "k": "事件",
+          "v": "LocationEvent"
+        },
+        {
+          "k": "国家 / 城市码",
+          "v": "IN / 1148"
+        },
+        {
+          "k": "语言",
+          "v": "中 · 英 · 阿"
+        }
+      ]
+    },
+    {
+      "id": "cross_city_newdelhi",
+      "title": "跨城卡片 · 新德里",
+      "tag": "location · city 1057",
+      "desc": "Mock 直发 LocationEvent（country_code=IN，city_code=1057），出 TPK CITY_INTRO 的「欢迎来到 新德里 / Welcome to New Delhi / مرحبًا بكم في نيودلهي」莲花庙底图卡，三语都实测出过卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_cross_region"
+      },
+      "group": "位置感知卡片",
+      "icon": "globe",
+      "retryable": false,
+      "card_keywords": [
+        "新德里",
+        "New Delhi",
+        "نيودلهي",
+        "欢迎来到",
+        "مرحبًا بكم في"
+      ],
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "Mock 下发后等待",
+          "value": 10,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "method": "mock_city_1057"
+      },
+      "specs": [
+        {
+          "k": "事件",
+          "v": "LocationEvent"
+        },
+        {
+          "k": "国家 / 城市码",
+          "v": "IN / 1057"
+        },
+        {
+          "k": "语言",
+          "v": "中 · 英 · 阿"
+        }
+      ]
+    },
+    {
+      "id": "cross_region",
+      "title": "跨国 / 跨城卡片 · 定位切换",
+      "tag": "location · cross region",
+      "desc": "真实链路：把定位改到上海 (31.230416,121.473701) 亮屏停留，再切到新德里 (28.6139,77.209) 亮屏停留，上滑回桌面出卡。两种城市都待过，最终出跨国卡还是跨城卡取决于系统最后认到的城市，所以这张不挂固定卡面。上面的三条 Mock 场景更快，日常验证用那个。",
+      "module": {
+        "$module": "app.scenarios.scenario_cross_region"
+      },
+      "group": "位置感知卡片",
+      "icon": "globe",
+      "retryable": false,
+      "card_keywords": [
+        "漫游流量",
+        "بيانات التجوال",
+        "德里",
+        "Delhi",
+        "دلهي",
+        "新德里",
+        "New Delhi",
+        "نيودلهي"
+      ],
+      "params": [
+        {
+          "key": "wait_min",
+          "type": "number",
+          "label": "每地停留",
+          "value": 20,
+          "min": 1,
+          "max": 60,
+          "unit": "分钟"
+        },
+        {
+          "key": "settle_sec",
+          "type": "number",
+          "label": "回桌面后等待",
+          "value": 15,
+          "min": 5,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "hidden": {
+        "method": "location"
+      },
+      "specs": [
+        {
+          "k": "事件",
+          "v": "LocationEvent"
+        },
+        {
+          "k": "国家 / 城市码",
+          "v": "IN / 空 · 1148 · 1057"
+        },
+        {
+          "k": "语言",
+          "v": "跟随系统"
+        }
+      ]
+    },
+    {
+      "id": "power_outage_warning",
+      "title": "停电预警卡片",
+      "tag": "kplc · outage · warning",
+      "desc": "默认走真实链路（需 root 版设备）：触发日不再写死——先现读 KPLC 官网 #powerschedule 最新一期公告 PDF，取内罗毕的停电日，触发日 = 停电日 − 1 天（规则 64379 匹配的是「次日」公告），并用设备侧 kplc_api 复核该日确实有能匹配 Nairobi/KE-30 的公告；官网读不到会直接报错，不会偷偷退回写死日期。然后把常住区写成 KE-30/Nairobi（直接给 TceService 的 MMKV 写地理编码正缓存 + 注入 5 夜证据，绕开这台机器上已失效的 Google 地理编码），清 atomiccore + atomicbrain，时间调到目标日 11:49，息屏 60 秒后亮屏解锁，由规则 64379 自己去拉 KPLC 公告出卡。真实链路失败会直接报错，不再静默改走直投——出不了卡就要看到底卡在哪一步。调试时可显式选「直投」，那只是验证卡片渲染，不代表规则链路跑通。",
+      "module": {
+        "$module": "app.scenarios.scenario_power_outage"
+      },
+      "group": "停电建议",
+      "icon": "bolt",
+      "retryable": false,
+      "card_keywords": [
+        "停电预警",
+        "请提前做好电力储备",
+        "停电",
+        "电力储备",
+        "power outage",
+        "outage",
+        "kplc",
+        "انقطاع التيار",
+        "انقطاع الكهرباء",
+        "الكهرباء"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实触发（需 root，默认）"
+            },
+            {
+              "v": "mock",
+              "t": "直投（仅调试渲染，不代表链路通）"
+            }
+          ]
+        },
+        {
+          "key": "date_source",
+          "type": "select",
+          "label": "日期来源",
+          "value": "site",
+          "options": [
+            {
+              "v": "site",
+              "t": "现读 KPLC 官网公告（默认）"
+            },
+            {
+              "v": "manual",
+              "t": "手工指定（下面三项生效）"
+            }
+          ]
+        },
+        {
+          "key": "year",
+          "type": "number",
+          "label": "触发年份（手工指定时）",
+          "value": 2026,
+          "min": 2024,
+          "max": 2100
+        },
+        {
+          "key": "month",
+          "type": "number",
+          "label": "触发月份（手工指定时）",
+          "value": 12,
+          "min": 1,
+          "max": 12
+        },
+        {
+          "key": "day",
+          "type": "number",
+          "label": "触发日（手工指定时）",
+          "value": 1,
+          "min": 1,
+          "max": 31
+        },
+        {
+          "key": "hour",
+          "type": "number",
+          "label": "触发小时",
+          "value": 11,
+          "min": 8,
+          "max": 23
+        },
+        {
+          "key": "minute",
+          "type": "number",
+          "label": "触发分钟",
+          "value": 49,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏等待",
+          "value": 60,
+          "min": 10,
+          "max": 300,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 90,
+          "min": 20,
+          "max": 240,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "64379 · KPLC"
+        },
+        {
+          "k": "主路",
+          "v": "真实链路 64379（KPLC 公告 + 常住区）"
+        },
+        {
+          "k": "常住区",
+          "v": "KE-30 / Nairobi（MMKV 正缓存注入）"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "power_outage_warning_171",
+      "title": "停电预警卡片（72小时）",
+      "tag": "Mercalco · 17.1 · 72h",
+      "desc": "提前 72 小时的停电预警，卡面有水龙头底图。自动切测试环境，从 Rizal、San Pablo City、Nagcarlan 依次查公告并在展示窗口内验卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_power_outage_171"
+      },
+      "group": "停电建议",
+      "icon": "bolt",
+      "retryable": false,
+      "card_keywords": [
+        "停电预警",
+        "Outage Alert",
+        "Power Outage Alert",
+        "Please prepare backup power"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "PH"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "Rizal"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "PH / Rizal、San Pablo City、Nagcarlan"
+        },
+        {
+          "k": "验收",
+          "v": "startTime - showTime = 72 小时；智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "power_outage_warning_171_24",
+      "title": "停电预警卡片（24小时）",
+      "tag": "Mercalco · 17.1 · 24h",
+      "desc": "提前 24 小时的停电预警，使用无水龙头底图的样式。自动切测试环境，从 Rizal、San Pablo City、Nagcarlan 依次查公告并在展示窗口内验卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_power_outage_171_24"
+      },
+      "group": "停电建议",
+      "icon": "bolt",
+      "retryable": false,
+      "card_keywords": [
+        "停电预警",
+        "Outage Alert",
+        "Power Outage Alert",
+        "Please prepare backup power"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "PH"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "Rizal"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "PH / Rizal、San Pablo City、Nagcarlan"
+        },
+        {
+          "k": "验收",
+          "v": "startTime - showTime = 24 小时；智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "power_outage_restore_171",
+      "title": "停电恢复卡片（17.1）",
+      "tag": "公告 · 17.1 · power_outage_restore",
+      "desc": "自动切换测试环境，设置 Mock 地区，拉取真实公告并读取展示时间窗；将手机时间调到窗口中间，亮屏后确认智慧建议实卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_power_outage_restore_171"
+      },
+      "group": "停电建议",
+      "icon": "bolt",
+      "retryable": false,
+      "card_keywords": [
+        "停电恢复",
+        "电力供应已恢复",
+        "电力供应恢复正常",
+        "电力供应已恢复正常",
+        "电力恢复",
+        "供电已恢复",
+        "电力已恢复",
+        "恢复供电",
+        "Power Restoration",
+        "Power supply has been restored",
+        "Power Restored",
+        "Power Restore",
+        "استعادة الكهرباء"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "PH"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "San Pablo City"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "PH / Nagcarlan、San Pablo City、Rizal"
+        },
+        {
+          "k": "验收",
+          "v": "公告展示窗口内的智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "power_outage_saving",
+      "title": "停电省电提醒卡片",
+      "tag": "kplc · outage · saving",
+      "desc": "只走真实链路（需 root 版设备），不再有直投兜底。流程：联通网络后把时区改成内罗毕、国家改成 KE，时间拨到目标日 12:29，清 atomiccore + atomicbrain，然后**断网**（不断网的话 atomicbrain 启动 50~60 秒后会把 KPLC 公告缓存刷成真实数据，而真实公告 county 里没有 KE-xx，规则 64380 要求的 STRONG 命中永远不成立），直接往 atomicbrain 的 MMKV（brain_SP）写一条 county=KE-30 的公告缓存，再通过 DebugService 的 query 通道把电池注入成「30% 且放电中」（dumpsys battery 对 atomicbrain 无效），拨到 12:30，息屏 10 秒后亮屏解锁。注意：当前 X6765（atomicbrain 17.00.00.124）上 64380 的 ruleId 不在 isRuleSkip 的设置开关表里，会被判为 skip，意图阶段不执行——这是 ROM 的结构性限制，场景会把这行证据打到日志里。调试用的「直投」留作显式选项，只验证卡片渲染。",
+      "module": {
+        "$module": "app.scenarios.scenario_power_saving"
+      },
+      "group": "停电建议",
+      "icon": "bolt",
+      "retryable": false,
+      "card_keywords": [
+        "省电建议",
+        "开启省电模式",
+        "省电模式",
+        "建议您及时开启省电",
+        "power saving",
+        "battery saver",
+        "save power",
+        "توفير الطاقة",
+        "توفير البطارية",
+        "توفير"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实触发（需 root，默认）"
+            },
+            {
+              "v": "mock",
+              "t": "直投（仅调试渲染，不代表链路通）"
+            }
+          ]
+        },
+        {
+          "key": "year",
+          "type": "number",
+          "label": "触发年份",
+          "value": 2026,
+          "min": 2024,
+          "max": 2100
+        },
+        {
+          "key": "month",
+          "type": "number",
+          "label": "触发月份",
+          "value": 9,
+          "min": 1,
+          "max": 12
+        },
+        {
+          "key": "day",
+          "type": "number",
+          "label": "触发日",
+          "value": 18,
+          "min": 1,
+          "max": 31
+        },
+        {
+          "key": "hour",
+          "type": "number",
+          "label": "触发小时",
+          "value": 12,
+          "min": 0,
+          "max": 23
+        },
+        {
+          "key": "minute",
+          "type": "number",
+          "label": "触发分钟",
+          "value": 30,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "battery",
+          "type": "number",
+          "label": "mock 电量",
+          "value": 30,
+          "min": 1,
+          "max": 100,
+          "unit": "%"
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏等待",
+          "value": 10,
+          "min": 10,
+          "max": 300,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 90,
+          "min": 20,
+          "max": 240,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "64380 · KPLC 省电"
+        },
+        {
+          "k": "主路",
+          "v": "真实链路 64380（TPK 64379 index_v2 渲染）"
+        },
+        {
+          "k": "缓存",
+          "v": "KE-30 公告 · 断网写入 MMKV"
+        },
+        {
+          "k": "电池",
+          "v": "query 通道注入 · 30% 放电"
+        }
+      ]
+    },
+    {
+      "id": "power_outage_restore",
+      "title": "停电恢复卡片",
+      "tag": "kplc · outage · restoration",
+      "desc": "只走真实链路（需 root 版设备），不再有直投兜底。流程同省电卡：时区改内罗毕、国家 KE，时间先拨到目标日 12:29，清 atomiccore + atomicbrain，**断网**后往 atomicbrain 的 MMKV（brain_SP）写一条 county=KE-30 的停电公告缓存（09:00-21:00 EAT），再拨到 16:30（停电开始 2 小时后、结束之前），息屏 10 秒后亮屏解锁。开跑前会先 dumpsys battery reset 清掉上一轮残留的电池 mock，否则省电卡会抢走同一个 conflict_group 把恢复卡挤掉。注意：当前 X6765（atomicbrain 17.00.00.124）上 64381 同样不在 isRuleSkip 的设置开关表里、且没有独立 TPK（只能借 64379 的 index_v3 页渲染），场景会把跳过证据打到日志里。",
+      "module": {
+        "$module": "app.scenarios.scenario_power_restore"
+      },
+      "group": "停电建议",
+      "icon": "bolt",
+      "retryable": false,
+      "card_keywords": [
+        "电力恢复时间",
+        "恢复时间",
+        "电力已恢复",
+        "供电已恢复",
+        "电力恢复",
+        "power restoration",
+        "power restored",
+        "restoration time",
+        "استعادة الكهرباء",
+        "عودة الكهرباء",
+        "وقت الاستعادة"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实触发（需 root，默认）"
+            },
+            {
+              "v": "mock",
+              "t": "直投（仅调试渲染，不代表链路通）"
+            }
+          ]
+        },
+        {
+          "key": "year",
+          "type": "number",
+          "label": "触发年份",
+          "value": 2026,
+          "min": 2024,
+          "max": 2100
+        },
+        {
+          "key": "month",
+          "type": "number",
+          "label": "触发月份",
+          "value": 9,
+          "min": 1,
+          "max": 12
+        },
+        {
+          "key": "day",
+          "type": "number",
+          "label": "触发日",
+          "value": 18,
+          "min": 1,
+          "max": 31
+        },
+        {
+          "key": "hour",
+          "type": "number",
+          "label": "触发小时",
+          "value": 16,
+          "min": 0,
+          "max": 23
+        },
+        {
+          "key": "minute",
+          "type": "number",
+          "label": "触发分钟",
+          "value": 30,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏等待",
+          "value": 10,
+          "min": 10,
+          "max": 300,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 90,
+          "min": 20,
+          "max": 240,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "64381 · KPLC 恢复"
+        },
+        {
+          "k": "主路",
+          "v": "真实链路 64381（TPK 64379 index_v3 渲染）"
+        },
+        {
+          "k": "缓存",
+          "v": "KE-30 公告 · 断网写入 MMKV"
+        },
+        {
+          "k": "前置",
+          "v": "dumpsys battery reset 清残留"
+        }
+      ]
+    },
+    {
+      "id": "traffic_warning_171",
+      "title": "交通管制预警卡片（17.1）",
+      "tag": "公告 · 17.1 · traffic_warning",
+      "desc": "自动切换测试环境，设置 Mock 地区，拉取真实公告并读取展示时间窗；将手机时间调到窗口中间，亮屏后确认智慧建议实卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_traffic_warning_171"
+      },
+      "group": "交通管制",
+      "icon": "road",
+      "retryable": false,
+      "card_keywords": [
+        "交通管制",
+        "道路封闭",
+        "绕行",
+        "Traffic Control",
+        "Please plan a detour",
+        "Road Closure",
+        "Traffic Advisory",
+        "تحكم المرور"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "NG"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "Lagos"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "NG / Lagos、Ibadan、Abuja、Onitsha、Port Harcourt、Kano、Kaduna、KE / Nairobi"
+        },
+        {
+          "k": "验收",
+          "v": "公告展示窗口内的智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "traffic_restore_171",
+      "title": "交通恢复卡片（17.1）",
+      "tag": "公告 · 17.1 · traffic_restore",
+      "desc": "自动切换测试环境，设置 Mock 地区，拉取真实公告并读取展示时间窗；将手机时间调到窗口中间，亮屏后确认智慧建议实卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_traffic_restore_171"
+      },
+      "group": "交通管制",
+      "icon": "road",
+      "retryable": false,
+      "card_keywords": [
+        "交通恢复",
+        "道路通行已恢复",
+        "通行恢复正常",
+        "Traffic Restored",
+        "Traffic has returned to normal",
+        "Traffic Restore",
+        "Road Reopened",
+        "استعادة المرور"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "NG"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "Lagos"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "NG / Lagos、Ibadan、Abuja、Onitsha、Port Harcourt、Kano、Kaduna、KE / Nairobi"
+        },
+        {
+          "k": "验收",
+          "v": "公告展示窗口内的智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "water_outage_warning_171",
+      "title": "停水预警卡片（17.1）",
+      "tag": "公告 · 17.1 · water_outage_warning",
+      "desc": "自动切换测试环境，设置 Mock 地区，拉取真实公告并读取展示时间窗；将手机时间调到窗口中间，亮屏后确认智慧建议实卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_water_outage_warning_171"
+      },
+      "group": "停水建议",
+      "icon": "wave",
+      "retryable": false,
+      "card_keywords": [
+        "停水通知",
+        "停水提醒",
+        "停水预警",
+        "计划停水",
+        "Water Outage Alert",
+        "Water Outage",
+        "Water Suspension",
+        "Water Supply Interruption",
+        "انقطاع المياه"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "TZ"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "Pwani"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "TZ / Pwani、Dar es Salaam、Dodoma、Arusha、Mwanza、Mbeya、KE / Eldoret、Nairobi、Mombasa"
+        },
+        {
+          "k": "验收",
+          "v": "公告展示窗口内的智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "water_outage_restore_171",
+      "title": "停水恢复卡片（17.1）",
+      "tag": "公告 · 17.1 · water_outage_restore",
+      "desc": "自动切换测试环境，设置 Mock 地区，拉取真实公告并读取展示时间窗；将手机时间调到窗口中间，亮屏后确认智慧建议实卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_water_outage_restore_171"
+      },
+      "group": "停水建议",
+      "icon": "wave",
+      "retryable": false,
+      "card_keywords": [
+        "停水恢复",
+        "供水已恢复",
+        "供水恢复正常",
+        "Water Restored",
+        "Water Supply Restored",
+        "Water Restoration",
+        "Water supply has been restored",
+        "Water Restore",
+        "استعادة المياه"
+      ],
+      "params": [
+        {
+          "key": "country",
+          "type": "text",
+          "label": "国家码",
+          "value": "TZ"
+        },
+        {
+          "key": "county",
+          "type": "text",
+          "label": "County",
+          "value": ""
+        },
+        {
+          "key": "city",
+          "type": "text",
+          "label": "City",
+          "value": "Pwani"
+        },
+        {
+          "key": "area",
+          "type": "text",
+          "label": "Area",
+          "value": ""
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "每次等待公告",
+          "value": 35,
+          "min": 20,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "系统",
+          "v": "17.1"
+        },
+        {
+          "k": "测试数据",
+          "v": "TZ / Pwani、Dar es Salaam、Dodoma、Arusha、Mwanza、Mbeya、KE / Eldoret、Nairobi、Mombasa"
+        },
+        {
+          "k": "验收",
+          "v": "公告展示窗口内的智慧建议实卡"
+        },
+        {
+          "k": "运行后",
+          "v": "保留展示时间，可从设备面板恢复自动校时"
+        }
+      ]
+    },
+    {
+      "id": "smart_traffic",
+      "title": "智能路况卡片",
+      "tag": "smart · traffic · weather",
+      "desc": "优先复用已装的 AtomicBrain，仅在不兼容时换包。天气记忆模式同步天气名称，模拟服务模式的卡面可能保留原预报。调至上午，通过真实闹钟触发。",
+      "module": {
+        "$module": "app.scenarios.scenario_smart_traffic"
+      },
+      "no_cache_clear": true,
+      "group": "路况天气",
+      "icon": "road",
+      "card_keywords": [
+        "智能路况",
+        "大雨可能影响车费",
+        "暴雨可能影响",
+        "路况",
+        "smart traffic",
+        "traffic conditions",
+        "heavy rain may affect",
+        "حركة المرور",
+        "الطرق",
+        "الأمطار"
+      ],
+      "retryable": false,
+      "params": [
+        {
+          "key": "abnormal_type",
+          "type": "select",
+          "label": "异常天气",
+          "value": 7,
+          "options": [
+            {
+              "v": 7,
+              "t": "暴雨（7）"
+            },
+            {
+              "v": 10,
+              "t": "大雨（10）"
+            },
+            {
+              "v": 12,
+              "t": "中雨（12）"
+            },
+            {
+              "v": 15,
+              "t": "雷雨（15）"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "number",
+          "label": "真实链路系统时间（时）",
+          "value": 11,
+          "min": 0,
+          "max": 11
+        },
+        {
+          "key": "minute",
+          "type": "number",
+          "label": "真实链路系统时间（分）",
+          "value": 28,
+          "min": 0,
+          "max": 59
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 90,
+          "min": 20,
+          "max": 240,
+          "unit": "秒"
+        },
+        {
+          "key": "alarm_wait",
+          "type": "number",
+          "label": "等闹钟响",
+          "value": 150,
+          "min": 10,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "10058 · 每天 1 次，满额自动顺延至可用日"
+        },
+        {
+          "k": "触发",
+          "v": "真实链路（天气记忆 + 末闹 dismiss + 评规则）"
+        },
+        {
+          "k": "异常天气",
+          "v": "7 暴雨 / 10 大雨 / 12 中雨 / 15 雷雨"
+        },
+        {
+          "k": "语言",
+          "v": "中 / 英 / 阿"
+        }
+      ]
+    },
+    {
+      "id": "abnormal_weather",
+      "title": "异常天气卡片",
+      "tag": "weather · abnormal · local-mock",
+      "desc": "使用测试天气 App（版本 .035，已把接口指向本机反代）的定位城市 72 小时预报。所选天气由本机反代写入预报的前两个小时，再刷新天气、通知规则引擎并识别桌面卡片。需先运行 python tools/local_weather_mock.py --port 8899 --tls 并 adb reverse tcp:8899 tcp:8899。",
+      "module": {
+        "$module": "app.scenarios.scenario_abnormal_weather"
+      },
+      "group": "路况天气",
+      "icon": "road",
+      "card_keywords": [
+        "未来 1 小时内预计有"
+      ],
+      "params": [
+        {
+          "key": "weather_code",
+          "type": "select",
+          "label": "异常天气",
+          "value": 17,
+          "options": [
+            {
+              "v": 17,
+              "t": "小雨（17）"
+            },
+            {
+              "v": 18,
+              "t": "中雨（18）"
+            },
+            {
+              "v": 19,
+              "t": "大雨（19）"
+            },
+            {
+              "v": 21,
+              "t": "雷阵雨（21）"
+            },
+            {
+              "v": 22,
+              "t": "暴雨（22）"
+            },
+            {
+              "v": 23,
+              "t": "大暴雨（23）"
+            },
+            {
+              "v": 24,
+              "t": "特大暴雨（24）"
+            },
+            {
+              "v": 25,
+              "t": "暴风雨（25）"
+            },
+            {
+              "v": 30,
+              "t": "冻雨（30）"
+            },
+            {
+              "v": 41,
+              "t": "雨夹雪（41）"
+            },
+            {
+              "v": 33,
+              "t": "小雪（33）"
+            },
+            {
+              "v": 34,
+              "t": "中雪（34）"
+            },
+            {
+              "v": 35,
+              "t": "大雪（35）"
+            },
+            {
+              "v": 36,
+              "t": "暴雪（36）"
+            },
+            {
+              "v": 40,
+              "t": "暴风雪（40）"
+            },
+            {
+              "v": 31,
+              "t": "冰雹（31）"
+            },
+            {
+              "v": 43,
+              "t": "沙尘（43）"
+            },
+            {
+              "v": 126,
+              "t": "龙卷风（126）"
+            }
+          ]
+        },
+        {
+          "key": "longitude",
+          "type": "text",
+          "label": "Mock 经度",
+          "value": "106.673"
+        },
+        {
+          "key": "latitude",
+          "type": "text",
+          "label": "Mock 纬度",
+          "value": "29.677"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "等卡片",
+          "value": 60,
+          "min": 5,
+          "max": 300,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "10008 · 异常天气"
+        },
+        {
+          "k": "天气",
+          "v": "18 种天气代码 × 白天/夜空两套皮肤"
+        },
+        {
+          "k": "前置",
+          "v": "测试天气 App（.035 补丁版）· 本机反代 8899"
+        },
+        {
+          "k": "素材",
+          "v": "36 张真机卡片 · web-src/public/cards/abnormal_weather_<code>_{day,night}_zh.png"
+        }
+      ]
+    },
+    {
+      "id": "enable_app_lock",
+      "title": "开启应用锁",
+      "tag": "privacy · app lock · 应用锁",
+      "desc": "手机联网后启动白名单银行应用 com.wave.personal，验证未开启应用锁时的提醒。第 1 次在基准日期后 3 天、第 2/3 次分别在上一次提醒后 7/30 天触发。默认走真实规则链路，不回退、不兜底：当日满额逐日顺延，其它未放行最多试 3 天，仍不出卡就报错并说明卡在哪；设备端三次提醒额度用完后直接提示重置手机。只想把卡片渲染出来看效果，可把「触发方式」切到「直投渲染」。场景只启动应用，不会输入账户信息；每次运行后恢复自动校时。",
+      "module": {
+        "$module": "app.scenarios.scenario_app_lock"
+      },
+      "group": "隐私合规",
+      "icon": "lock",
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "开启应用锁",
+        "应用锁",
+        "App Lock",
+        "Lock your apps",
+        "Protect your apps",
+        "lock apps",
+        "قفل التطبيقات"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实规则触发（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投渲染（不改时间·不消耗额度）"
+            }
+          ]
+        },
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（基准日后 3 天）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（上次提醒后 7 天）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（上次提醒后 30 天）"
+            }
+          ]
+        }
+      ],
+      "specs": [
+        {
+          "k": "触发",
+          "v": "联网后启动白名单应用 com.wave.personal"
+        },
+        {
+          "k": "节点",
+          "v": "第 1 次 基准日后 3 天；第 2·3 次 上次提醒后 7·30 天"
+        },
+        {
+          "k": "额度",
+          "v": "总共 3 次 · 用完提示重置手机"
+        },
+        {
+          "k": "重试",
+          "v": "当日满额逐日顺延，其它未放行最多试 3 天"
+        }
+      ]
+    },
+    {
+      "id": "enable_dual_system",
+      "title": "开启双系统",
+      "tag": "privacy · dual system · xhide · vault · 双系统",
+      "desc": "手机联网后打开 X6766 的 XHide/Vault 功能，验证未开启双系统时的提醒。第 1 次在基准日期后 3 天、第 2/3 次分别在上一次提醒后 7/30 天触发。默认走真实规则链路，不回退、不兜底：当日满额逐日顺延，其它未放行最多试 3 天，仍不出卡就报错并说明卡在哪；设备端三次提醒额度用完后直接提示重置手机。只想把卡片渲染出来看效果，可把「触发方式」切到「直投渲染」。若 Vault 首次使用要求设置密码，请先在手机上完成初始化；场景不会代设密码。每次运行后恢复自动校时。",
+      "module": {
+        "$module": "app.scenarios.scenario_dual_system"
+      },
+      "group": "隐私合规",
+      "icon": "layers",
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "开启双系统",
+        "双系统",
+        "Dual system",
+        "XHide",
+        "Vault",
+        "Second space",
+        "Private space",
+        "隐私空间",
+        "إخفاء"
+      ],
+      "params": [
+        {
+          "key": "mode",
+          "type": "select",
+          "label": "触发方式",
+          "value": "real",
+          "options": [
+            {
+              "v": "real",
+              "t": "真实规则触发（推荐）"
+            },
+            {
+              "v": "mock",
+              "t": "直投渲染（不改时间·不消耗额度）"
+            }
+          ]
+        },
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（基准日后 3 天）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（上次提醒后 7 天）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（上次提醒后 30 天）"
+            }
+          ]
+        }
+      ],
+      "specs": [
+        {
+          "k": "触发",
+          "v": "联网后打开 XHide/Vault"
+        },
+        {
+          "k": "节点",
+          "v": "第 1 次 基准日后 3 天；第 2·3 次 上次提醒后 7·30 天"
+        },
+        {
+          "k": "额度",
+          "v": "总共 3 次 · 用完提示重置手机"
+        },
+        {
+          "k": "重试",
+          "v": "当日满额逐日顺延，其它未放行最多试 3 天"
+        }
+      ]
+    },
+    {
+      "id": "anti_peek_notice",
+      "title": "建议开启防窥通知",
+      "tag": "privacy · notification · 防偷窥 · anti-peek",
+      "desc": "在原子化模拟器的测试环境中验证桌面智慧建议。手机联网，两项防窥开关关闭时，从当地工作日 08:00–12:00 的首次解锁触发。后续优先按首次后 7 天和 30 天验证。部分固件在第 3 次会按第 2 次重新计算 30 天，频控拦截时会补试。缺少前序记录时先验证前序，并点击让前一张卡消失。遇周末顺延到工作日。",
+      "module": {
+        "$module": "app.scenarios.scenario_anti_peek_notice"
+      },
+      "group": "隐私合规",
+      "icon": "shield",
+      "retryable": false,
+      "no_cache_clear": true,
+      "card_keywords": [
+        "开启通知防窥",
+        "防止消息被偷看",
+        "anti-peeping",
+        "anti-peek",
+        "prying eyes",
+        "التطفل",
+        "التلصص"
+      ],
+      "params": [
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（首次）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（首次后 7 天）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（首次后 30 天）"
+            }
+          ]
+        }
+      ],
+      "specs": [
+        {
+          "k": "第几次触发",
+          "from": "trigger_no"
+        },
+        {
+          "k": "解锁窗口",
+          "v": "工作日 08:00–12:00"
+        },
+        {
+          "k": "频控",
+          "v": "首次 · 首次后 7 天 · 首次后 30 天"
+        }
+      ]
+    },
+    {
+      "id": "personal_knowledge",
+      "title": "个人知识库授权卡片",
+      "tag": "privacy · knowledge · card",
+      "desc": "蓝色底图的个人知识库服务授权卡片（TPK serviceId=66071 / 规则 10061）。①DemoHost 调试功能下发云端配置；②设置/系统/增强服务/个人知识库服务关闭（必须点确认弹层）；③把时间拨到关闭后第 1/4/6/36/72/108 天的 12:35，息屏亮屏解锁出卡。卡片是自绘 View（控件树无文字），用蓝色像素占比 + 派发日志判定。",
+      "module": {
+        "$module": "app.scenarios.scenario_personal_knowledge"
+      },
+      "group": "隐私合规",
+      "icon": "spark",
+      "retryable": false,
+      "params": [
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "0",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（关闭后 D+1）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（关闭后 D+4）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（关闭后 D+6）"
+            },
+            {
+              "v": "4",
+              "t": "第 4 次（关闭后 D+36）"
+            },
+            {
+              "v": "5",
+              "t": "第 5 次（关闭后 D+72）"
+            },
+            {
+              "v": "6",
+              "t": "第 6 次（关闭后 D+108）"
+            },
+            {
+              "v": "0",
+              "t": "自动（6 次全跑）"
+            }
+          ]
+        },
+        {
+          "key": "days",
+          "type": "text",
+          "label": "节点日（填了覆盖上面）",
+          "value": "",
+          "placeholder": "留空=按「第几次」；或 1,4,6,36,72,108"
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 12,
+          "m": 35
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 8,
+          "min": 3,
+          "max": 60,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 8,
+          "min": 3,
+          "max": 60,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "10061 · 蓝色授权卡"
+        },
+        {
+          "k": "第几次",
+          "v": "1→D+1 · 2→D+4 · 3→D+6 · 4→D+36 · 5→D+72 · 6→D+108",
+          "from": "trigger_no"
+        },
+        {
+          "k": "节点日",
+          "from": "days"
+        },
+        {
+          "k": "额度",
+          "v": "总共 6 次 · 每天 1 次"
+        }
+      ]
+    },
+    {
+      "id": "worship_mode",
+      "title": "开启礼拜模式卡片",
+      "tag": "worship · prayer · BD · card",
+      "desc": "青绿色清真寺底图的「启用礼拜模式」卡片（规则 10098 · intent AITIPS_Worship_Mode）。①OOBE 国家必须是孟加拉 BD（ability 29）；②设置/声音与振动/礼拜模式必须关闭（ability 59）；③时钟 App 里打开穆斯林时钟并授予定位权限；④把系统时间拨到所选礼拜前 15~30 分钟，息屏亮屏解锁出卡。频控：总共 3 次 / 30 天 2 次 / 间隔 7 天，正式环境只有恢复出厂才重置——所以前端用「第几次触发」直接选：第 1 次=当天、第 2 次=顺延 8 天（过 7 天间隔）、第 3 次=顺延 38 天（过 30 天 2 次），选「自动」则按 1→2→3 依次试（被 ability 21/43 拦下会自动换下一个候选日期，最多试 3 次）。「礼拜时段」可选自动/晨礼/晌礼/晡礼/昏礼/宵礼，自动=当天最早一个减掉提前量后仍落在 10:00~23:59 的礼拜。TACS 侧两张表（意图定义 / TPK 服务 18808）会被云端清单整表替换删掉，缺了就 filter by intentDefinition 或 filter by service not found 直接丢弃、永不出卡——场景已内置自愈：断网后 pm clear com.transsion.atomiccore，TACS 重启即从 APK assets 整表重建（实测服务数 133 → 156、18808 回归），联网重建会被云端同步再删掉，所以这一步必须先断网，无需手动处理。",
+      "module": {
+        "$module": "app.scenarios.scenario_worship_mode"
+      },
+      "group": "礼拜模式",
+      "icon": "moon",
+      "retryable": false,
+      "card_keywords": [
+        "启用礼拜模式",
+        "立即启用",
+        "Turn On Prayer Mode",
+        "Turn On",
+        "تشغيل وضع الصلاة",
+        "تشغيل",
+        "Enable worship mode",
+        "Enable Worship Mode",
+        "تفعيل وضع العبادة",
+        "وضع الصلاة",
+        "Worship mode",
+        "worship mode"
+      ],
+      "params": [
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "trigger_no",
+          "type": "select",
+          "label": "第几次触发",
+          "value": "0",
+          "options": [
+            {
+              "v": "1",
+              "t": "第 1 次（当天）"
+            },
+            {
+              "v": "2",
+              "t": "第 2 次（顺延 8 天）"
+            },
+            {
+              "v": "3",
+              "t": "第 3 次（顺延 38 天）"
+            },
+            {
+              "v": "0",
+              "t": "自动（依次试 1/2/3）"
+            }
+          ]
+        },
+        {
+          "key": "prayer",
+          "type": "select",
+          "label": "礼拜时段",
+          "value": "auto",
+          "options": [
+            {
+              "v": "auto",
+              "t": "自动（当天最早可用）"
+            },
+            {
+              "v": "fajr",
+              "t": "晨礼 Fajr"
+            },
+            {
+              "v": "dhuhr",
+              "t": "晌礼 Dhuhr"
+            },
+            {
+              "v": "asr",
+              "t": "晡礼 Asr"
+            },
+            {
+              "v": "maghrib",
+              "t": "昏礼 Maghrib"
+            },
+            {
+              "v": "isha",
+              "t": "宵礼 Isha"
+            }
+          ]
+        },
+        {
+          "key": "lead_min",
+          "type": "number",
+          "label": "提前量",
+          "value": 18,
+          "min": 15,
+          "max": 30,
+          "unit": "分钟（礼拜前 15~30）"
+        },
+        {
+          "key": "off_sec",
+          "type": "number",
+          "label": "息屏",
+          "value": 6,
+          "min": 3,
+          "max": 60,
+          "unit": "秒"
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 10,
+          "min": 3,
+          "max": 90,
+          "unit": "秒"
+        },
+        {
+          "key": "reset_freq",
+          "type": "number",
+          "label": "重置频控",
+          "value": 0,
+          "min": 0,
+          "max": 1,
+          "unit": "（1=清计数并重启引擎）"
+        }
+      ],
+      "specs": [
+        {
+          "k": "规则",
+          "v": "10098 · 孟加拉礼拜模式"
+        },
+        {
+          "k": "国家",
+          "v": "OOBE 必须选孟加拉（BD）"
+        },
+        {
+          "k": "额度",
+          "v": "总共 3 次 · 30 天 2 次 · 间隔 7 天"
+        },
+        {
+          "k": "第几次",
+          "v": "1=当天 · 2=+8 天 · 3=+38 天 · 自动=依次试",
+          "from": "trigger_no"
+        },
+        {
+          "k": "礼拜",
+          "v": "自动 / 晨礼 / 晌礼 / 晡礼 / 昏礼 / 宵礼",
+          "from": "prayer"
+        }
+      ]
+    },
+    {
+      "id": "battery",
+      "title": "电量提醒卡片",
+      "tag": "battery · low power · card",
+      "desc": "白色圆角电量卡（intent transsion.intent.buddy.BATTERY_REMINDER）。①电量从 >10% 掉到 ≤10%（adb dumpsys battery set level 模拟）；②手机未进入省电模式（low_power=0）→ AI Suggestions 轮播出现电量卡（剩余时间 + 省电模式按钮）。每次都派发（syncBatteryReminder），可靠，常排在轮播后面需竖滑找白卡。",
+      "module": {
+        "$module": "app.scenarios.scenario_battery"
+      },
+      "group": "电量管理",
+      "icon": "battery",
+      "retryable": false,
+      "params": [
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "找卡超时",
+          "value": 20,
+          "min": 5,
+          "max": 120,
+          "unit": "秒"
+        }
+      ],
+      "specs": [
+        {
+          "k": "触发",
+          "v": "电量 >10% → ≤10% 且未进省电模式"
+        },
+        {
+          "k": "意图",
+          "v": "buddy.BATTERY_REMINDER"
+        },
+        {
+          "k": "可靠性",
+          "v": "每次都派发 · 滑轮播找白卡"
+        }
+      ]
+    },
+    {
+      "id": "storage_saving_img",
+      "title": "图片省存储卡片",
+      "tag": "phonemaster · storage · low storage · img compress",
+      "desc": "PhoneMaster 低存储建议卡（intent transsion.intent.aitips.AITIPS_STORAGE，serviceId 00211，卡名 Aitips_Storage）。按可用空间分三档：A 剩余≥50%、B 20%~50%、C <20%。B/C 看可压缩量阈值（256G 机 B 5GB / C 3GB，7/3 天频控）；A 档不比压缩阈值，要求图片总量≥标称容量 10%（或视频≥10%，先图片后视频）。场景会先堆够图片素材（占标称容量约 11%，先清残留母本）再用 /data/local/tmp 的 1G 填充块把剩余空间调到目标档位，然后「改时间到 10 点后 → 进 Phone Master → 等远端低存储配置 → 回桌面 → 灭屏等低存储扫描 → 解锁回桌面」，且必须匹配本轮 logcat 的 sendAtomicCoreData 派发证据，避免把轮播旧卡当成功；卡面标题为「图片压缩」。",
+      "module": {
+        "$module": "app.scenarios.scenario_storage_saving"
+      },
+      "group": "存储清理",
+      "icon": "battery",
+      "retryable": false,
+      "card_keywords": [
+        "图片压缩",
+        "Compress Images",
+        "ضغط الصور"
+      ],
+      "params": [
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "band",
+          "type": "select",
+          "label": "存储档位",
+          "value": "C",
+          "inline": true,
+          "options": [
+            {
+              "v": "A",
+              "t": "A · 剩余 >50%"
+            },
+            {
+              "v": "B",
+              "t": "B · 剩余 20%~50%"
+            },
+            {
+              "v": "C",
+              "t": "C · 剩余 <20%"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 10,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 90,
+          "min": 20,
+          "max": 240,
+          "unit": "秒"
+        },
+        {
+          "key": "scan_sec",
+          "type": "number",
+          "label": "等扫描超时",
+          "value": 300,
+          "min": 30,
+          "max": 600,
+          "unit": "秒"
+        },
+        {
+          "key": "reset_freq",
+          "type": "number",
+          "label": "重置频控",
+          "value": 1,
+          "min": 0,
+          "max": 1,
+          "unit": "（1=pm clear PhoneMaster）"
+        }
+      ],
+      "specs": [
+        {
+          "k": "触发",
+          "v": "可用<20% / 20%~50% / >50% 三档"
+        },
+        {
+          "k": "意图",
+          "v": "aitips.AITIPS_STORAGE · 00211"
+        },
+        {
+          "k": "卡面",
+          "v": "图片压缩 3.13 GB · 18.26 GB/128 GB"
+        },
+        {
+          "k": "闸门",
+          "v": "B/C: 可压缩量≥2/3/5/8G 或 1/2/3/5G（7/3天频控）· A: 图片总量≥10%标称容量（先图后视频）"
+        },
+        {
+          "k": "档位",
+          "from": "band"
+        },
+        {
+          "k": "息屏",
+          "from": "scan_sec",
+          "suffix": "s"
+        }
+      ]
+    },
+    {
+      "id": "storage_saving_video",
+      "title": "视频省存储卡片",
+      "tag": "phonemaster · storage · low storage · video compress",
+      "desc": "和图片省存储卡走同一条 PhoneMaster 低存储链路（intent transsion.intent.aitips.AITIPS_STORAGE，serviceId 00211），发卡时 type 取 «24»（视频）。B/C 看视频可压缩量阈值（256G 机 B 5GB / C 3GB，7/3 天频控），A 档不比阈值而要求视频总量≥标称容量 10%。场景会先清掉图片场景自造的竞争素材（图片分支优先，图片过线会先发图片卡），再用 ffmpeg 并行造真实可解码的 1280x720@40M mp4（单条约 1.05G，按目标条数补齐）推到自建目录并入库 MediaStore，再用 /data/local/tmp 的 1G 填充块把剩余空间调到目标档位，然后「改时间到 10 点后 → 进 Phone Master → 等远端低存储配置 → 回桌面 → 灭屏等扫描 → 解锁回桌面」，必须匹配本轮 sendAtomicCoreData 与「视频压缩」卡面的派发证据（避免旧轮播卡误判）；卡面标题为「视频压缩」。",
+      "module": {
+        "$module": "app.scenarios.scenario_storage_saving_video"
+      },
+      "group": "存储清理",
+      "icon": "video",
+      "retryable": false,
+      "card_keywords": [
+        "视频压缩",
+        "Video Compression",
+        "ضغط الفيديو"
+      ],
+      "params": [
+        {
+          "key": "auto_retry",
+          "type": "select",
+          "label": "没出卡时",
+          "value": "1",
+          "options": [
+            {
+              "v": "1",
+              "t": "自动换时间重试（推荐）"
+            },
+            {
+              "v": "0",
+              "t": "只跑一次，失败就报原因"
+            }
+          ]
+        },
+        {
+          "key": "band",
+          "type": "select",
+          "label": "存储档位",
+          "value": "B",
+          "inline": true,
+          "options": [
+            {
+              "v": "A",
+              "t": "A · 剩余 >50%"
+            },
+            {
+              "v": "B",
+              "t": "B · 剩余 20%~50%"
+            },
+            {
+              "v": "C",
+              "t": "C · 剩余 <20%"
+            }
+          ]
+        },
+        {
+          "key": "hour",
+          "type": "time",
+          "label": "系统时间",
+          "h": 10,
+          "m": 30
+        },
+        {
+          "key": "wait_sec",
+          "type": "number",
+          "label": "解锁后等卡片",
+          "value": 90,
+          "min": 20,
+          "max": 240,
+          "unit": "秒"
+        },
+        {
+          "key": "scan_sec",
+          "type": "number",
+          "label": "等扫描超时",
+          "value": 300,
+          "min": 30,
+          "max": 600,
+          "unit": "秒"
+        },
+        {
+          "key": "reset_freq",
+          "type": "number",
+          "label": "重置频控",
+          "value": 1,
+          "min": 0,
+          "max": 1,
+          "unit": "（1=pm clear PhoneMaster）"
+        }
+      ],
+      "specs": [
+        {
+          "k": "触发",
+          "v": "可用<20% / 20%~50% / >50% 三档"
+        },
+        {
+          "k": "意图",
+          "v": "aitips.AITIPS_STORAGE · 00211"
+        },
+        {
+          "k": "卡面",
+          "v": "视频压缩 8.41 GB · 90.25 GB/256 GB"
+        },
+        {
+          "k": "闸门",
+          "v": "B/C: 视频可压缩量≥2/3/5/8G 或 1/2/3/5G（7/3天频控）· A: 视频总量≥10%标称容量（图片优先）"
+        },
+        {
+          "k": "档位",
+          "from": "band"
+        },
+        {
+          "k": "息屏",
+          "from": "scan_sec",
+          "suffix": "s"
+        }
+      ]
+    }
+  ]
+}

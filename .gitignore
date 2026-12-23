@@ -57,6 +57,10 @@ _backup_*/
 web-src/node_modules/
 web-src/.vite/
 web-src/dist/
+# Playwright local artifacts (traces/screenshots and last-run state)
+web-src/test-results/
+web-src/playwright-report/
+web-src/blob-report/
 # 构建时把 TMP/TEMP 指到这里，绕开 %TEMP% 被拒导致的 esbuild 清理失败
 web-src/.vitetmp/
 web-src/.tmp-build/
@@ -80,7 +84,8 @@ Thumbs.db
 boomplay_music_state.json
 
 # One-file exe build output (release artifacts go to GitHub Releases, not git)
-build/
+# Anchor to repo root: tools/build/ is source code and must stay trackable.
+/build/
 dist/
 *.spec
 fixtures.json

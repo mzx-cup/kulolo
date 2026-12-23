@@ -10,11 +10,9 @@
   flex-direction: column;
   align-items: center;
   padding: 18px 18px 16px;
-  .time-ctrl .ghost-btn { width: 100%; justify-content: center; height: 34px; font: 12px/1 var(--sans); }
-  .time-ctrl .ghost-btn:disabled { opacity: .68; }
   .shot-ctrl { justify-content: space-between; font: 11px/1.4 var(--sans); }
   .shot-ctrl .k { letter-spacing: 0; }
-  .time-ctrl .time-state, .dev-meta, .device-tip, .shottag { font-size: 11px; }
+  .dev-meta, .device-tip, .shottag { font-size: 11px; }
 }
 .device-panel .panel-head { padding: 14px 16px; }
 .device-panel .panel-title { align-items: center; }
@@ -231,7 +229,6 @@
   .device-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; padding: 14px 12px; }
   .device-body .shot-ctrl { border: 0; padding-top: 0; }
   .screen-hint { padding-inline: 6px; text-wrap: balance; }
-  .device-body .time-ctrl .ghost-btn { padding-inline: 4px; }
 }
 .expand-btn svg { width: 14px; height: 14px; }
 .device-screen:hover .expand-btn,
@@ -421,46 +418,88 @@
   vertical-align: 1px;
 }
 
-/* 恢复自动校时：一排小按钮 + 结果提示。
-   位置放在「自动刷新」下面，视觉上比截图控制更次要（一次性动作，不是常态操作）。 */
-.time-ctrl {
+// 设备操作区随右栏的可用宽度布局，小屏下移到预览右侧。
+.device-tools {
+  container: device-tools / inline-size;
+  width: 100%;
+  min-width: 0;
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.device-tool, .tool-name, .device-language {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  width: 100%;
-  margin-top: 10px;
+  gap: 6px;
 }
-.time-ctrl .ghost-btn {
+.device-tool { justify-content: space-between; }
+.tool-name {
+  font: 500 12px/1.5 var(--sans);
+  color: var(--ink-2);
+  white-space: nowrap;
+  svg {
+    width: 15px; height: 15px;
+    fill: none; stroke: var(--ink-3); stroke-width: 1.7; stroke-linecap: round;
+  }
+}
+.device-language .sel-btn {
+  width: 84px; height: 31px;
+  padding: 0 8px; gap: 4px;
+  justify-content: space-between;
+}
+.device-tools .tool-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--field-bg);
-  color: var(--ink-3);
-  font: 9.5px/1 var(--mono);
-  letter-spacing: .04em;
-  cursor: pointer;
-  transition: border-color .18s, color .18s, transform .14s var(--ease-spring);
-}
-.time-ctrl .ghost-btn svg { width: 13px; height: 13px; flex: none; opacity: .8; }
-.time-ctrl .ghost-btn:hover:not(:disabled) {
-  border-color: var(--amber-line);
-  color: var(--ink);
-}
-.time-ctrl .ghost-btn:active:not(:disabled) { transform: translateY(1px); }
-.time-ctrl .ghost-btn:disabled { opacity: .45; cursor: not-allowed; }
-.time-ctrl .ghost-btn.is-busy svg { animation: spin 1s linear infinite; }
-.time-ctrl .time-state {
-  font: 9px/1.3 var(--mono);
-  letter-spacing: .04em;
-  color: var(--ink-4);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  justify-content: center;
+  gap: 4px;
+  height: 31px;
+  padding: 0 11px;
+  font: 550 12px/1 var(--sans);
   white-space: nowrap;
+  color: var(--ink-2);
+  background: var(--field-bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  box-shadow: var(--glint);
+  cursor: pointer;
+  transition: background .18s, color .18s, transform .2s var(--ease-spring), border-color .18s;
+  &.apply { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-line); }
+  &:hover:enabled { background: var(--amber-soft); color: var(--amber); border-color: var(--amber); transform: translateY(-1px); }
+  &:active:enabled { transform: scale(.95); }
+  &:disabled { opacity: .65; cursor: not-allowed; }
+  &[aria-busy="true"] { opacity: 1; color: var(--amber); }
+}
+.device-tip:empty { display: none; }
+.device-tip.result {
+  color: var(--ink-2); opacity: 1;
+  font-family: var(--sans); letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+@container device-tools (max-width: 219px) {
+  .device-language .sel-btn { width: 76px; padding: 0 5px; gap: 3px; }
+  .device-tools .tool-btn { padding-inline: 7px; }
+  .tool-name { gap: 4px; font-size: 11px; }
+}
+@container device-tools (max-width: 198px) {
+  .tool-name svg { display: none; }
+  .device-language, .device-tool { gap: 4px; }
+  .device-tools .tool-btn { padding-inline: 6px; }
+}
+@container device-tools (max-width: 179px) {
+  .device-tool { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .tool-name svg { display: block; }
+  .device-language { flex-wrap: wrap; }
+}
+@media (max-width: 1080px) {
+  .device-tools { max-width: 280px; justify-self: center; }
+  .device-tools :is(.tool-btn, .sel-btn) { height: 36px; }
+}
+
+@media (min-width: 1081px) and (max-height: 799px) {
+  .device-panel .panel-head { padding-block: 9px; }
+  .device-body { padding-block: 14px 10px; }
+  .device-body .shot-ctrl { margin-top: 10px; padding-top: 8px; }
+  .device-body .dev-stats, .device-tools, .device-tip { margin-top: 7px; }
+  .device-body .dev-meta { margin-top: 2px; }
+  .device-tools { gap: 6px; }
 }

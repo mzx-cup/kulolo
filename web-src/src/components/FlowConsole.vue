@@ -1,9 +1,11 @@
 <script lang="ts">
-import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineComponent, ref, watch } from "vue";
 import { state } from "@/stores/core";
 import { autoConsole, consoleState, loadConsole, setConsoleMode, type ConsoleMode } from "@/lib/consoleState";
-import { batch, cancelPending, cancelSequence, viewingBatch } from "@/actions/sequence";
+import { batch, cancelPending, cancelSequence, steps, viewingBatch } from "@/actions/sequence";
 import { useConsoleStatus } from "@/lib/consoleStatus";
+import { ui } from "@/lib/interface";
+import LiquidProgress from "./LiquidProgress.vue";
 import StepsPanel from "./StepsPanel.vue";
 import LogPanel from "./LogPanel.vue";
 
@@ -25,7 +27,7 @@ const MODE_ORDER: ConsoleMode[] = ["folded", "half", "full", "inline"];
  *  右侧档位切换是一组带滑动指示块的胶囊按钮。 */
 export default defineComponent({
   name: "FlowConsole",
-  components: { StepsPanel, LogPanel },
+  components: { StepsPanel, LogPanel, LiquidProgress },
   setup() {
     loadConsole();
 
@@ -35,37 +37,6 @@ export default defineComponent({
     /* 运行开始/结束自动升降档。watch 只在翻转的那一刻触发一次。 */
     watch(busy, (on) => autoConsole(on), { immediate: true });
 
-    // 等高度动画结束后只测量一次。切档或卸载时作废上一次回调。
-    let revealVersion = 0;
-    function cancelReveal(): void { revealVersion++; }
-    async function scheduleReveal(): Promise<void> {
-      const version = ++revealVersion;
-      if (mode.value !== "half" && mode.value !== "full") return;
-      const transitions = bodyEl.value?.getAnimations() ?? [];
-      await Promise.allSettled(transitions.map(animation => animation.finished));
-      if (version === revealVersion && dragH.value === null) revealRecent();
-    }
-    function revealRecent(): void {
-      if (mode.value !== "half" && mode.value !== "full") return;
-      const flow = document.querySelector<HTMLElement>(".flow");
-      const recent = document.querySelector<HTMLElement>(".recentbar");
-      if (!flow || !recent) return;
-      const f = flow.getBoundingClientRect();
-      const r = recent.getBoundingClientRect();
-      if (r.height <= 0 || f.height <= 0) return;
-      const overlap = r.bottom - (f.top - 14);
-      if (overlap <= 0) return;
-      const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-      const next = Math.min(max, Math.ceil(window.scrollY + overlap));
-      if (next <= window.scrollY + 1) return;
-      window.scrollTo({ top: next, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-    }
-    watch(mode, () => {
-      void nextTick(scheduleReveal);
-    });
-    onBeforeUnmount(cancelReveal);
-
-    /* ── 档位胶囊：滑动指示块跟着当前档位走 ───────────────────── */
     const thumbIndex = computed(() => Math.max(0, MODE_ORDER.indexOf(mode.value)));
     const expanded = computed(() => mode.value === "half" || mode.value === "full");
     /* ── 顶边把手：按住上下拖，松手吸附到最近的档位 ──────────── */
@@ -75,12 +46,13 @@ export default defineComponent({
     let dragStartY = 0;
     let dragStartH = 0;
 
-    const halfPx = (): number => 250;
-    const fullPx = (): number => Math.round(window.innerHeight * 0.46);
+    const small = () => window.matchMedia("(max-width: 900px)").matches;
+    const halfPx = () => small() ? Math.min(286, innerHeight * .36) : Math.max(173, Math.min(270, innerHeight - 685));
+    const fullPx = () => small() ? Math.min(innerHeight * .62, innerHeight - 250) : innerHeight * .46;
+    const panel = ref("steps");
 
     function onGripDown(e: PointerEvent): void {
       if (mode.value === "inline" || e.button !== 0) return;
-      cancelReveal();
       dragging = true;
       dragStartY = e.clientY;
       dragStartH = bodyEl.value ? bodyEl.value.getBoundingClientRect().height : expanded.value ? halfPx() : 0;
@@ -122,15 +94,14 @@ export default defineComponent({
     const bodyInert = computed(() => mode.value === "folded" && dragH.value === null);
 
     return {
-      state,
+      state, ui, panel,
       mode,
-      batch, cancelPending, cancelSequence, viewingBatch,
+      batch, cancelPending, cancelSequence, steps, viewingBatch,
       statusText,
       tone,
       busy,
       pick: setConsoleMode,
       toggle,
-      expanded,
       thumbIndex,
       progressPct,
       bodyEl,
@@ -167,36 +138,31 @@ export default defineComponent({
         <span class="console-title">
           <i class="console-dot" :class="tone" aria-hidden="true" />
           <b>执行控制台</b>
-          <span class="console-card">{{ state.selected?.title || "未选择卡片" }}</span>
+          <span class="console-card" :title="state.selected?.title">{{ state.selected?.title || "未选择卡片" }}</span>
         </span>
-        <span class="console-status" :class="tone">{{ statusText }}</span>
+        <span class="console-status" :class="tone">{{ statusText }}<template v-if="busy"> · 约 {{ progressPct }}%</template></span>
         <span v-if="state.countdown" class="console-count" :class="{ live: state.countdownLive }">{{ state.countdown }}</span>
         <span class="console-spacer" />
-        <button
-          v-if="mode !== 'inline'"
-          type="button"
-          class="console-toggle"
-          :class="{ open: expanded }"
-          :title="expanded ? '收起控制台' : '展开控制台'"
-          :aria-expanded="expanded"
-          @click="toggle"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14.5 12 8.5l6 6" /></svg>
-        </button>
         <span class="console-acts" role="group" aria-label="控制台显示方式">
           <i class="console-thumb" :style="{ transform: `translateX(${thumbIndex * 100}%)` }" aria-hidden="true" />
           <button type="button" class="console-btn" :class="{ on: mode === 'folded' }" @click="pick('folded')">折叠</button>
           <button type="button" class="console-btn" :class="{ on: mode === 'half' }" @click="pick('half')">半开</button>
           <button type="button" class="console-btn" :class="{ on: mode === 'full' }" @click="pick('full')">全开</button>
-          <button type="button" class="console-btn" :class="{ on: mode === 'inline' }" title="把步骤和日志放回页面里（原来的样子），之后不再自动开关抽屉" @click="pick('inline')">停靠页面</button>
+          <button type="button" class="console-btn" :class="{ on: mode === 'inline' }" title="把步骤和日志放回页面里，可在界面设置中重新启用自动展开" @click="pick('inline')">停靠页面</button>
         </span>
-        <i class="console-prog" :class="{ live: busy }" :style="{ width: busy ? progressPct + '%' : '0%' }" aria-hidden="true" />
+        <LiquidProgress v-if="busy || progressPct" class="console-meter" label="当前手机的运行进度"
+          :value="state.progress" :tone="tone" :active="busy && !state.paused" :estimated="busy" />
       </header>
       <div v-if="viewingBatch" class="console-sequence">
-        <span>组合任务 · {{ batch.message }}</span>
-        <button type="button" :disabled="cancelPending" @click="cancelSequence">取消后续</button>
+        <button type="button" @click="ui.dialog = 'tasks'">任务队列 ↗</button>
+        <span>{{ batch.message }}</span>
+        <button v-if="batch.index + 1 < steps.length" type="button" :disabled="cancelPending" @click="cancelSequence">取消后续</button>
       </div>
-      <div ref="bodyEl" class="flow-body" :class="{ shut: bodyShut }" :style="bodyStyle" :inert="bodyInert">
+      <div class="console-sections" role="group" aria-label="控制台内容">
+        <button type="button" :aria-pressed="panel === 'steps'" @click="panel = 'steps'">执行步骤</button>
+        <button type="button" :aria-pressed="panel === 'logs'" @click="panel = 'logs'">日志 {{ state.logs.length }}</button>
+      </div>
+      <div ref="bodyEl" class="flow-body" :class="{ shut: bodyShut, 'show-logs': panel === 'logs' }" :style="bodyStyle" :inert="bodyInert">
         <StepsPanel />
         <LogPanel />
       </div>

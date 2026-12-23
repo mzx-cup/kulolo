@@ -4,6 +4,7 @@ import type {
   CountryInfo,
   DeviceCaps,
   DeviceEntry,
+  DeviceStateItem,
   FansInfo,
   ModelInfo,
   RootInfo,
@@ -42,6 +43,8 @@ export interface RunHistoryItem {
   ts: number;
   durationSec: number;
   serial: string;
+  /** 本次运行对应的脱敏诊断 ZIP id（旧记录没有这个可选字段） */
+  diagnosticId?: string;
 }
 
 /** 整个界面共享的唯一一份状态。
@@ -85,6 +88,8 @@ export const state = reactive({
   stepsLive: false,
   logs: [] as LogLine[],
   logSeq: 0,
+  /** 设备状态账本：显式 restore 的进度/结果与 keep 的决定，供执行序列面板展示 */
+  deviceStates: [] as DeviceStateItem[],
   /** 进度条宽度，0~1（不叫 progressPct，避免和百分数混淆） */
   progress: 0,
   /** 已用时长，形如 "01:23" */
@@ -178,8 +183,6 @@ export const state = reactive({
   multiCaps: {} as Record<string, DeviceCaps>,
   /** 每个串号当前的 adb 状态：device / offline / unauthorized */
   multiTargets: {} as Record<string, string>,
-  /** 右下角并发浮层是否展开 */
-  multiDockOpen: true,
 
   /* ── 截图 ─────────────────────────────────────────────────── */
   shotSrc: "",

@@ -38,7 +38,7 @@ export function useModal(open: Ref<boolean>, onClose?: () => void): ModalState {
         /* 等一帧，让 display 从 none 变成可见后动画才有起点 */
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            shown.value = true;
+            if (open.value) shown.value = true;
           });
         });
       } else {

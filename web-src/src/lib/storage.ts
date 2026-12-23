@@ -15,6 +15,9 @@ export const STORAGE_KEYS = {
   favorites: "ui.favorites",
   taskSequence: "ui.taskSequence.v1",
   dockPage: "ui.dockPage",
+  dockPosition: "ui.dockPosition.v1",
+  pointerLight: "ui.pointerLight",
+  quietMotion: "ui.quietMotion",
   dismissObs: "ui.dismissObs",
   /** 本机运行历史，只保留轻量统计字段；卡片数据页据此生成真实图表 */
   runHistory: "ui.runHistory.v1",

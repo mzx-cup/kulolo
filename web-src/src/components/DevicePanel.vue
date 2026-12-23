@@ -1,13 +1,38 @@
 <script lang="ts">
-import { computed, defineComponent } from "vue";
+import { computed, defineComponent, ref, watch } from "vue";
 import { state } from "@/stores/core";
-import { restoreDeviceLocale, restoreDeviceTime } from "@/actions/device";
+import SelectMenu from "./SelectMenu.vue";
+import { primarySerial } from "@/actions/multi";
+import { deviceToolBlock, restoreDeviceLocale, restoreDeviceTime } from "@/actions/device";
 import { manualShot, openLightbox, setShotGap } from "@/actions/shot";
 import { refs } from "@/lib/refs";
 
 export default defineComponent({
   name: "DevicePanel",
+  components: { SelectMenu },
   setup() {
+    // 所有场景使用后端统一的可选语言列表。此处仅借用选项，不改动场景的触发参数。
+    const languages = computed(() => {
+      const options = state.scenarios[0]?.params?.find(p => p.key === "locale")?.options;
+      return options?.length ? options.map(o => ({ v: String(o.v), t: o.t || String(o.v) }))
+        : [{ v: "zh-Hans-CN", t: "中文" }];
+    });
+    const target = ref("zh-Hans-CN");
+    const language = computed(() => languages.value.find(o => o.v === target.value) ?? languages.value[0]);
+    const block = computed(deviceToolBlock);
+    watch([primarySerial, () => state.connected], () => {
+      target.value = "zh-Hans-CN";
+      state.restoreTimeText = state.restoreLocaleText = "";
+    });
+    function chooseLanguage(value: string) {
+      target.value = value;
+      state.restoreLocaleText = "";
+    }
+    function applyLanguage() {
+      const choice = language.value;
+      if (choice) void restoreDeviceLocale(choice.v, choice.t);
+    }
+
     /** 改间隔：夹到 1~60，并立刻重排下一次刷新 */
     function onGap(e: Event): void {
       const el = e.target as HTMLInputElement;
@@ -40,7 +65,7 @@ export default defineComponent({
       manualShot,
       openLightbox,
       restoreDeviceTime,
-      restoreDeviceLocale,
+      block, languages, language, chooseLanguage, applyLanguage,
       hasBattery,
       batteryLow,
       batteryTone,
@@ -161,50 +186,38 @@ export default defineComponent({
         <span id="shot-state" class="state" :class="{ on: state.shotStateOn }" aria-live="polite">{{ state.shotStateText }}</span>
       </div>
 
-      <!-- 恢复自动校时：现在所有卡出卡成功后都故意把时钟留在触发时刻（卡一恢复
-           校时就过期 / 错位），要用户看完卡手动点这里回到真实时间。没出卡的场景
-           后端仍会自动恢复。 -->
-      <div class="time-ctrl">
-        <button
-          id="btn-restore-time"
-          class="ghost-btn sm"
-          type="button"
-          :class="{ 'is-busy': state.restoreTimeBusy }"
-          title="把设备的「自动设置日期和时间」恢复成开（auto_time=1），停电卡关掉的「自动设置时区」也一并打开。现在任何一张卡出卡成功后都会把设备时间留在触发时刻（卡一被联网校时拉回真实时间就过期 / 错位），没出卡的场景后端仍会自动恢复。看完卡点这里恢复，联网自动校时。"
-          :aria-busy="state.restoreTimeBusy"
-          :disabled="state.restoreTimeBusy || state.connected !== true"
-          @click.stop="restoreDeviceTime"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.2" /><path d="M12 7.6V12l3 1.8" />
-          </svg>
-          <span>{{ state.restoreTimeBusy ? "恢复中…" : "恢复自动校时" }}</span>
-        </button>
-        <span v-if="state.restoreTimeText" class="time-state" aria-live="polite">{{ state.restoreTimeText }}</span>
+      <div class="device-tools" role="group" aria-label="当前手机的系统设置">
+        <div class="device-tool">
+          <span class="tool-name">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.3"/><path d="M12 7v5l3.5 2"/></svg>
+            设备时间
+          </span>
+          <button id="btn-restore-time" class="tool-btn" type="button"
+            :title="block || '恢复联网自动校时和时区。校时后，依赖触发时间的卡片可能会消失。'"
+            :aria-busy="state.restoreTimeBusy" :disabled="!!block" @click.stop="restoreDeviceTime">
+            {{ state.restoreTimeBusy ? "校时中…" : "恢复自动校时" }}
+          </button>
+        </div>
+        <div class="device-tool">
+          <span class="tool-name">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.3"/><ellipse cx="12" cy="12" rx="3.6" ry="8.3"/><path d="M4 12h16"/></svg>
+            系统语言
+          </span>
+          <div class="device-language">
+            <SelectMenu :label="'目标系统语言，' + language.t" :options="languages" :model-value="language.v"
+              :disabled="state.restoreLocaleBusy" @update:model-value="chooseLanguage" />
+            <button id="btn-restore-locale" class="tool-btn apply" type="button"
+              :title="block || '将当前手机的系统语言设置为' + language.t"
+              :aria-label="'将当前手机的系统语言设置为' + language.t"
+              :aria-busy="state.restoreLocaleBusy" :disabled="!!block" @click.stop="applyLanguage">
+              {{ state.restoreLocaleBusy ? "设置中" : "应用" }}
+            </button>
+          </div>
+        </div>
       </div>
-
-      <!-- 恢复系统语言：跑过（或中途被打断的）英语/阿拉伯语触发后，整台手机
-           的语言会停在目标语言上，之后所有按中文认卡的场景都认不出卡。 -->
-      <div class="time-ctrl">
-        <button
-          id="btn-restore-locale"
-          class="ghost-btn sm"
-          type="button"
-          :class="{ 'is-busy': state.restoreLocaleBusy }"
-          title="把设备系统语言恢复成中文。前端「触发语言」选英语/阿拉伯语时后端会真的把整台手机的语言切过去，跑完只自动还原一次；被结束/超时打断或手工切过之后，点这里掰回来。"
-          :aria-busy="state.restoreLocaleBusy"
-          :disabled="state.restoreLocaleBusy || state.connected !== true"
-          @click.stop="restoreDeviceLocale"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.2" /><path d="M3.8 12h16.4" /><path d="M12 3.8c2.2 2.4 3.3 5.2 3.3 8.2s-1.1 5.8-3.3 8.2c-2.2-2.4-3.3-5.2-3.3-8.2S9.8 6.2 12 3.8z" />
-          </svg>
-          <span>{{ state.restoreLocaleBusy ? "恢复中…" : "恢复系统语言" }}</span>
-        </button>
-        <span v-if="state.restoreLocaleText" class="time-state" aria-live="polite">{{ state.restoreLocaleText }}</span>
-      </div>
-
-      <p v-if="state.hasShot" class="device-tip">点击画面可放大查看</p>
+      <p class="device-tip" :class="{ result: state.restoreLocaleText || state.restoreTimeText }" role="status">{{
+        state.restoreLocaleText || state.restoreTimeText || (state.hasShot ? "点击画面可放大查看" : "")
+      }}</p>
     </div>
   </aside>
 </template>

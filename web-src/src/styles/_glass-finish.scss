@@ -1,6 +1,10 @@
 // 六套主题共用表面层级。主要工作区减少反光，菜单和底栏保留半透明材质。
 :root {
-  --radius-xl: 19px;
+  --radius-xl: 22px;
+  --frost: blur(22px) saturate(1.42);
+  --glint: inset 0 1px 1px #fff3, inset 1px 0 1px #fffeff0e, inset -1px -1px 1px #b9e7ff0d;
+  --liquid-panel: color-mix(in srgb, var(--panel-solid) 69%, transparent);
+  --liquid-sheen: linear-gradient(132deg, #ffffff0e 0%, transparent 29%, transparent 74%, #d4bcff08);
   --radius-lg: 16px;
   --radius-md: 12px;
   --radius-sm: 9px;
@@ -13,32 +17,32 @@
 
 .ambient {
   background:
-    radial-gradient(ellipse at 30% -8%, color-mix(in srgb, var(--tone-violet) 10%, transparent), transparent 55%),
-    radial-gradient(ellipse at 90% 95%, color-mix(in srgb, var(--amber) 6%, transparent), transparent 52%),
+    radial-gradient(ellipse at 30% -8%, color-mix(in srgb, var(--tone-violet) 20%, transparent), transparent 55%),
+    radial-gradient(ellipse at 90% 95%, color-mix(in srgb, var(--amber) 14%, transparent), transparent 52%),
     var(--bg);
 }
 .ambient .doodles { opacity: .035; animation: none; }
-.ambient::before { opacity: .22; animation: none; }
+.ambient::before { opacity: .6; animation: none; }
 
 .panel, .catnav, .catalog, .dockbar-shell {
-  background: color-mix(in srgb, var(--panel-solid) 94%, transparent);
+  background: var(--liquid-sheen), var(--liquid-panel);
   border-color: var(--line);
-  box-shadow: var(--glass-inner), var(--surface-shadow);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  box-shadow: var(--glint), var(--surface-shadow);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 .panel::before, .catnav::before, .catalog::before { content: none; }
 .panel:hover, .catnav:hover, .catalog:hover {
   transform: none;
-  border-color: var(--line);
-  box-shadow: var(--glass-inner), var(--surface-shadow);
+  border-color: var(--line-strong);
+  box-shadow: var(--glint), var(--surface-shadow);
 }
 .page-trigger .catnav, .page-trigger .device-panel {
   position: sticky;
   top: calc(var(--topbar-h) + var(--work-gap, 18px));
 }
 .topbar {
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  background: color-mix(in srgb, var(--bg) 66%, transparent);
   backdrop-filter: blur(22px);
   border-bottom-color: var(--line);
   box-shadow: none;

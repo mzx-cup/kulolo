@@ -1,6 +1,7 @@
 <script lang="ts">
 import { computed, defineComponent, onBeforeUnmount, ref, watch } from "vue";
 import { state } from "@/stores/core";
+import LiquidProgress from "./LiquidProgress.vue";
 import { useModal } from "@/lib/modal";
 import { pickMascotPose, type MascotPose } from "@/lib/mascot";
 import {
@@ -10,6 +11,7 @@ import {
 
 export default defineComponent({
   name: "ModalUpdate",
+  components: { LiquidProgress },
   setup() {
     const { shown, hidden } = useModal(computed(() => state.updateOpen));
     const st = computed(() => updateInfo.status);
@@ -55,8 +57,8 @@ export default defineComponent({
         </div>
         <div>
           <span class="eyebrow">CODI'S UPDATE DESK</span>
-          <h3 id="upd-title">和 Codi 一起更新 ✨</h3>
-          <p>新版本的小惊喜，交给我来准备吧。</p>
+          <h3 id="upd-title">软件更新</h3>
+          <p>检查版本，管理下载来源和更新偏好。</p>
         </div>
       </div>
 
@@ -106,17 +108,17 @@ export default defineComponent({
         安装包已经下载好啦，点击“安装”进行最后的校验和准备。
       </p>
       <p v-else-if="updateInfo.check?.configured && !updateInfo.check.newer" class="upd-msg">
-        已经是最新版本，今天也很闪亮！
+        当前已是最新版本。
       </p>
       <p v-else-if="updateInfo.check?.newer" class="upd-msg">
         发现 <b>v{{ updateInfo.check.latest }}</b>，安装包约 {{ fmtBytes(updateInfo.check.bytes || 0) }}。
       </p>
-      <p v-else class="upd-msg">点一下“检查更新”，看看有没有新的惊喜。</p>
+      <p v-else class="upd-msg">点击“检查更新”获取最新版本信息。</p>
 
       <pre v-if="updateInfo.check?.newer && updateInfo.check.notes" class="upd-notes">{{ updateInfo.check.notes }}</pre>
 
       <div v-if="busy || ['downloaded', 'ready_to_restart', 'error', 'done'].includes(phase)" class="upd-prog" aria-live="polite">
-        <div class="upd-bar"><i :style="{ width: pct + '%' }" /></div>
+        <LiquidProgress label="更新进度" :value="pct / 100" :active="busy" :tone="phase === 'error' ? 'fail' : undefined" />
         <span class="upd-prog-txt">
           {{ st?.detail || "正在准备…" }}
           <template v-if="phase === 'downloading' && st?.bytes_total">
@@ -130,8 +132,14 @@ export default defineComponent({
         <button v-if="phase === 'ready_to_restart'" class="vbtn ok" type="button" @click="restartUpdate">重启并完成更新</button>
         <button v-else-if="phase === 'downloaded'" class="vbtn ok" type="button" :disabled="busy" @click="prepareUpdate">安装</button>
         <button v-else-if="updateInfo.check?.newer && updateInfo.frozen && !busy" class="vbtn ok" type="button" @click="downloadUpdate">下载更新</button>
-        <button v-else class="vbtn ok" type="button" :disabled="updateInfo.checking || busy" @click="checkUpdate()">
-          {{ updateInfo.checking ? "寻找中…" : busy ? "准备中…" : "检查更新" }}
+        <button v-else-if="phase === 'downloading'" class="vbtn ok" type="button" disabled>
+          {{ st?.bytes_total ? `下载中 ${pct}%` : "下载中…" }}
+        </button>
+        <button v-else-if="busy" class="vbtn ok" type="button" disabled>
+          {{ phase === "applying" ? "准备安装…" : phase === "restarting" ? "重启中…" : "准备中…" }}
+        </button>
+        <button v-else class="vbtn ok" type="button" :disabled="updateInfo.checking" @click="checkUpdate()">
+          {{ updateInfo.checking ? "检查中…" : "检查更新" }}
         </button>
         <button class="vbtn plain" type="button" :disabled="['applying', 'restarting'].includes(phase)" @click="dismiss">{{ phase === 'downloading' ? '后台下载' : '关闭' }}</button>
       </div>

@@ -54,6 +54,10 @@ CARD_KEYWORDS = ("Battery Saver", "省电模式", "Battery", "电量", "省电",
 def _ensure_not_power_save(dev: Device, r: Runner) -> None:
     """电量卡要求「尚未进入省电模式」；把 low_power 置 0 并校验。"""
     r.step("确认未进入省电模式")
+    # 这项沿用历史行为：跑完不恢复原值（保持非省电模式，避免限制后续验证）。
+    # 显式登记成 keep，让状态账本和日志都能看见这是有意保留而不是漏收尾。
+    r.track("low_power", "保持非省电模式（low_power=0）", policy="keep",
+            reason="本场景要求未进入省电模式，跑完保持关闭省电模式")
     dev.shell("settings put global low_power 0")
     time.sleep(0.6)
     val = dev.shell("settings get global low_power").strip()
@@ -154,9 +158,13 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 20,
         _prepare(dev, r)
         dev.key(KEY_HOME)
         time.sleep(0.6)
+        # 状态账本：先登记怎么恢复，再改设备；默认逆序恢复。
+        r.track("stayon", "保持亮屏", lambda: dev.stayon(False))
         dev.stayon(True)
 
         _ensure_not_power_save(dev, r)
+        r.track("battery", "模拟电量读数（dumpsys battery）",
+                lambda: reset_battery(dev, r))
         _trigger(dev, r)
 
         found = _find_card(dev, r, budget_sec=wait_sec)   # rid dump 判据（save_mode_button 等），真机 5/5=100%
@@ -193,11 +201,10 @@ def run(dev: Device | None = None, emit=None, *, wait_sec: int = 20,
         # 而「电量提醒卡片」的前提正是「未进入省电模式」，于是**第二次再也出不来**；
         # 另外省电卡/恢复卡也都在读电量（省电卡要求 30%），一并被带偏。
         # 无论成功、失败、被停止都还原（放 finally），失败只记日志不抛。
-        reset_battery(dev, r)
-        # 同理把「保持亮屏」关掉：以前只在成功分支写 stayon(False)，一旦中途
-        # 抛错（最常见就是没认到卡）手机就一直亮着不睡，后面的卡需要息屏
-        # 跨整点（航班/快递/节日）时又得多花一轮解锁。
-        dev.stayon(False)
+        # 电池读数与亮屏都由 r.ledger 显式登记为 restore：finish 按登记逆序
+        # 执行（先 battery reset，再 stayon False），并逐项写出 state 事件。
+        # _run_scenario 的 finally 也会兜底 finish；账本幂等，不会恢复两次。
+        r.ledger.finish()
 
 
 if __name__ == "__main__":

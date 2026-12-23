@@ -248,11 +248,11 @@
 .flow.console-half,
 .flow.console-full {
   position: fixed;
-  /* 左右各让开一列：左边分类导航、右边设备舱（含 .mdock 的位置） */
+  /* 左右各让开一列：左边分类导航、右边设备舱 */
   left: calc(var(--catnav-w) + 48px);
   right: calc(var(--dock-w) + 48px);
   bottom: calc(var(--dockbar-h) + 12px);
-  /* 压在正文之上，但低于 dockbar(60) / 多机浮层(70) / 弹窗(75+) */
+  /* 压在正文之上，但低于 dockbar(60) / 弹窗(75+) */
   z-index: 58;
   gap: 0;
   padding: 0;

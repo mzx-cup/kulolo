@@ -39,3 +39,9 @@ jobs:
 
       - name: Run full quality gate
         run: python tools/check.py
+
+      # Windows runners include Edge. The suite serves the production web/ bundle
+      # with Vite preview and replaces every /api call with synthetic fixtures.
+      - name: Run browser E2E
+        working-directory: web-src
+        run: npm run test:e2e

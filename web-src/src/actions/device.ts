@@ -1,11 +1,11 @@
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { deviceDisplayName, shortSerial } from "@/lib/format";
 import { state } from "@/stores/core";
 import type { DeviceEntry } from "@/types/api";
 import { appendLine } from "./session";
 import { toast } from "./toast";
 import { shotStateRefresh, fetchShot } from "./shot";
-import { reconcileView, syncMulti } from "./multi";
+import { primarySerial, reconcileView, serialRunning, syncMulti } from "./multi";
 
 /** 设备状态轮询 + 多机切换 + 首次抓帧。 */
 
@@ -183,6 +183,15 @@ export async function pickDevice(serial: string): Promise<void> {
   }
 }
 
+/** 只操作正在预览的手机。请求期间即使切换了顶栏设备，也不能把结果写到新手机上。 */
+export function deviceToolBlock(): string {
+  const serial = primarySerial();
+  if (!state.connected || !serial || !state.devices.some(d => d.serial === serial)) return "请先连接并选择手机";
+  if (state.running || state.starting || serialRunning(serial)) return "请等当前设备的任务结束";
+  if (state.restoreTimeBusy || state.restoreLocaleBusy) return "正在应用设备设置";
+  return "";
+}
+
 /** 把设备「自动设置日期和时间」开关恢复成开。
  *
  *  为什么需要用户手动点：后端跑重要日卡 / 频控顺延时会把 auto_time 置 0 并把
@@ -196,11 +205,14 @@ export async function pickDevice(serial: string): Promise<void> {
  *  存在 60 分钟）一恢复就立刻过期消失，重要日 / 节日这类按日期定的卡也会错位。
  *  没出卡的场景仍会自动恢复。看完卡点这个按钮回到真实时间。 */
 export async function restoreDeviceTime(): Promise<void> {
-  if (state.restoreTimeBusy) return;
+  const serial = primarySerial();
+  if (!serial || deviceToolBlock()) return;
+  state.restoreLocaleText = "";
   state.restoreTimeBusy = true;
   state.restoreTimeText = "正在恢复…";
   try {
-    const r = await api.restoreTime(state.selectedSerial ?? undefined);
+    const r = await api.restoreTime(serial);
+    if (serial !== primarySerial()) return;
     if (r.error) {
       state.restoreTimeText = r.error;
       toast("恢复设备时间失败：" + r.error, true);
@@ -217,44 +229,40 @@ export async function restoreDeviceTime(): Promise<void> {
       toast("恢复设备时间未生效，请检查设备连接", true);
     }
     void refreshStatus();
-  } catch {
-    state.restoreTimeText = "本地服务无响应";
-    toast("恢复设备时间失败：本地服务无响应", true);
+  } catch (e) {
+    if (serial !== primarySerial()) return;
+    state.restoreTimeText = e instanceof ApiError ? e.message : "本地服务无响应";
+    toast("恢复设备时间失败：" + state.restoreTimeText, true);
   } finally {
     state.restoreTimeBusy = false;
   }
 }
 
-/** 把设备系统语言恢复成中文。
- *
- *  为什么需要用户手动点：前端「触发语言」选英语/阿拉伯语时，后端会真的调
- *  `cmd locale set-device-locale` 把整台手机的语言切过去。跑完后端会在
- *  finally 里自动还原一次，但被看门狗掐掉、或者中途手工 adb 切过之后，手机
- *  就永久停在那个语言上了 —— 之后所有按中文认卡的场景都会认不出卡（识别是
- *  纯子串匹配），界面上却完全看不出原因。 */
-export async function restoreDeviceLocale(): Promise<void> {
-  if (state.restoreLocaleBusy) return;
+/** 目标与场景参数独立，实际生效的地区变体以设备回读为准。 */
+export async function restoreDeviceLocale(target: string, label: string): Promise<void> {
+  const serial = primarySerial();
+  if (!serial || !target || deviceToolBlock()) return;
+  state.restoreTimeText = "";
   state.restoreLocaleBusy = true;
-  state.restoreLocaleText = "正在恢复…";
+  state.restoreLocaleText = "正在设置为" + label + "…";
   try {
-    const r = await api.restoreLocale(state.selectedSerial ?? undefined);
-    if (r.error) {
-      state.restoreLocaleText = r.error;
-      toast("恢复设备语言失败：" + r.error, true);
+    const r = await api.restoreLocale(serial, target);
+    if (serial !== primarySerial()) return;
+    if (!r.ok || r.error) {
+      state.restoreLocaleText = r.error || `切换未生效，当前为 ${r.after || "未知语言"}`;
+      toast(state.restoreLocaleText, true);
       return;
     }
-    if (r.ok) {
-      state.restoreLocaleText = `已恢复成 ${r.after || "中文"}`;
-      toast("已恢复系统语言 " + (r.after || ""));
-      appendLine("ok", `已把设备系统语言还原成 ${r.after}（原来是 ${r.before || "未知"}）`);
-    } else {
-      state.restoreLocaleText = `未生效（当前 ${r.after || "未知"}）`;
-      toast("恢复设备语言未生效，请检查设备连接", true);
-    }
+    const applied = label + (r.after ? " · " + r.after : "");
+    state.restoreLocaleText = "已设置为" + applied;
+    toast("系统语言已设置为" + applied);
+    appendLine("ok", `系统语言：${r.before || "未知"} → ${applied}`);
     void refreshStatus();
-  } catch {
-    state.restoreLocaleText = "本地服务无响应";
-    toast("恢复设备语言失败：本地服务无响应", true);
+    void fetchShot("语言切换后");
+  } catch (e) {
+    if (serial !== primarySerial()) return;
+    state.restoreLocaleText = e instanceof ApiError ? e.message : "本地服务无响应";
+    toast("设置系统语言失败：" + state.restoreLocaleText, true);
   } finally {
     state.restoreLocaleBusy = false;
   }

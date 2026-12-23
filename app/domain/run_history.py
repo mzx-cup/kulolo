@@ -13,6 +13,7 @@ Fix: a real cross-process lock file plus a per-process temporary name.
 import contextlib
 import json
 import os
+import re
 import threading
 import time
 from app.infra.runtime_paths import state_path
@@ -20,6 +21,7 @@ from app.infra.runtime_paths import state_path
 _lock = threading.Lock()
 _LOCK_TIMEOUT_SEC = 20.0
 _REPLACE_RETRIES = 40
+_DIAG_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
 def _acquire(handle, deadline):
@@ -109,7 +111,13 @@ def merge(records):
         import math
         if any(type(row.get(k)) not in (int, float) or not math.isfinite(row[k]) or row[k] < 0 for k in ("ts", "durationSec")):
             raise ValueError("invalid record time")
-        valid.append({k: row[k] for k in (*fields, "ok", "ts", "durationSec")})
+        clean = {k: row[k] for k in (*fields, "ok", "ts", "durationSec")}
+        # Optional link to a generated diagnostics ZIP. Old rows stay readable;
+        # malformed ids from clients are dropped rather than persisted.
+        diag = row.get("diagnosticId")
+        if isinstance(diag, str) and _DIAG_ID_RE.fullmatch(diag):
+            clean["diagnosticId"] = diag
+        valid.append(clean)
     with _lock:
         path = state_path("run_history.json")
         with _state_lock(path):
@@ -121,7 +129,7 @@ def merge(records):
             return rows
 
 
-def record_run(serial, run, scenarios):
+def record_run(serial, run, scenarios, *, diagnostic_id=None):
     if run.get("running") or not run.get("started_at") or not (run.get("result") or run.get("error")):
         return
     sid = run.get("scenario") or "unknown"
@@ -140,8 +148,11 @@ def record_run(serial, run, scenarios):
         method = "短信感知"
     started = run["started_at"]
     finished = run.get("finished_at") or started
-    merge([dict(key=f"{serial}:{started}", scenarioId=sid,
-                title=scenario.get("title", sid), group=scenario.get("group") or scenario.get("tag") or "其他",
-                method=method, serial=serial, ts=round(finished * 1000),
-                durationSec=max(0, round(finished - started)),
-                ok=not run.get("error") and result.get("confirmed_ok") is not False and result.get("ok") is not False)])
+    row = dict(key=f"{serial}:{started}", scenarioId=sid,
+               title=scenario.get("title", sid), group=scenario.get("group") or scenario.get("tag") or "其他",
+               method=method, serial=serial, ts=round(finished * 1000),
+               durationSec=max(0, round(finished - started)),
+               ok=not run.get("error") and result.get("confirmed_ok") is not False and result.get("ok") is not False)
+    if isinstance(diagnostic_id, str) and _DIAG_ID_RE.fullmatch(diagnostic_id):
+        row["diagnosticId"] = diagnostic_id
+    merge([row])
