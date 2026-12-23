@@ -31,6 +31,23 @@
   不再用浏览器原生 `<select>`——原生的**选项浮层**由浏览器/系统绘制，CSS 够不着，
   永远是白底系统字体。自绘后触发器、浮层、圆角、高亮、hover、Esc 关闭、
   点外面关闭全部跟着主题走（深色「夜航」/ 浅色「纸感」都核对过计算样式）。
+- **鼠标指针与悬浮 Dock 安全区**：`styles/_cursor.scss` 是最后加载的光标权威层，
+  在 `forced-colors: none` 下所有 Anya 映射都用 `url()` 兜底 + `image-set()` 高分屏，
+  并带 `!important` 压住组件更高的选择器优先级（如 `.stage-card-glyph` 的预览必须是
+  `zoom-in`，`.tool-btn` 等按钮必须是 Anya `pointer`）；系统高对比度下则整页 `revert`。
+  Dock 整条（含按钮与中缝）统一用 `grab/grabbing` 的四向移动图标，拖动时
+  根类 `html.dock-dragging` 把全页锁成同一个图标。虽然 `move.ani` 自带的源热点在图案中心，
+  网页必须故意把 `grab/grabbing` 的热点写成 `0 0`：与待机 `arrow.png`、确认 `pointer.png`
+  的左上角弹出锚点一致。若写 `16 16`，图案会以中心对齐鼠标，视觉上相对待机指针朝左上跳约半张图；
+  校正只需改光标锚点，**不要移动 Dock、改尺寸或改点击命中区**。桌面窗口底部有原生 resize 命中带，
+  `lib/dockPosition.ts` 的 `dockRoom()` 只在布局上多留 `dockBottomClearance = 18px`
+  （默认距底 18px，拖拽/键盘也夹紧；存储的 `0..1` 位置格式不变），不改变拖拽事件与
+  `pointer capture`。`dockPosition.test.ts` 锁住安全区和极小视口，`cursorAssets.test.ts`
+  锁住资源字节、热点、URL 版本与弹出锚点；E2E 则遍历全部可见元素确认没有原生 `cursor` 漏网，并验证贴底拖动松手后
+  仍保留安全距。替换光标图案时必须同步提升 `_cursor.scss` 中该资源的 `?v=N`：
+  Chromium/WebView2 会复用同一 URL 已解码的旧光栅位图，只改 PNG 文件、开发预览即使热更新了样式仍会显示旧图案；
+  2026-12-23 实测 `grab/grabbing` 换成 `move.ani` 后需升到 `?v=2` 才在开着的桌面预览里生效。
+  真正压在 Windows 非客户区上的像素属于宿主边界，需用桌面壳实测，不以浏览器内 mock 代替。
 
 ## 触发语言（中文 / 英语 / 阿拉伯语）
 

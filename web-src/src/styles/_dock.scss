@@ -18,10 +18,11 @@
   top: 0;
   left: 0;
   width: max-content;
-  transform: translate3d(var(--dock-left, 0),var(--dock-top, 100vh),0);
+  /* 位置用独立的 translate 属性：.moving 的 scale 同属独立变换、互不叠加。
+   * 若 scale 和 transform 的位移写在同一元素上，位移也会被放大，拖拽会越拖越偏。 */
+  translate: var(--dock-left, 0px) var(--dock-top, 100vh);
   touch-action: none;
   user-select: none;
-  cursor: grab;
   pointer-events: auto;
   display: flex;
   align-items: center;
@@ -193,7 +194,6 @@
 .dock-grip {
   width: 26px;
   padding: 0;
-  cursor: grab;
   svg { width: 11px; height: 19px; }
 }
 .dock-tasks {
@@ -211,7 +211,6 @@
   b.live { background: var(--amber); color: var(--on-accent); animation: live-badge 1.9s infinite; }
 }
 @keyframes live-badge { 50% { box-shadow: 0 0 12px var(--accent-glow); } }
-.dockbar-shell.moving, .dockbar-shell.moving button { cursor: grabbing !important; }
 .dockbar-shell button { white-space: nowrap; }
 .dockbar-shell .dock-ink {
   background: radial-gradient(ellipse at 50% -30%, #fffc, transparent 39%),

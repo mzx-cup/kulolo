@@ -84,7 +84,7 @@ export default defineComponent({
 
       <div class="upd-preferences">
         <label class="upd-pref">
-          <span><b>自动检测更新</b><small>启动时检查，每 6 小时最多一次</small></span>
+          <span><b>自动检测更新</b><small>启动时检查，之后每小时自动检查一次</small></span>
           <input type="checkbox" :checked="updateInfo.autoCheck" @change="setAutoCheck(($event.target as HTMLInputElement).checked)" />
           <i aria-hidden="true" />
         </label>

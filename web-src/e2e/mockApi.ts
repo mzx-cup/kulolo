@@ -89,9 +89,9 @@ export async function mockApi(page: Page, options: { history?: HistoryFixture[] 
     api.calls.push(key);
     if (path === "/api/status") return json(route, status());
     if (path === "/api/scenarios") return json(route, { scenarios });
-    if (path === "/api/version") return json(route, { version: "1.7.12", runtime_version: "1.7.12", frozen: false, install_root: "E2E mock" });
+    if (path === "/api/version") return json(route, { version: "1.8.0", runtime_version: "1.8.0", frozen: false, install_root: "E2E mock" });
     if (path === "/api/update/status") return json(route, { state: "idle", detail: "", done: 0, total: 0, bytes_done: 0, bytes_total: 0, target: "" });
-    if (path === "/api/update/check") return json(route, { ok: true, configured: false, current: "1.7.12", message: "E2E mock" });
+    if (path === "/api/update/check") return json(route, { ok: true, configured: false, current: "1.8.0", message: "E2E mock" });
     if (path === "/api/run-history") return json(route, { records: api.history });
     if (path === "/api/cards") return json(route, { cards: {}, bySerial: {} });
     if (path === "/api/screenshot" || path.startsWith("/api/cards/")) {

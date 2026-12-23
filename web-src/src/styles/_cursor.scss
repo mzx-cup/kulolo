@@ -9,12 +9,17 @@
 //     arrow       —— 默认箭头：兽耳替换arrow.ani（用户指定）
 //     pointer     —— 可点击：link.ani（链接手型）
 //     text        —— 文本选择：beam.ani
-//     grab/grabbing—— 可拖拽 / 拖拽中：move.ani
+//     grab/grabbing—— 可拖拽 / 拖拽中：move.ani（单帧四向移动符号，不是 link 的确认手型）
+//                     舞台卡片和整条悬浮 Dock（含按钮/缝隙/拖动中）；
+//                     弹出锚点也是 0 0（与待机箭头/确认手型一致），不是图案几何中心
 //     zoom-in     —— 放大预览：cross.ani（精确选择）
 //     not-allowed —— 禁用：no.ani
 //     progress    —— 等待/忙：busy.ani
 //
 //   写法策略（重要）：
+//     本文件是整个应用光标的最后一层，所有声明都带 !important。
+//     组件 SCSS 里还有大量优先级更高的 cursor（如 button.tool-btn、
+//     .stage-card-glyph），不压住它们就会在按钮上露出用户的原生指针。
 //     先写一条 url() 的 1x 版本，再写一条 image-set() 的 1x/2x 版本。
 //     image-set 在 cursor 上的支持虽然现在很广，但个别浏览器/内核版本
 //     解析不了整条声明 —— 那样 cursor 会直接失效、指针变成原生默认。
@@ -25,14 +30,17 @@
 //   每项都留原生关键字（auto / pointer / grab …）作为最终兜底。
 // ═══════════════════════════════════════════════════════════════════
 
+/* forced-colors 下整层停用（no-preference），只由文件末尾的系统指针回退接管。 */
+@media (forced-colors: none) {
 /* ── 默认指针：箭头 ─────────────────────────────────────────────── */
 html,
-body {
-  cursor: url("../cursors/anya/arrow.png") 0 0, auto;
+body,
+.device-screen:not(.has-shot) {
+  cursor: url("../cursors/anya/arrow.png") 0 0, auto !important;
   cursor: image-set(
     url("../cursors/anya/arrow.png") 1x,
     url("../cursors/anya/arrow@2x.png") 2x
-  ) 0 0, auto;
+  ) 0 0, auto !important;
 }
 
 /* 所有原本是 pointer 的都换成阿尼亚手型。
@@ -88,29 +96,54 @@ input[type="reset"],
 .expand-btn,
 .lightbox-close,
 .devstatus {
-  cursor: url("../cursors/anya/pointer.png") 0 0, pointer;
+  cursor: url("../cursors/anya/pointer.png") 0 0, pointer !important;
   cursor: image-set(
     url("../cursors/anya/pointer.png") 1x,
     url("../cursors/anya/pointer@2x.png") 2x
-  ) 0 0, pointer;
+  ) 0 0, pointer !important;
 }
 /* ── 可拖拽 / 拖拽中 ────────────────────────────────────────────── */
+/* Dock 整条都是拖动面：握把、页签、控制台、任务中心和它们之间的缝隙必须共用
+ * 同一个 move 图标与弹出锚点。按钮若沿用 pointer.png，指针扫过 4px 中缝时会在
+ * link 手型与 move 图标之间来回跳，图案会闪。
+ * 热点写 0 0，和待机 arrow.png、确认 pointer.png 一样以图标左上角为鼠标锚点。
+ * 若按 move 图案的几何中心写 16 16，整个图案会相对待机指针朝左上跳约半张图，
+ * 看起来像光标自己换了弹出位置。这里只改光标锚点，不改 Dock 的位置、尺寸或命中区。
+ * 点击仍交给原按钮；这里只统一光标。
+ * 素材换了新图案必须同时换 URL（?v=2）：Chromium 会继续用同一 URL
+ * 已解码的旧光栅位图，即使静态文件已更新，开发预览的热更新里仍会看到旧手型。 */
 .stage-viewport,
-.stage-card.is-center {
-  cursor: url("../cursors/anya/grab.png") 0 0, grab;
+.stage-card.is-center,
+html .dockbar-shell,
+html .dockbar-shell *,
+.console-grip {
+  cursor: url("../cursors/anya/grab.png?v=2") 0 0, grab !important;
   cursor: image-set(
-    url("../cursors/anya/grab.png") 1x,
-    url("../cursors/anya/grab@2x.png") 2x
-  ) 0 0, grab;
+    url("../cursors/anya/grab.png?v=2") 1x,
+    url("../cursors/anya/grab@2x.png?v=2") 2x
+  ) 0 0, grab !important;
 }
 .stage-viewport.dragging,
 .stage-viewport.dragging .stage-card.is-center,
-.stage-card.is-center:active {
-  cursor: url("../cursors/anya/grabbing.png") 0 0, grabbing;
+.stage-card.is-center:active,
+html .dockbar-shell.moving,
+html .dockbar-shell.moving *,
+html .flow.is-drag .console-grip {
+  cursor: url("../cursors/anya/grabbing.png?v=2") 0 0, grabbing !important;
   cursor: image-set(
-    url("../cursors/anya/grabbing.png") 1x,
-    url("../cursors/anya/grabbing@2x.png") 2x
-  ) 0 0, grabbing;
+    url("../cursors/anya/grabbing.png?v=2") 1x,
+    url("../cursors/anya/grabbing@2x.png?v=2") 2x
+  ) 0 0, grabbing !important;
+}
+/* Dock 会被窗口边缘挡住，指针却会继续移出 Dock 到视口最底部。pointer capture
+ * 只接管事件，不接管光标命中；拖动期间用根元素 class 把整页锁成同一个拖动图标。 */
+html.dock-dragging,
+html.dock-dragging * {
+  cursor: url("../cursors/anya/grabbing.png?v=2") 0 0, grabbing !important;
+  cursor: image-set(
+    url("../cursors/anya/grabbing.png?v=2") 1x,
+    url("../cursors/anya/grabbing@2x.png?v=2") 2x
+  ) 0 0, grabbing !important;
 }
 
 /* ── 文本输入：竖线 ─────────────────────────────────────────────── */
@@ -124,23 +157,24 @@ input[type="url"],
 textarea,
 [contenteditable="true"],
 [contenteditable=""] {
-  cursor: url("../cursors/anya/text.png") 6 16, text;
+  cursor: url("../cursors/anya/text.png") 6 16, text !important;
   cursor: image-set(
     url("../cursors/anya/text.png") 1x,
     url("../cursors/anya/text@2x.png") 2x
-  ) 6 16, text;
+  ) 6 16, text !important;
 }
 
 /* ── 放大预览：精确选择 ─────────────────────────────────────────── */
 .catnav-thumb:not(:disabled),
 .card-thumb,
-.device-screen,
+.stage-card-glyph,
+.stage-card-glyph *,
 .device-screen.has-shot {
-  cursor: url("../cursors/anya/zoom-in.png") 6 6, zoom-in;
+  cursor: url("../cursors/anya/zoom-in.png") 6 6, zoom-in !important;
   cursor: image-set(
     url("../cursors/anya/zoom-in.png") 1x,
     url("../cursors/anya/zoom-in@2x.png") 2x
-  ) 6 6, zoom-in;
+  ) 6 6, zoom-in !important;
 }
 
 /* ── 禁用：灰色斜杠 ─────────────────────────────────────────────── */
@@ -152,21 +186,22 @@ textarea,
 .commit:disabled,
 .catnav-thumb:disabled,
 select:disabled {
-  cursor: url("../cursors/anya/not-allowed.png") 1 1, not-allowed;
+  cursor: url("../cursors/anya/not-allowed.png") 1 1, not-allowed !important;
   cursor: image-set(
     url("../cursors/anya/not-allowed.png") 1x,
     url("../cursors/anya/not-allowed@2x.png") 2x
-  ) 1 1, not-allowed;
+  ) 1 1, not-allowed !important;
 }
 
 /* 运行中的主按钮显示「等待」，用阿尼亚 busy */
 .commit:disabled:not([aria-disabled="true"]) {
-  cursor: url("../cursors/anya/progress.png") 1 1, progress;
+  cursor: url("../cursors/anya/progress.png") 1 1, progress !important;
   cursor: image-set(
     url("../cursors/anya/progress.png") 1x,
     url("../cursors/anya/progress@2x.png") 2x
-  ) 1 1, progress;
+  ) 1 1, progress !important;
 }
+} /* @media (forced-colors: none) */
 
 /* ── 尊重系统「减少动态」与「强制系统指针」偏好 ─────────────────
  *  某些用户会在系统设置里强制使用自己的指针（无障碍需求），
@@ -183,8 +218,8 @@ select:disabled {
   [tabindex]:not([tabindex="-1"]),
   .btn, .icon-btn, .vbtn, .commit,
   .catnav-item, .catnav-subitem, .catnav-submain,
-  .stage-viewport, .stage-card.is-center,
-  input, textarea, select {
-    cursor: revert;
+  html,
+  html * {
+    cursor: revert !important;
   }
 }

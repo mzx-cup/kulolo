@@ -114,14 +114,17 @@ def main() -> None:
 
     # 目标指针名 -> (来源文件, 说明)
     # 默认箭头用「兽耳替换」，其余全部取自「阿尼亚 基础」。
-    # 交互逻辑（重要）：
-    #   「点击」与「拖动」在本页面是同一类「确认」手势 —— 都用链接手型 link.ani，
-    #   而不是「移动对象」的四向箭头 move.ani。所以 grab / grabbing 也取 link.ani。
+    # 交互语义（重要）：
+    #   link.ani 是「点击 / 确认」的链接手型，不能拿来充当拖拽光标。
+    #   move.ani 虽是单帧，但画的正是阿尼亚头像 + 四个方向箭头；可拖拽和拖动中
+    #   都取它。move.ani 自带的源热点在图案中心（32px 为 16 16）；但网页上为了
+    #   与待机箭头/确认手型的弹出锚点一致，_cursor.scss 故意覆盖为 0 0，别再按
+    #   图案几何中心改回 16 16，否则光标在 Dock 上会比待机时朝左上跳半张图。
     jobs = {
         "arrow":       (EXT / "兽耳替换arrow.ani", "默认箭头"),
         "pointer":     (BASE / "link.ani", "点击 / 确认（链接手型）"),
-        "grab":        (BASE / "link.ani", "可拖动（同确认手型）"),
-        "grabbing":    (BASE / "link.ani", "拖动中（同确认手型）"),
+        "grab":        (BASE / "move.ani", "可拖动（阿尼亚四向移动）"),
+        "grabbing":    (BASE / "move.ani", "拖动中（阿尼亚四向移动）"),
         "text":        (BASE / "beam.ani", "文本选择"),
         "zoom-in":     (BASE / "cross.ani", "放大预览（精确选择）"),
         "not-allowed": (BASE / "no.ani", "禁用"),

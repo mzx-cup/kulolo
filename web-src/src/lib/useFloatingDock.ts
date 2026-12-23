@@ -1,30 +1,29 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { STORAGE_KEYS, readJSON, writeJSON } from "./storage";
-import { dockHome, dockPosition, offsetDock, type DockPoint } from "./dockPosition";
+import { dockEdgeMargin, dockHome, dockPosition, dockRoom, offsetDock, type DockPoint } from "./dockPosition";
 import { ui, reduceMotion } from "./interface";
 
 export function useFloatingDock() {
   const shell = ref<HTMLElement>();
   const moving = ref(false);
+  // pointer capture 只保证事件继续送到按钮；浏览器仍按指针下方的页面元素选光标。
+  // Dock 触底后会停在指针上方，因此拖动期间必须在根元素上锁住整个视口的光标。
+  const dragCursorClass = "dock-dragging";
   let at = dockPosition(readJSON<DockPoint | null>(STORAGE_KEYS.dockPosition, null));
   let drag: { id: number; from: DockPoint; start: DockPoint; last: DockPoint } | null = null;
   let blockClick = false;
   let ro: ResizeObserver | undefined;
   let room = { x: 0, y: 0 };
-  const margin = 10;
   function position() {
     const el = shell.value;
     if (!el) return;
-    el.style.setProperty("--dock-left", Math.round(margin + at.x * room.x) + "px");
-    el.style.setProperty("--dock-top", Math.round(margin + at.y * room.y) + "px");
+    el.style.setProperty("--dock-left", Math.round(dockEdgeMargin + at.x * room.x) + "px");
+    el.style.setProperty("--dock-top", Math.round(dockEdgeMargin + at.y * room.y) + "px");
   }
   function measure() {
     const el = shell.value;
     if (!el) return;
-    room = {
-      x: Math.max(0, document.documentElement.clientWidth - el.offsetWidth - margin * 2),
-      y: Math.max(0, window.innerHeight - el.offsetHeight - margin * 2),
-    };
+    room = dockRoom(document.documentElement.clientWidth, window.innerHeight, el.offsetWidth, el.offsetHeight);
     position();
   }
   function save() {
@@ -84,6 +83,7 @@ export function useFloatingDock() {
   }
   function blur() { end(); }
   watch(() => ui.resetDock, reset);
+  watch(moving, on => document.documentElement.classList.toggle(dragCursorClass, on), { flush: "sync" });
   onMounted(() => {
     measure();
     ro = new ResizeObserver(measure);
@@ -93,6 +93,7 @@ export function useFloatingDock() {
     window.addEventListener("blur", blur);
   });
   onBeforeUnmount(() => {
+    document.documentElement.classList.remove(dragCursorClass);
     ro?.disconnect();
     window.removeEventListener("resize", measure);
     window.removeEventListener("blur", blur);

@@ -31,7 +31,7 @@ import { oobeBlockReason } from "@/actions/oobe";
 import { capsOf, primarySerial } from "@/actions/multi";
 import { toast } from "@/actions/toast";
 import { openTour, tourSeen } from "@/actions/tour";
-import { autoCheckUpdate, updateInfo } from "@/actions/update";
+import { startAutoCheckSchedule, stopAutoCheckSchedule, updateInfo } from "@/actions/update";
 
 export default defineComponent({
   name: "App",
@@ -375,10 +375,10 @@ export default defineComponent({
         if (!document.hidden) void poll();
       }, 600);
 
-      /* 静默查一次更新（6 小时内最多一次）：安装版有新版本时顶栏「更新」
-         按钮点红点，不弹窗、不打断。排在这里而不是首屏之前，是因为它要
-         读共享盘，慢的时候不能拖住场景列表。 */
-      void autoCheckUpdate();
+      /* 启动时静默查一次，之后应用常驻期间每小时再查（两次尝试至少间隔 1 小时）；
+         安装版有新版本时顶栏「更新」按钮点红点，不弹窗、不打断。排在这里而不是
+         首屏之前，是因为网络慢的时候不能拖住场景列表。 */
+      startAutoCheckSchedule();
 
       /* 第一次进站自动放一遍引导。等一拍再弹：卡片目录、设备状态这些
          要等首屏数据回来才量得准，太早弹会指到空位。 */
@@ -404,6 +404,7 @@ export default defineComponent({
     });
 
     onUnmounted(() => {
+      stopAutoCheckSchedule();
       if (loopTimer !== null) clearInterval(loopTimer);
       sideResizeObserver?.disconnect();
       sideResizeObserver = null;

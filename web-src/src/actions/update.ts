@@ -2,13 +2,13 @@ import { reactive } from "vue";
 import { state } from "@/stores/core";
 import { api, ApiError } from "@/lib/api";
 import type { UpdateCheckResponse, UpdateStatusResponse } from "@/types/api";
+import { isUpdateCheckDue, updateCheckDelay } from "@/lib/updateCadence";
 import { toast } from "./toast";
 
 const CHECK_KEY = "ui.updateAutoCheck";
 const DOWNLOAD_KEY = "ui.updateAutoDownload";
 const LAST_KEY = "ui.updateCheckedAt";
 const SOURCE_KEY = "ui.updateSource";
-const AUTO_GAP_MS = 6 * 60 * 60 * 1000;
 
 function savedBoolean(key: string, fallback: boolean): boolean {
   try { const value = localStorage.getItem(key); return value === null ? fallback : value === "true"; }
@@ -19,6 +19,58 @@ function savedSource(): "github" | "share" {
   try { return localStorage.getItem(SOURCE_KEY) === "share" ? "share" : "github"; }
   catch { return "github"; }
 }
+
+/* sessionStorage 不可用（隐私模式/禁用存储）时用内存节拍兜底，不能因此每小时变成忙循环。 */
+let memoryLast = { source: "", at: 0 };
+let autoTimer: number | null = null;
+let autoGeneration = 0;
+
+function rememberAutoCheck(source: string, at = Date.now()): void {
+  memoryLast = { source, at };
+  try { sessionStorage.setItem(`${LAST_KEY}:${source}`, String(at)); } catch { /* 内存时间戳仍生效 */ }
+}
+
+function lastAutoCheck(source: string): number {
+  let persisted = 0;
+  try {
+    const parsed = Number(sessionStorage.getItem(`${LAST_KEY}:${source}`) || "0");
+    if (Number.isFinite(parsed) && parsed > 0) persisted = parsed;
+  } catch { /* 回退到内存时间戳 */ }
+  return memoryLast.source === source ? Math.max(persisted, memoryLast.at) : persisted;
+}
+
+function clearAutoTimer(): void {
+  autoGeneration += 1;
+  if (autoTimer !== null) { window.clearTimeout(autoTimer); autoTimer = null; }
+}
+
+function armAutoCheckTimer(): void {
+  if (autoTimer !== null) { window.clearTimeout(autoTimer); autoTimer = null; }
+  if (!updateInfo.autoCheck) return;
+  const generation = autoGeneration;
+  const delay = updateCheckDelay(lastAutoCheck(updateInfo.source), Date.now());
+  autoTimer = window.setTimeout(() => {
+    autoTimer = null;
+    if (generation !== autoGeneration || !updateInfo.autoCheck) return;
+    void (async () => {
+      try { await autoCheckUpdate(); }
+      finally { if (generation === autoGeneration && updateInfo.autoCheck) armAutoCheckTimer(); }
+    })();
+  }, delay);
+}
+
+/** 挂载时立即尝试一次（启动即刚检查过则按上次时间继续等待），之后按小时循环。 */
+export function startAutoCheckSchedule(): void {
+  clearAutoTimer();
+  if (!updateInfo.autoCheck) return;
+  const generation = autoGeneration;
+  void (async () => {
+    try { await autoCheckUpdate(); }
+    finally { if (generation === autoGeneration && updateInfo.autoCheck) armAutoCheckTimer(); }
+  })();
+}
+
+export function stopAutoCheckSchedule(): void { clearAutoTimer(); }
 
 export const updateInfo = reactive({
   current: "", frozen: false, installRoot: "",
@@ -39,6 +91,7 @@ export async function setUpdateSource(source: "github" | "share"): Promise<void>
   updateInfo.error = "";
   try { localStorage.setItem(SOURCE_KEY, source); } catch { /* Storage may be disabled. */ }
   await checkUpdate();
+  if (updateInfo.autoCheck) { clearAutoTimer(); armAutoCheckTimer(); }
 }
 
 export function setAutoCheck(value: boolean): void {
@@ -48,15 +101,18 @@ export function setAutoCheck(value: boolean): void {
     localStorage.setItem(CHECK_KEY, String(value));
     localStorage.setItem(DOWNLOAD_KEY, String(updateInfo.autoDownload));
   } catch { /* Storage may be disabled. */ }
+  if (value) startAutoCheckSchedule(); else clearAutoTimer();
 }
 
 export function setAutoDownload(value: boolean): void {
+  const enableAutoCheck = value && !updateInfo.autoCheck;
   updateInfo.autoDownload = value;
   if (value) updateInfo.autoCheck = true;
   try {
     localStorage.setItem(CHECK_KEY, String(updateInfo.autoCheck));
     localStorage.setItem(DOWNLOAD_KEY, String(value));
   } catch { /* Storage may be disabled. */ }
+  if (enableAutoCheck) startAutoCheckSchedule();
   if (value && updateInfo.check?.newer && updateInfo.status?.state !== "downloaded"
       && updateInfo.status?.state !== "ready_to_restart") void downloadUpdate();
 }
@@ -102,11 +158,10 @@ export async function autoCheckUpdate(): Promise<void> {
   try { await loadVersion(); } catch { return; }
   await refreshUpdateStatus();
   if (!updateInfo.autoCheck) return;
-  try {
-    const last = Number(sessionStorage.getItem(`${LAST_KEY}:${updateInfo.source}`) || "0");
-    if (Date.now() - last < AUTO_GAP_MS) return;
-    sessionStorage.setItem(`${LAST_KEY}:${updateInfo.source}`, String(Date.now()));
-  } catch { /* Check anyway when session storage is unavailable. */ }
+  const now = Date.now();
+  if (!isUpdateCheckDue(lastAutoCheck(updateInfo.source), now)) return;
+  /* 先记本次尝试，避免网络慢或检查被占用时定时器反复重入；失败也等下一个小时。 */
+  rememberAutoCheck(updateInfo.source, now);
   await checkUpdate(true);
 }
 
@@ -122,7 +177,7 @@ export async function checkUpdate(silent = false): Promise<void> {
     }
   } catch (err) {
     if (!silent) updateInfo.error = err instanceof ApiError ? `检查失败（${err.status}）` : "检查失败";
-  } finally { updateInfo.checking = false; }
+  } finally { rememberAutoCheck(updateInfo.source); updateInfo.checking = false; }
 }
 
 async function startAndPoll(start: () => Promise<{ error?: string }>, terminal: string[]): Promise<void> {
